@@ -27,7 +27,11 @@ object OrderFeasibility:
     val text = DayText.long(Formats.calendarDay(iso))
     if text.isEmpty then iso else text
 
-  /** The suggested work deadline as `yyyy-MM-dd` date-input text, ready for [[OrderDrafts.HeaderState.withSuggestedDeadline]]. */
+  /**
+   * The suggested work deadline as `yyyy-MM-dd` date-input text, ready for [[OrderDrafts.HeaderState.withSuggestedDeadline]]. The server expresses it
+   * like the requested deadline (`yyyy-MM-ddT00:00:00.000Z`, see [[Formats.toIso]]), so the request built from this day carries exactly the instant
+   * it checked.
+   */
   def suggestedDay(response: OrderFeasibilityResponse): Option[String] = response.suggestedDeadline.map(Formats.calendarDay)
 
   def headline(response: OrderFeasibilityResponse): String =

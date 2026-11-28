@@ -295,9 +295,14 @@ object OrderCreateView:
           ApiClient.checkOrder(request).foreach(result => if seq == previewSeq then feasibility.set(toState(result)))
         case _ => feasibility.set(FeasibilityState.Idle)
 
-    /** "Usa data proposta": the suggested work deadline (and a delivery date following it); the preview runs again on the change. */
+    /**
+     * "Usa data proposta": the suggested work deadline (and a delivery date following it), with the manufacturings due on the old deadline day (see
+     * [[OrderDrafts.followSuggestedDeadline]]); the preview runs again on the change.
+     */
     def applySuggestion(day: String): Unit =
+      val previous = header.now().workDeadline
       header.update(_.withSuggestedDeadline(day))
+      mfgs.now().foreach(m => m.state.update(OrderDrafts.followSuggestedDeadline(_, previous, day)))
       FormFocus.focus(headerId(HeaderField.WorkDeadline))
 
     val checkInputs = header.signal.combineWith(snapshots, catalogs.signal, materialsContext.signal).distinct

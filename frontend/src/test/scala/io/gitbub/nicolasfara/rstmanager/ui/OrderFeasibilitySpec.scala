@@ -34,7 +34,7 @@ final class OrderFeasibilitySpec extends AnyFunSuite with Matchers:
       late = true,
       hasDelay = true,
       inducedDelays = List(InducedDelayDto(otherOrder, "ORD-7", "2026-06-22T00:00:00.000Z", None)),
-      suggestedDeadline = Some("2026-06-24T00:00:00.000+02:00"),
+      suggestedDeadline = Some("2026-06-24T00:00:00.000Z"),
     )
     OrderFeasibility.headline(late) shouldBe "L'ordine genererebbe ritardi"
     OrderFeasibility.details(late) shouldBe List(
@@ -42,6 +42,7 @@ final class OrderFeasibilitySpec extends AnyFunSuite with Matchers:
       "Ordine ORD-7: non sarebbe più pianificabile.",
     )
     OrderFeasibility.suggestedDay(late) shouldBe Some("2026-06-24")
+    OrderFeasibility.suggestedDay(late).map(Formats.toIso) shouldBe late.suggestedDeadline
     OrderFeasibility.suggestionText("2026-06-24") shouldBe "Prossima data utile senza ritardi: 24/06/2026"
     OrderFeasibility.hint(late) shouldBe None
 

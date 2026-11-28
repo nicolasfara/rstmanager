@@ -315,6 +315,17 @@ object OrderDrafts:
       copy(workDeadline = day, workDeadlineManuallyEdited = true, deliveryDate = delivery)
   end HeaderState
 
+  /**
+   * A manufacturing after "Usa data proposta" moved the work deadline from `previous` to `suggested`: an explicit completion date on the previous
+   * deadline day follows the deadline, any other one is kept (an empty date inherits the deadline anyway). The request carries the inherited dates
+   * filled in, so the server cannot tell them from explicit ones on the deadline day: its check moves both, and this mirrors it, so the order created
+   * is the one the suggestion was checked with.
+   */
+  def followSuggestedDeadline(core: MfgCoreState, previous: String, suggested: String): MfgCoreState =
+    val date = core.completionDate.trim.nn
+    val deadline = previous.trim.nn
+    if date.nonEmpty && date == deadline then core.copy(completionDate = suggested) else core
+
   object HeaderState:
     /** A blank header with the generated `number`, created `today` (`yyyy-MM-dd`), normal priority. */
     def initial(number: String, today: String): HeaderState = HeaderState(number, false, "", today, "", "", false, "normal", "")

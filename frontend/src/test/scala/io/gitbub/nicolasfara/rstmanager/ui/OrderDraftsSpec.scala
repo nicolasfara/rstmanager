@@ -231,6 +231,24 @@ final class OrderDraftsSpec extends AnyFunSuite with Matchers:
     moved.deliveryDate shouldBe "2026-10-03"
     header.withSuggestedDeadline("2026-09-01").deliveryDate shouldBe "2026-09-10"
 
+  test("followSuggestedDeadline moves the completion dates on the old deadline day, like the server check"):
+    val onDeadline = baseCore.copy(completionDate = "2026-09-05")
+    followSuggestedDeadline(onDeadline, "2026-09-05", "2026-09-28").completionDate shouldBe "2026-09-28"
+    followSuggestedDeadline(baseCore.copy(completionDate = "2026-09-03"), "2026-09-05", "2026-09-28").completionDate shouldBe "2026-09-03"
+    followSuggestedDeadline(baseCore.copy(completionDate = ""), "2026-09-05", "2026-09-28").completionDate shouldBe ""
+    followSuggestedDeadline(onDeadline, "", "2026-09-28").completionDate shouldBe "2026-09-05"
+
+  test("a suggested deadline round-trips: the rebuilt request carries the very instant the server checked"):
+    val suggested = "2026-09-28T00:00:00.000Z"
+    val day = OrderFeasibility.suggestedDay(OrderFeasibilityResponse(None, "", true, true, Nil, Nil, Some(suggested), Nil))
+    day shouldBe Some("2026-09-28")
+    val header = day.fold(HeaderState.initial("ORD-1", "2026-07-01"))(HeaderState.initial("ORD-1", "2026-07-01").withSuggestedDeadline)
+    Formats.toIso(header.workDeadline) shouldBe suggested
+    val inherited = MfgSnapshot(1, baseCore.copy(completionDate = ""), Nil)
+    val explicit = MfgSnapshot(2, followSuggestedDeadline(baseCore.copy(completionDate = "2026-09-05"), "2026-09-05", header.workDeadline), Nil)
+    collectManufacturings(List(inherited, explicit), header.workDeadline, _ => None, seqIds()).map(_.map(_.completionDate)) shouldBe
+      Right(List(suggested, suggested))
+
   test("withDelivery proposes the work deadline 5 days earlier, across month and year boundaries"):
     val header = HeaderState.initial("ORD-1", "2026-07-01")
     header.withDelivery("2026-09-10").workDeadline shouldBe "2026-09-05"

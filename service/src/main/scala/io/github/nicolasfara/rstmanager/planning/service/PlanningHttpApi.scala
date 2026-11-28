@@ -14,8 +14,7 @@ import io.github.nicolasfara.rstmanager.work.domain.manufacturing.ManufacturingI
 import io.github.nicolasfara.rstmanager.work.domain.order.Order.InProgressOrder
 import io.github.nicolasfara.rstmanager.work.domain.task.TaskDuration
 import io.github.nicolasfara.rstmanager.work.service.{ ManufacturingApp, TaskApp }
-import io.github.nicolasfara.rstmanager.work.service.OrderDtos.{ MaterialCatalog, OrderRequest }
-import io.github.nicolasfara.rstmanager.work.service.OrderDtos.given
+import io.github.nicolasfara.rstmanager.work.service.OrderDtos.{ MaterialCatalog, OrderRequest, given }
 
 import cats.data.{ NonEmptyChain, NonEmptyList }
 import cats.effect.IO

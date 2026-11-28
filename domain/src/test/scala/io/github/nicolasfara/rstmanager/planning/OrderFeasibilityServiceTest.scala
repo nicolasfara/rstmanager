@@ -19,7 +19,7 @@ import io.github.nicolasfara.rstmanager.work.domain.task.scheduled.ScheduledTask
 import io.github.nicolasfara.rstmanager.work.domain.task.scheduled.ScheduledTaskId
 
 import cats.data.NonEmptyList
-import com.github.nscala_time.time.Imports.DateTime
+import com.github.nscala_time.time.Imports.{ DateTime, DateTimeZone }
 import io.github.iltotore.iron.*
 import org.scalatest.flatspec.AnyFlatSpecLike
 import org.scalatest.matchers.should.Matchers.*
@@ -29,6 +29,7 @@ class OrderFeasibilityServiceTest extends AnyFlatSpecLike:
   private def weekday(offset: Int): DateTime = monday.plusDays(offset).nn
   private val tuesday = weekday(1)
   private val wednesday = weekday(2)
+  private val thursday = weekday(3)
   private val friday = weekday(4)
 
   private val employeeA: EmployeeId = EmployeeId(UUID.fromString("00000000-0000-0000-0000-0000000000a1").nn)
@@ -79,6 +80,9 @@ class OrderFeasibilityServiceTest extends AnyFlatSpecLike:
 
   private def candidate(hours: Int, deadline: DateTime): InProgressOrder =
     order(OrderFeasibilityService.candidateId, hours, deadline, OrderPriority.Normal, None)
+
+  // Existing orders due on Tuesday (16 h) and Wednesday (8 h); the first deadline tried (Wednesday) still delays one of them.
+  private def crowded: List[InProgressOrder] = List(existing(16, tuesday), existing(8, wednesday))
 
   private def check(open: List[InProgressOrder], target: InProgressOrder): FeasibilityResult = checkWith(open, target, workforce)
 
@@ -143,4 +147,47 @@ class OrderFeasibilityServiceTest extends AnyFlatSpecLike:
     result.lateManufacturings.map(late => (late.completionDate, late.plannedCompletion)) shouldEqual List((monday, tuesday))
     result.hasDelay shouldBe true
     result.suggestedDeadline shouldBe None
+
+  it should "not suggest a deadline when a manufacturing with its own date stays late" in:
+    // Due on Tuesday on its own (not on the deadline day), it keeps that date whatever deadline is tried, and ends on Wednesday.
+    val result = check(Nil, order(OrderFeasibilityService.candidateId, 24, monday, OrderPriority.Normal, Some(tuesday)))
+
+    result.late shouldBe true
+    result.lateManufacturings.map(_.completionDate) shouldEqual List(tuesday)
+    result.suggestedDeadline shouldBe None
+
+  it should "move the manufacturings due on the deadline day with the suggested deadline" in:
+    // Explicitly due on the deadline day: indistinguishable from an inherited date, it follows the suggestion like the client does.
+    val result = check(Nil, order(OrderFeasibilityService.candidateId, 24, monday, OrderPriority.Normal, Some(monday)))
+
+    result.lateManufacturings.map(_.completionDate) shouldEqual List(monday)
+    result.suggestedDeadline shouldEqual Some(wednesday)
+
+  it should "verify the fallback deadline when the search runs out of steps" in:
+    val result = OrderFeasibilityService.check(monday, crowded, workforce, CompanyCalendar.empty, candidate(8, monday), 0)
+
+    result.inducedDelays should not be empty
+    result.suggestedDeadline shouldEqual Some(thursday)
+    check(crowded, candidate(8, thursday)).hasDelay shouldBe false
+
+  it should "drop a fallback deadline that a run with it does not confirm" in:
+    val target = order(OrderFeasibilityService.candidateId, 8, monday, OrderPriority.Normal, Some(monday.minusDays(1).nn))
+    val result = OrderFeasibilityService.check(monday, crowded, workforce, CompanyCalendar.empty, target, 0)
+
+    result.hasDelay shouldBe true
+    result.suggestedDeadline shouldBe None
+
+  it should "express the suggested deadline like the requested one, whatever the business zone" in:
+    // The client sends calendar days at midnight UTC, the plan runs in the business zone: the suggestion goes back as the same kind of instant.
+    val rome = DateTimeZone.forID("Europe/Rome")
+    val utcMonday = DateTime.parse("2026-06-15T00:00:00.000Z")
+    val now = monday.toLocalDate.nn.toDateTimeAtStartOfDay(rome).nn
+    val result = OrderFeasibilityService.check(now, Nil, workforce, CompanyCalendar.empty, candidate(24, utcMonday))
+
+    result.late shouldBe true
+    result.suggestedDeadline.map(_.toString) shouldEqual Some("2026-06-17T00:00:00.000Z")
+    result.suggestedDeadline.map(deadline =>
+      OrderFeasibilityService.check(now, Nil, workforce, CompanyCalendar.empty, candidate(24, deadline)).hasDelay,
+    ) shouldEqual
+      Some(false)
 end OrderFeasibilityServiceTest

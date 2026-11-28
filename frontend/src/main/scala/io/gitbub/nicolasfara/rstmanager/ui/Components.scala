@@ -4,6 +4,7 @@ import scala.annotation.targetName
 import scala.concurrent.ExecutionContext.Implicits.global
 import scala.concurrent.Future
 
+import com.raquo.airstream.web.DomEventStream
 import com.raquo.laminar.api.L.*
 import com.raquo.laminar.codecs.StringAsIsCodec
 import io.gitbub.nicolasfara.rstmanager.api.ApiClient
@@ -1066,6 +1067,45 @@ object Components:
       case "rejected" | "cancelled" => "bg-rose-50 text-rose-700 border-rose-200"
       case _ => "bg-slate-50 text-slate-600 border-slate-200"
     badge(OrderStatus.label(status).replace('_', ' ').nn, color)
+
+  /** The share (0..100) of `done` over `total` minutes; 0 when `total` is not positive. */
+  def progressPercent(done: Int, total: Int): Int = if total > 0 then math.min(100, math.max(0, done * 100 / total)) else 0
+
+  /**
+   * A thin progress bar of `(done, total)` minutes, green once the total is covered, followed by "done/total h" (`h:mm`, "—" while unknown) titled
+   * `labelTitle`. `trackCls` is the background of the empty track, chosen for the surface it sits on.
+   */
+  def progressBar(progress: Signal[Option[(Int, Int)]], trackCls: String, labelTitle: String): HtmlElement =
+    val percent = progress.map(_.fold(0)(progressPercent))
+    div(
+      cls := "flex items-center gap-2",
+      div(
+        cls := s"h-1.5 min-w-0 flex-1 overflow-hidden rounded-full $trackCls",
+        aria.hidden := true,
+        div(
+          cls := "h-full rounded-full transition-all",
+          cls <-- percent.map(p => if p >= 100 then "bg-emerald-500" else "bg-slate-500/70"),
+          width <-- percent.map(p => s"$p%"),
+        ),
+      ),
+      span(
+        cls := "shrink-0 text-[11px] tabular-nums text-slate-500",
+        title := labelTitle,
+        child.text <-- progress.map {
+          case Some((done, total)) => s"${Formats.duration(done)}/${Formats.duration(total)}h"
+          case None => "—"
+        },
+      ),
+    )
+  end progressBar
+
+  /** Whether the viewport matches the media `query` (e.g. `(min-width: 768px)`, Tailwind's `md`), live as the window is resized. */
+  def mediaMatches(query: String): Signal[Boolean] =
+    val list = dom.window.matchMedia(query)
+    DomEventStream[dom.Event](list, "change").map(_ => list.matches).startWith(list.matches)
+
+  /** True from Tailwind's `md` breakpoint up: where a list shows its table instead of the stacked cards. */
+  def isDesktopSignal: Signal[Boolean] = mediaMatches("(min-width: 768px)")
 
   def spinner: HtmlElement =
     div(cls := "flex items-center gap-2 p-6 text-sm text-slate-400", "Caricamento…")

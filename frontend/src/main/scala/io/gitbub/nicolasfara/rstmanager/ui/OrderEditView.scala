@@ -91,6 +91,48 @@ object OrderEditView:
   private def mfgTotals(m: ManufacturingResponse): OrderDrafts.MfgTotals =
     OrderDrafts.MfgTotals(m.tasks.size, m.tasks.map(_.expectedMinutes).sum, m.materialsCost)
 
+  /** Tooltip of totals shown as provisional ("≈") while a new ×N is unsaved. */
+  private val provisionalTitle = "Valori stimati con la nuova quantità: diventano definitivi al salvataggio"
+
+  /** Warning under a manufacturing deadline that falls after the customer delivery. */
+  private val lateMfgDeadlineText = "La deadline della lavorazione è successiva alla consegna cliente: verifica le date."
+
+  /** One "label before → after" line of the rescale preview, with the value typed by hand (saved in its place) when there is one. */
+  private def rescaleLine(item: OrderEditDraft.RescaleItem): HtmlElement =
+    li(
+      cls := "flex flex-wrap items-baseline gap-x-2",
+      span(cls := "min-w-0 truncate font-medium", item.label),
+      span(cls := "tabular-nums", s"${item.before} → ${item.after}"),
+      item.typed.map(typed => span(cls := "text-sky-700", s"(inserite a mano: $typed, salvate così)")),
+    )
+
+  /**
+   * What a new ×N rescales on save, shown under the ×N field (inside a live region): "Ore previste" per task, "Materiali" per line (or why they are
+   * not rescaled), then the open tasks whose hours done would exceed the new planned hours.
+   */
+  private def rescalePreviewBox(preview: OrderEditDraft.RescalePreview): HtmlElement =
+    def group(title: String, content: Modifier[HtmlElement]): HtmlElement =
+      div(div(cls := "font-semibold", title), content)
+    val materials =
+      if preview.materialsTyped then Some(group("Materiali", p("Modificati a mano: non vengono ricalcolati, si salvano come inseriti.")))
+      else Option.when(preview.materials.nonEmpty)(group("Materiali", ul(cls := "space-y-0.5", preview.materials.map(rescaleLine))))
+    div(
+      cls := "mt-2 space-y-2 rounded-md border border-sky-200 bg-sky-50 px-3 py-2 text-xs text-sky-900",
+      p(cls := "text-sky-800", "Al salvataggio cambia così:"),
+      Option.when(preview.hours.nonEmpty)(group("Ore previste", ul(cls := "space-y-0.5", preview.hours.map(rescaleLine)))),
+      materials,
+      Option.when(preview.overruns.nonEmpty)(
+        div(
+          cls := "rounded-md bg-amber-50 px-2 py-1 text-amber-800",
+          ul(
+            cls := "space-y-0.5",
+            preview.overruns.map(o => li(s"${o.label}: già svolte ${o.done}, oltre le nuove previste ${o.planned}")),
+          ),
+        ),
+      ),
+    )
+  end rescalePreviewBox
+
   private val dirtyDot: HtmlElement =
     span(cls := "text-xs font-medium text-amber-700", span(aria.hidden := true, "● "), "non salvata")
 
@@ -494,7 +536,11 @@ object OrderEditView:
             ),
           ),
           Components.field(spec("Previste (h:mm)", field(TaskPart.Expected), true))(bind =>
-            textInput(taskSignal.map(_.current.expected), Observer[String](v => set(_.copy(expected = v))), "1:35").amend(bind),
+            textInput(
+              taskSignal.map(_.current.expected),
+              Observer[String](v => draft.update(OrderEditDraft.setExpected(_, mfgId, taskId, v))),
+              "1:35",
+            ).amend(bind),
           ),
           Components.field(spec("Fatte (h:mm)", field(TaskPart.Completed), true))(bind =>
             textInput(taskSignal.map(_.current.completed), Observer[String](v => set(_.copy(completed = v))), "1:35").amend(bind),
@@ -560,8 +606,16 @@ object OrderEditView:
         cls := "flex flex-wrap items-center gap-x-3 gap-y-1",
         span(cls := "text-sm font-semibold tabular-nums text-slate-400", child.text <-- position.map(n => s"#$n")),
         span(cls := "min-w-0 truncate text-sm font-medium text-slate-800", child.text <-- rowSignal.map(row => mfgTitle(row.server))),
-        child.maybe <-- rowSignal.map(_.quantity).distinct.map(OrderFormView.quantityBadge),
-        span(cls := "text-xs tabular-nums text-slate-500", child.text <-- rowSignal.map(row => OrderCreateModel.totalsText(mfgTotals(row.server)))),
+        child.maybe <-- rowSignal.map(_.shownQuantity).distinct.map(OrderFormView.quantityBadge),
+        span(
+          cls := "text-xs tabular-nums text-slate-500",
+          child.text <-- rowSignal.map(row =>
+            OrderEditDraft
+              .provisionalTotals(row)
+              .fold(OrderCreateModel.totalsText(mfgTotals(row.server)))(totals => s"≈ ${OrderCreateModel.totalsText(totals)}"),
+          ),
+          title <-- rowSignal.map(row => if row.targetQuantity.isDefined then provisionalTitle else ""),
+        ),
         span(
           cls := "text-xs text-slate-500",
           child.text <-- rowSignal.map(row => DayText.short(row.current.deadline)).map(day => if day.isEmpty then "" else s"entro $day"),
@@ -601,8 +655,16 @@ object OrderEditView:
             Components.field(FieldSpec("Descrizione", OrderEditDraft.domId(field(MfgPart.Description))))(bind =>
               textInput(rowSignal.map(_.current.description), Observer[String](v => set(_.copy(description = v))), "Opzionale").amend(bind),
             ),
-            Components.field(spec("Deadline lavorazione", field(MfgPart.Deadline), true))(bind =>
-              textInput(rowSignal.map(_.current.deadline), Observer[String](v => set(_.copy(deadline = v))), "", "date").amend(bind),
+            div(
+              Components.field(spec("Deadline lavorazione", field(MfgPart.Deadline), true))(bind =>
+                textInput(rowSignal.map(_.current.deadline), Observer[String](v => set(_.copy(deadline = v))), "", "date").amend(bind),
+              ),
+              child.maybe <-- rowSignal
+                .map(_.current.deadline)
+                .combineWith(draft.signal.map(_.header.delivery))
+                .map(OrderEditDraft.isAfterDelivery)
+                .distinct
+                .map(late => Option.when(late)(div(cls := "mt-1 rounded-md bg-amber-50 px-2 py-1 text-xs text-amber-800", lateMfgDeadlineText))),
             ),
             OrderMfgDraftCard.labelled(
               "Stato",
@@ -616,6 +678,41 @@ object OrderEditView:
             Components.field(FieldSpec("Dipendente preferito", OrderEditDraft.domId(field(MfgPart.Employee))))(bind =>
               selectInput(rowSignal.map(_.current.employeeId), Observer[String](v => set(_.copy(employeeId = v))), deps.employeeOptions)
                 .amend(bind),
+            ),
+            div(
+              cls := "sm:col-span-2",
+              // A completed manufacturing has already unloaded its materials: its ×N is read-only (the server rejects a change too).
+              child <-- rowSignal.map(_.server.status == "completed").distinct.map { completed =>
+                if completed then
+                  Components.field(
+                    FieldSpec(
+                      "Quantità (×N)",
+                      OrderEditDraft.domId(field(MfgPart.Quantity)),
+                      hintText = Some("Lavorazione completata: quantità non modificabile"),
+                    ),
+                  )(bind =>
+                    textInput(rowSignal.map(_.current.quantity), Observer.empty, "1")
+                      .amend(bind, cls := "cursor-not-allowed bg-slate-100 text-slate-500 sm:max-w-32", disabled := true),
+                  )
+                else
+                  Components.field(
+                    touch.spec(
+                      "Quantità (×N)",
+                      OrderEditDraft.domId(field(MfgPart.Quantity)),
+                      true,
+                      "Quante volte si esegue la lavorazione: al salvataggio ore previste e materiali si ricalcolano in proporzione",
+                      rawFor(field(MfgPart.Quantity)),
+                    ),
+                  )(bind =>
+                    textInput(rowSignal.map(_.current.quantity), Observer[String](v => draft.update(OrderEditDraft.setQuantity(_, mfgId, v))), "1")
+                      .amend(bind, cls := "sm:max-w-32", inputMode := "numeric", maxLength := 3),
+                  )
+              },
+              // A live region always mounted, so screen readers announce the preview as it appears and changes.
+              div(
+                role := "status",
+                child.maybe <-- rowSignal.combineWith(taskNames).map(OrderEditDraft.rescalePreview).distinct.map(_.map(rescalePreviewBox)),
+              ),
             ),
           ),
           div(
@@ -748,13 +845,11 @@ object OrderEditView:
         count.combineWith(touch.submittedSignal).map((n, attempted) => if n > 0 && attempted then SectionStatus.Pending(n) else SectionStatus.Neutral)
 
     val customerName = OrderFormView.customerName(deps, Signal.fromValue(initial.customerId.toString))
-    val deliveryDay = DayText.dayOf(initial.deliveryDate)
 
     val fixedFields = List(
       readField("Numero ordine", number),
       readField("Cliente", child.text <-- customerName),
       readField("Data creazione", Formats.date(initial.creationDate)),
-      readField("Consegna cliente", Formats.date(initial.deliveryDate)),
     )
 
     def setHeader(change: OrderEditDraft.HeaderValues => OrderEditDraft.HeaderValues): Unit =
@@ -763,14 +858,24 @@ object OrderEditView:
     val headerSection =
       if editable then
         val deadline = draft.signal.map(_.header.deadline)
-        formSection(1, "Testata", "Priorità, deadline e descrizione dell'ordine.", countStatus(headerIssueCount))(
+        val delivery = draft.signal.map(_.header.delivery.trim.nn)
+        formSection(1, "Testata", "Consegna, priorità, deadline e descrizione dell'ordine.", countStatus(headerIssueCount))(
           div(
             cls := OrderFormView.headerGridCls,
             fixedFields,
-            p(cls := "text-xs text-slate-500 sm:col-span-2", "Non modificabili dopo la creazione."),
+            p(cls := "text-xs text-slate-500 sm:col-span-2", "Numero, cliente e data creazione non sono modificabili."),
           ),
           div(
             cls := s"${OrderFormView.headerGridCls} border-t border-slate-100 pt-4",
+            div(
+              Components.field(spec("Consegna cliente", EditField.Header(HeaderPart.Delivery), true))(bind =>
+                textInput(draft.signal.map(_.header.delivery), Observer[String](v => draft.update(OrderEditDraft.setDelivery(_, v))), "", "date")
+                  .amend(bind),
+              ),
+              child.maybe <-- draft.signal.map(OrderEditDraft.deadlineMovedWithDelivery).distinct.map {
+                _.map(day => div(cls := "mt-2", infoNote(s"Deadline fine lavorazione spostata anch'essa al ${DayText.long(day)}")))
+              },
+            ),
             OrderFormView.deadlineField(
               touch.spec(
                 "Deadline fine lavorazione",
@@ -779,10 +884,12 @@ object OrderEditView:
                 s"Proposta: ${OrderDrafts.deadlineLeadDays} giorni prima della consegna",
                 rawFor(EditField.Header(HeaderPart.Deadline)),
               ),
-              bind => textInput(deadline, Observer[String](v => setHeader(_.copy(deadline = v))), "", "date").amend(bind),
-              deadline.map(day => day.trim.nn != OrderDrafts.proposedDeadline(deliveryDay)),
-              () => setHeader(_.copy(deadline = OrderDrafts.proposedDeadline(deliveryDay))),
-              deadline.map(day => day.trim.nn.nonEmpty && day.trim.nn > deliveryDay),
+              bind => textInput(deadline, Observer[String](v => draft.update(OrderEditDraft.setDeadline(_, v))), "", "date").amend(bind),
+              deadline
+                .combineWith(delivery)
+                .map((day, deliveryDay) => deliveryDay.nonEmpty && day.trim.nn != OrderDrafts.proposedDeadline(deliveryDay)),
+              () => draft.update(OrderEditDraft.useProposedDeadline),
+              deadline.combineWith(delivery).map((day, deliveryDay) => day.trim.nn.nonEmpty && deliveryDay.nonEmpty && day.trim.nn > deliveryDay),
             ),
             OrderFormView.priorityField(
               draft.signal.map(_.header.priority),
@@ -795,12 +902,22 @@ object OrderEditView:
               OrderEditDraft.domId(EditField.Header(HeaderPart.Description)),
             ),
           ),
+          // The manufacturing deadlines do not move with the delivery: point out the ones now after it.
+          child.maybe <-- draft.signal.map(OrderEditDraft.mfgsAfterNewDelivery).distinct.map { codes =>
+            Option.when(codes.nonEmpty)(
+              warningNote(
+                s"${if codes.size == 1 then "La lavorazione" else "Le lavorazioni"} ${codes.mkString(", ")} " +
+                  s"${if codes.size == 1 then "ha" else "hanno"} una deadline successiva alla nuova consegna cliente: verifica le date.",
+              ),
+            )
+          },
         )
       else
         formSection(1, "Testata", "Dati dell'ordine.", countStatus(headerIssueCount))(
           div(
             cls := OrderFormView.headerGridCls,
             fixedFields,
+            readField("Consegna cliente", Formats.date(initial.deliveryDate)),
             readField("Deadline fine lavorazione", initial.promisedDeliveryDate.fold("—")(Formats.date)),
             readField("Priorità", OrderFormView.priorityBadge(initial.priority)),
             readField("Costo materiali", WarehouseFormats.formatEuro(initial.materialsCost)),
@@ -901,12 +1018,13 @@ object OrderEditView:
     val summary = OrderFormView.Summary(
       Signal.fromValue(number),
       customerName,
-      Signal.fromValue(orDash(DayText.long(deliveryDay))),
+      draft.signal.map(d => orDash(DayText.long(d.header.delivery))),
       draft.signal.map(d => orDash(DayText.long(d.header.deadline))),
       draft.signal.map(d => OrderFormView.priorityLabel(d.header.priority)),
       draft.signal.map(_.order.manufacturings.size),
-      draft.signal.map(_.order.manufacturings.flatMap(_.tasks).map(_.expectedMinutes).sum),
-      draft.signal.map(_.order.materialsCost),
+      draft.signal.map(d => OrderEditDraft.provisionalOrderTotals(d).fold(d.order.manufacturings.flatMap(_.tasks).map(_.expectedMinutes).sum)(_._1)),
+      draft.signal.map(d => OrderEditDraft.provisionalOrderTotals(d).fold(d.order.materialsCost)(_._2)),
+      draft.signal.map(_.mfgs.exists(_.targetQuantity.isDefined)).distinct,
     )
 
     val goneReason =

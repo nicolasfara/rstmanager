@@ -10,7 +10,7 @@ import io.github.nicolasfara.rstmanager.service.http.{ ApiError, ApiSecurity, Se
 import io.github.nicolasfara.rstmanager.warehouse.domain.material.MaterialId
 import io.github.nicolasfara.rstmanager.warehouse.service.{ MaterialApp, WarehouseHttpSupport }
 import io.github.nicolasfara.rstmanager.warehouse.service.MaterialApp.StoredMaterial
-import io.github.nicolasfara.rstmanager.work.domain.manufacturing.scheduled.ScheduledManufacturingId
+import io.github.nicolasfara.rstmanager.work.domain.manufacturing.scheduled.{ ScheduledManufacturingError, ScheduledManufacturingId }
 import io.github.nicolasfara.rstmanager.work.domain.order.{ CancellationReason, OrderData, OrderError, OrderId, OrderService }
 import io.github.nicolasfara.rstmanager.work.domain.task.TaskId
 import io.github.nicolasfara.rstmanager.work.domain.task.scheduled.ScheduledTaskId
@@ -30,11 +30,19 @@ object OrderHttpApi:
   import OrderDtos.*
   import OrderDtos.given
 
-  private def conflict(error: OrderError): ApiFailure = error match
+  private[service] def conflict(error: OrderError): ApiFailure = error match
     case OrderError.DuplicateMaterials(_, materialIds) =>
       ApiError.conflict("duplicate-materials", "Un materiale compare in più righe della lavorazione.", materialList(materialIds))
     case OrderError.NonPositiveMaterialQuantity(_, materialIds) =>
       ApiError.conflict("non-positive-material-quantity", "La quantità di ogni materiale deve essere maggiore di zero.", materialList(materialIds))
+    case OrderError.ManufacturingError(ScheduledManufacturingError.CompletedManufacturingQuantityLocked) =>
+      ApiError.conflict("manufacturing-quantity-locked", "Lavorazione completata: la quantità non è modificabile.", Nil)
+    case OrderError.ManufacturingError(ScheduledManufacturingError.RescaleOutOfRange) =>
+      ApiError.conflict(
+        "manufacturing-rescale-out-of-range",
+        "Con la nuova quantità la durata di una task o la quantità di un materiale supererebbe il massimo consentito.",
+        Nil,
+      )
     case other => ApiError.conflict("order-command-rejected", s"The order command was rejected: ${other.toString}.", Nil)
 
   /** Like [[conflict]], saying in Italian why the materials of the manufacturing cannot change. */
@@ -326,9 +334,25 @@ object OrderHttpApi:
   private def updateManufacturingLogic(
       orders: Orders,
   )(id: UUID, manufacturingId: UUID, request: ManufacturingUpdateRequest): IO[Either[ApiFailure, OrderResponse]] =
-    request.toCommands(manufacturingId).toEither match
-      case Left(errors) => IO.pure(ApiError.validation(errors).asLeft)
-      case Right(commands) => runCommands(orders, id, commands)
+    def run(wholeUnitMaterials: Set[MaterialId]): IO[Either[ApiFailure, OrderResponse]] =
+      request.toCommands(manufacturingId, wholeUnitMaterials).toEither match
+        case Left(errors) => IO.pure(ApiError.validation(errors).asLeft)
+        case Right(commands) => runCommands(orders, id, commands)
+    // A new multiplier rounds the rescaled materials counted in whole units up to a whole unit: which ones they are, only the warehouse knows. An
+    // unknown order or manufacturing finds none, and the command itself then reports it.
+    if request.quantity.isEmpty || request.toCommands(manufacturingId, Set.empty).isInvalid then run(Set.empty)
+    else
+      OrderApp.get(orders.store, OrderId(id)).attempt.flatMap {
+        case Left(error) => IO.pure(ApiError.internal(error).asLeft)
+        case Right(order) =>
+          val materialIds = order
+            .flatMap(_.orderData)
+            .flatMap(_.setOfManufacturing.find(_.info.id == ScheduledManufacturingId(manufacturingId)))
+            .toList
+            .flatMap(_.info.materials.map(_.materialId))
+          withCatalog(orders, materialIds)(catalog => run(catalog.wholeUnitMaterials))
+      }
+  end updateManufacturingLogic
 
   /**
    * Replaces the materials of a manufacturing. The lines are checked against the warehouse (see [[MaterialCatalog]]) and against the materials the

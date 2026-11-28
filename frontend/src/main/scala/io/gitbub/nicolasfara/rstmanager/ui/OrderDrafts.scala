@@ -334,12 +334,22 @@ object OrderDrafts:
     val year = yoe + era * 400 + (if month <= 2 then 1 else 0)
     s"$year-${pad2(month)}-${pad2(day)}"
 
-  /** Shifts a `yyyy-MM-dd` day by `delta` days; `None` when the text is not such a day. */
-  private def shiftDay(day: String, delta: Int): Option[String] =
+  /** The day number of a `yyyy-MM-dd` day; `None` when the text is not such a day. */
+  private def dayNumber(day: String): Option[Int] =
     day.trim.nn.split("-").nn.toList.map(_.nn.toIntOption) match
       case Some(year) :: Some(month) :: Some(dayOfMonth) :: Nil if month >= 1 && month <= 12 && dayOfMonth >= 1 && dayOfMonth <= 31 =>
-        Some(civilFromDays(daysFromCivil(year, month, dayOfMonth) + delta))
+        Some(daysFromCivil(year, month, dayOfMonth))
       case _ => None
+
+  /** Shifts a `yyyy-MM-dd` day by `delta` days; `None` when the text is not such a day. */
+  def shiftDay(day: String, delta: Int): Option[String] = dayNumber(day).map(n => civilFromDays(n + delta))
+
+  /** The days from `from` to `to` (both `yyyy-MM-dd`), negative when `to` is earlier; `None` when either is not such a day. */
+  def daysBetween(from: String, to: String): Option[Int] =
+    for
+      start <- dayNumber(from)
+      end <- dayNumber(to)
+    yield end - start
 
   /** The work deadline proposed for a delivery date: [[deadlineLeadDays]] days earlier; empty when the delivery date is empty or unreadable. */
   def proposedDeadline(deliveryDate: String): String = shiftDay(deliveryDate, -deadlineLeadDays).getOrElse("")

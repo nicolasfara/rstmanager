@@ -37,6 +37,7 @@ class OrderServiceTest extends AnyFlatSpecLike:
   private val templateTaskId: TaskId = TaskId(UUID.fromString("00000000-0000-0000-0000-000000000105").nn)
   private val otherTaskId: ScheduledTaskId = ScheduledTaskId(UUID.fromString("00000000-0000-0000-0000-000000000107").nn)
   private val secondManufacturingId: ScheduledManufacturingId = ScheduledManufacturingId(UUID.fromString("00000000-0000-0000-0000-000000000108").nn)
+  private val pendingTaskId: ScheduledTaskId = ScheduledTaskId(UUID.fromString("00000000-0000-0000-0000-000000000112").nn)
 
   private val profile: MaterialId = MaterialId(UUID.fromString("00000000-0000-0000-0000-000000000901").nn)
   private val glass: MaterialId = MaterialId(UUID.fromString("00000000-0000-0000-0000-000000000902").nn)
@@ -646,4 +647,194 @@ class OrderServiceTest extends AnyFlatSpecLike:
     Order
       .transition(ManufacturingMaterialsChanged(secondManufacturingId, materials, day))(InProgressOrder(orderData(), nextDay))
       .isValid shouldBe true
+  it should "change the customer delivery date of an active or suspended order, keeping its state and deadline" in:
+    val newDate = nextDay.plusDays(5).nn
+    run(Command.UpdateDeliveryDate(newDate), InProgressOrder(orderData(), nextDay)) match
+      case EdomatonResult.Accepted(newState: InProgressOrder, events, notifications) =>
+        newState.data.deliveryDate shouldEqual newDate
+        newState.promisedDeliveryDate shouldEqual nextDay
+        events.toChain.toList match
+          case List(OrderDeliveryDateChanged(changedTo, changedOn)) =>
+            changedTo shouldEqual newDate
+            changedOn.getMillis shouldEqual Instant.parse("2026-06-14T12:00:00Z").nn.toEpochMilli
+          case other => fail(s"Unexpected events: $other")
+        notifications.toList shouldEqual List(Notification.SchedulingRecalculationRequested(orderId))
+      case other => fail(s"Unexpected result: $other")
+    run(Command.UpdateDeliveryDate(newDate), SuspendedOrder(orderData(), nextDay, day, None)) match
+      case EdomatonResult.Accepted(newState: SuspendedOrder, _, _) =>
+        newState.data.deliveryDate shouldEqual newDate
+        newState.pausedOn shouldEqual day
+      case other => fail(s"Unexpected result: $other")
+
+  it should "reject changing the delivery date of an order that is not in progress or suspended" in:
+    val data = orderData()
+    List(NewOrder, CompletedOrder(data, nextDay), DeliveredOrder(data, nextDay, nextDay), CancelledOrder(data, nextDay, None)).foreach { state =>
+      withClue(state)(rejectionOf(run(Command.UpdateDeliveryDate(day), state)) shouldEqual List(OrderMustBeInProgressOrPaused))
+    }
+
+  it should "replay a delivery date change, and reopen a completed order on the new delivery date" in:
+    val newDate = nextDay.plusDays(5).nn
+    val events = List(OrderCreated(orderData(), nextDay), OrderDeliveryDateChanged(newDate, day), OrderCompleted(day), OrderReactivated(day))
+    events.foldLeftM(Order.initial)((state, event) => Order.transition(event)(state).toEither) match
+      case Right(order: InProgressOrder) =>
+        order.data.deliveryDate shouldEqual newDate
+        order.promisedDeliveryDate shouldEqual newDate
+      case other => fail(s"Unexpected state: $other")
+
+  /**
+   * A ×3 manufacturing, started: an in-progress task (100 min, 40 done), a completed one that overran (50 min, 55 done), a pending one (1 min), and
+   * 2.5 m of profile and 2 panes of glass.
+   */
+  private def tripled(): ScheduledManufacturing =
+    ScheduledManufacturing.InProgressManufacturing(
+      ScheduledManufacturingInfo(
+        manufacturingId,
+        "MFG-TEST".refineUnsafe[ManufacturingCode],
+        nextDay,
+        NonEmptyList.of(
+          InProgressTask(taskId, templateTaskId, TaskDuration(100), TaskDuration(40)),
+          ScheduledTask
+            .CompletedTask(otherTaskId, TaskId(UUID.fromString("00000000-0000-0000-0000-000000000113").nn), TaskDuration(50), TaskDuration(55), day),
+          ScheduledTask.PendingTask(pendingTaskId, TaskId(UUID.fromString("00000000-0000-0000-0000-000000000114").nn), TaskDuration(1)),
+        ),
+        ManufacturingDependencies(),
+        materials = materials,
+        quantity = 3,
+      ),
+      day,
+    )
+
+  private def onlyManufacturing(order: Order): ScheduledManufacturing =
+    order.orderData.map(_.setOfManufacturing.head).getOrElse(fail(s"No manufacturing in $order"))
+
+  it should "rescale a ×1 manufacturing to ×2, doubling its task estimates and materials, and request a recalculation" in:
+    val data = orderData(NonEmptyList.one(manufacturing().withMaterials(materials)))
+    run(Command.ChangeManufacturingQuantity(manufacturingId, 2, Set.empty), InProgressOrder(data, nextDay)) match
+      case EdomatonResult.Accepted(newState: InProgressOrder, events, notifications) =>
+        val rescaled = onlyManufacturing(newState)
+        (rescaled.info.quantity: Int) shouldEqual 2
+        rescaled.info.tasks.toList.map(_.expectedDuration.value) shouldEqual List(16)
+        rescaled.info.materials.map(_.quantity.value) shouldEqual List(5000L, 4000L)
+        rescaled.info.materials.map(_.unitPrice) shouldEqual materials.map(_.unitPrice)
+        events.toChain.toList match
+          case List(ManufacturingQuantityChanged(`manufacturingId`, quantity, taskExpected, rescaledMaterials, _)) =>
+            (quantity: Int) shouldEqual 2
+            taskExpected shouldEqual Map(taskId -> TaskDuration(16))
+            rescaledMaterials shouldEqual rescaled.info.materials
+          case other => fail(s"Unexpected events: $other")
+        notifications.toList shouldEqual List(Notification.SchedulingRecalculationRequested(orderId))
+      case other => fail(s"Unexpected result: $other")
+
+  it should "rescale a ×3 manufacturing to ×1 rounding half up, never below 1, and keep progress and states" in:
+    val original = tripled()
+    run(
+      Command.ChangeManufacturingQuantity(manufacturingId, 1, Set.empty),
+      SuspendedOrder(orderData(NonEmptyList.one(original)), nextDay, day, None),
+    ) match
+      case EdomatonResult.Accepted(newState: SuspendedOrder, _, _) =>
+        val rescaled = onlyManufacturing(newState)
+        rescaled shouldBe a[ScheduledManufacturing.InProgressManufacturing]
+        (rescaled.info.quantity: Int) shouldEqual 1
+        // 100 / 3 = 33.3 → 33, 50 / 3 = 16.7 → 17, 1 / 3 = 0.3 → 1 (never below one minute).
+        rescaled.info.tasks.toList.map(_.expectedDuration.value) shouldEqual List(33, 17, 1)
+        rescaled.info.tasks.toList.map(_.completedDuration.value) shouldEqual original.info.tasks.toList.map(_.completedDuration.value)
+        rescaled.info.tasks.toList match
+          case List(_: InProgressTask, ScheduledTask.CompletedTask(_, _, _, _, completedOn), _: ScheduledTask.PendingTask) =>
+            completedOn shouldEqual day
+          case other => fail(s"Unexpected tasks: $other")
+        // 2.500 / 3 = 0.8333 → 0.833, 2.000 / 3 = 0.6667 → 0.667.
+        rescaled.info.materials.map(_.quantity.value) shouldEqual List(833L, 667L)
+      case other => fail(s"Unexpected result: $other")
+
+  it should "round rescaled values half up, at least 1 when positive" in:
+    ScheduledManufacturing.rescale(5L, 2, 1) shouldEqual 3L
+    ScheduledManufacturing.rescale(7L, 2, 1) shouldEqual 4L
+    ScheduledManufacturing.rescale(1L, 999, 1) shouldEqual 1L
+    ScheduledManufacturing.rescale(0L, 3, 1) shouldEqual 0L
+    ScheduledManufacturing.rescale(2500L, 2, 3) shouldEqual 3750L
+
+  it should "round the rescaled materials counted in whole units up to a whole unit, leaving the others as rescaled" in:
+    // 3 pieces and 4 pieces ×2 → ×1: 1.500 → 2 pieces, 2.000 → 2 pieces; 2.500 m of profile → 1.250 m.
+    val screws = MaterialId(UUID.fromString("00000000-0000-0000-0000-000000000903").nn)
+    val lines = List(
+      ScheduledMaterial(glass, Quantity(3000L), UnitPrice(125000L)),
+      ScheduledMaterial(screws, Quantity(4000L), UnitPrice(1000L)),
+      ScheduledMaterial(profile, Quantity(2500L), UnitPrice(185000L)),
+    )
+    val doubled = ScheduledManufacturing.NotStartedManufacturing(manufacturing().info.copy(materials = lines, quantity = 2))
+    run(
+      Command.ChangeManufacturingQuantity(manufacturingId, 1, Set(glass, screws)),
+      InProgressOrder(orderData(NonEmptyList.one(doubled)), nextDay),
+    ) match
+      case EdomatonResult.Accepted(newState, events, _) =>
+        materialsOf(newState, manufacturingId).map(_.quantity.value) shouldEqual List(2000L, 2000L, 1250L)
+        events.toChain.toList match
+          case List(ManufacturingQuantityChanged(_, _, _, stored, _)) => stored.map(_.quantity.value) shouldEqual List(2000L, 2000L, 1250L)
+          case other => fail(s"Unexpected events: $other")
+      case other => fail(s"Unexpected result: $other")
+
+  it should "round a whole-unit rescale up to a multiple of a unit, at least one unit" in:
+    ScheduledManufacturing.rescaleWhole(3000L, 2, 1) shouldEqual 2000L
+    ScheduledManufacturing.rescaleWhole(4000L, 2, 1) shouldEqual 2000L
+    ScheduledManufacturing.rescaleWhole(1000L, 999, 1) shouldEqual 1000L
+    ScheduledManufacturing.rescaleWhole(2000L, 3, 4) shouldEqual 3000L
+    ScheduledManufacturing.rescaleWhole(0L, 2, 1) shouldEqual 0L
+
+  it should "reject changing the multiplier of a completed manufacturing, but accept the same multiplier as a no-op" in:
+    val completed = ScheduledManufacturing.CompletedManufacturing(tripled().info, day, day)
+    val state = InProgressOrder(orderData(NonEmptyList.one(completed)), nextDay)
+    rejectionOf(run(Command.ChangeManufacturingQuantity(manufacturingId, 1, Set.empty), state)) shouldEqual
+      List(ManufacturingError(ScheduledManufacturingError.CompletedManufacturingQuantityLocked))
+    run(Command.ChangeManufacturingQuantity(manufacturingId, 3, Set.empty), state) match
+      case EdomatonResult.Indecisive(notifications) => notifications.toList shouldBe empty
+      case other => fail(s"Unexpected result: $other")
+
+  it should "rescale a completed manufacturing once reopened, as one request does" in:
+    val completed = ScheduledManufacturing.CompletedManufacturing(tripled().info, day, day)
+    val reopened = run(
+      Command.ChangeManufacturingStatus(manufacturingId, ManufacturingStatus.InProgress, None),
+      InProgressOrder(orderData(NonEmptyList.one(completed)), nextDay),
+    ) match
+      case EdomatonResult.Accepted(newState, _, _) => newState
+      case other => fail(s"Unexpected result: $other")
+    run(Command.ChangeManufacturingQuantity(manufacturingId, 1, Set.empty), reopened) match
+      case EdomatonResult.Accepted(newState, _, _) =>
+        val rescaled = onlyManufacturing(newState)
+        rescaled.status shouldEqual ManufacturingStatus.InProgress
+        (rescaled.info.quantity: Int) shouldEqual 1
+        rescaled.info.tasks.toList.map(_.expectedDuration.value) shouldEqual List(33, 17, 1)
+      case other => fail(s"Unexpected result: $other")
+
+  it should "accept the same multiplier as a no-op, with no event and no recalculation" in:
+    val state = SuspendedOrder(orderData(NonEmptyList.one(tripled())), nextDay, day, None)
+    run(Command.ChangeManufacturingQuantity(manufacturingId, 3, Set.empty), state) match
+      case EdomatonResult.Indecisive(notifications) => notifications.toList shouldBe empty
+      case other => fail(s"Unexpected result: $other")
+
+  it should "reject rescaling an unknown manufacturing, or one of an order that is not in progress or suspended" in:
+    rejectionOf(run(Command.ChangeManufacturingQuantity(secondManufacturingId, 2, Set.empty), InProgressOrder(orderData(), nextDay))) shouldEqual
+      List(ManufacturingNotFound(secondManufacturingId))
+    rejectionOf(run(Command.ChangeManufacturingQuantity(manufacturingId, 2, Set.empty), CompletedOrder(orderData(), nextDay))) shouldEqual
+      List(OrderMustBeInProgressOrPaused)
+
+  it should "reject a rescale taking a value out of its range" in:
+    val huge = List(ScheduledMaterial(profile, Quantity(1000000000000L), UnitPrice(1L)))
+    val data = orderData(NonEmptyList.one(manufacturing().withMaterials(huge)))
+    rejectionOf(run(Command.ChangeManufacturingQuantity(manufacturingId, 2, Set.empty), InProgressOrder(data, nextDay))) shouldEqual
+      List(ManufacturingError(ScheduledManufacturingError.RescaleOutOfRange))
+
+  it should "replay a multiplier change from the stored values, never recomputing them" in:
+    def stored(id: ScheduledManufacturingId) = ManufacturingQuantityChanged(id, 2, Map(taskId -> TaskDuration(99)), materials.take(1), day)
+    val events = List(OrderCreated(orderData(), nextDay), stored(manufacturingId))
+    def replay = events.foldLeftM(Order.initial)((state, event) => Order.transition(event)(state).toEither)
+    replay shouldEqual replay
+    replay.map(onlyManufacturing) match
+      case Right(rescaled) =>
+        (rescaled.info.quantity: Int) shouldEqual 2
+        rescaled.info.tasks.toList.map(_.expectedDuration.value) shouldEqual List(99)
+        rescaled.info.tasks.toList.map(_.completedDuration.value) shouldEqual List(0)
+        rescaled.info.materials shouldEqual materials.take(1)
+      case other => fail(s"Unexpected replay: $other")
+    // A stored change for a manufacturing removed since then is skipped, never a replay failure.
+    Order.transition(stored(secondManufacturingId))(InProgressOrder(orderData(), nextDay)).isValid shouldBe true
 end OrderServiceTest

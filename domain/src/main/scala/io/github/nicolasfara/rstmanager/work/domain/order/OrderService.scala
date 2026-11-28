@@ -1,8 +1,10 @@
 package io.github.nicolasfara.rstmanager.work.domain.order
 
 import io.github.nicolasfara.rstmanager.hr.domain.EmployeeId
+import io.github.nicolasfara.rstmanager.warehouse.domain.material.MaterialId
 import io.github.nicolasfara.rstmanager.work.domain.manufacturing.ManufacturingDependencies
 import io.github.nicolasfara.rstmanager.work.domain.manufacturing.scheduled.{
+  ManufacturingQuantity,
   ManufacturingStatus,
   ScheduledManufacturing,
   ScheduledManufacturingId,
@@ -51,6 +53,14 @@ object OrderService extends Order.Service[OrderService.Command, OrderService.Not
     case ChangeManufacturingDependencies(dependencies: OrderDependencies)
     case ChangeTaskDependencies(manufacturingId: ScheduledManufacturingId, dependencies: ManufacturingDependencies)
     case SetManufacturingMaterials(manufacturingId: ScheduledManufacturingId, materials: List[ScheduledMaterial])
+    case UpdateDeliveryDate(newDeliveryDate: DateTime)
+
+    /** `wholeUnitMaterials`: the materials of the manufacturing counted in whole units (pieces, packs), rounded up to a whole unit when rescaled. */
+    case ChangeManufacturingQuantity(
+        manufacturingId: ScheduledManufacturingId,
+        newQuantity: Int :| ManufacturingQuantity,
+        wholeUnitMaterials: Set[MaterialId],
+    )
   end Command
 
   enum Notification derives CanEqual:
@@ -113,6 +123,16 @@ object OrderService extends Order.Service[OrderService.Command, OrderService.Not
     // Materials do not change the schedule, but the same notification is what the warehouse consumption reconciliation reacts to.
     case Command.SetManufacturingMaterials(manufacturingId, materials) =>
       decideAt((order, now) => order.changeManufacturingMaterials(manufacturingId, materials, now)).flatMap(publishSchedulingRecalculation)
+    case Command.UpdateDeliveryDate(newDeliveryDate) =>
+      decideAt((order, now) => order.updateDeliveryDate(newDeliveryDate, now)).flatMap(publishSchedulingRecalculation)
+    // Rescales the task estimates (planning) and the materials (warehouse consumption): both react to the same notification. The same multiplier
+    // changes nothing, so it requests no recalculation either.
+    case Command.ChangeManufacturingQuantity(manufacturingId, newQuantity, wholeUnitMaterials) =>
+      App.state.flatMap { before =>
+        decideAt((order, now) => order.changeManufacturingQuantity(manufacturingId, newQuantity, wholeUnitMaterials, now)).flatMap { after =>
+          if after == before then App.unit else publishSchedulingRecalculation(after)
+        }
+      }
   }
 
   /** Decides on the current state at the instant the command was issued, so events never read the clock. */

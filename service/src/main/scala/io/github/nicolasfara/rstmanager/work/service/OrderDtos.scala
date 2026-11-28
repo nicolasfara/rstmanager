@@ -169,6 +169,9 @@ object OrderDtos:
         s"$path: il materiale ${label(MaterialId(id))} compare in più righe; indica la quantità totale in una sola riga".invalidNec[Unit]
       }
 
+    /** The materials of the catalog counted in whole units (pieces, packs): a rescaled quantity of theirs is rounded up to a whole unit. */
+    def wholeUnitMaterials: Set[MaterialId] = materials.collect { case (id, stored) if !stored.info.unit.allowsFractions => id }.toSet
+
     /** A material counted in whole units (pieces, packs) takes a whole quantity. */
     private def counted(path: String, materialId: MaterialId, stored: Option[StoredMaterial], used: Quantity): ValidatedNec[String, Unit] =
       if stored.forall(_.info.unit.allowsFractions) || used.isWhole then ().validNec
@@ -464,46 +467,76 @@ object OrderDtos:
         List(ManufacturingDto.example),
       )
 
+  /**
+   * Edit of the order header: its priority, work deadline (`promisedDeliveryDate`), description and/or customer delivery date (`deliveryDate`,
+   * ISO-8601 date-time like at creation). Every field is optional; a missing one is left unchanged.
+   */
   final case class OrderUpdateRequest(
       priority: Option[String],
       promisedDeliveryDate: Option[String],
       description: Option[String] = None,
+      deliveryDate: Option[String] = None,
   ):
     def toCommands: ValidatedNec[String, List[OrderService.Command]] =
       (
         priority.traverse(priorityToDomain(_, "priority")),
         promisedDeliveryDate.traverse(parseDate(_, "promisedDeliveryDate")),
-      ).mapN { (parsedPriority, parsedDate) =>
+        deliveryDate.traverse(parseDate(_, "deliveryDate")),
+      ).mapN { (parsedPriority, parsedDate, parsedDeliveryDate) =>
         parsedPriority.map(OrderService.Command.ChangePriority.apply).toList ++
           parsedDate.map(OrderService.Command.UpdatePromisedDeliveryDate.apply).toList ++
-          description.map(d => OrderService.Command.ChangeDescription(normalizeText(d))).toList
+          description.map(d => OrderService.Command.ChangeDescription(normalizeText(d))).toList ++
+          parsedDeliveryDate.map(OrderService.Command.UpdateDeliveryDate.apply).toList
       }
 
   object OrderUpdateRequest:
     val example: OrderUpdateRequest =
-      OrderUpdateRequest(Some("urgent"), Some("2026-06-24T17:00:00.000Z"), Some("Priorità rivista dopo il sopralluogo"))
+      OrderUpdateRequest(
+        Some("urgent"),
+        Some("2026-06-24T17:00:00.000Z"),
+        Some("Priorità rivista dopo il sopralluogo"),
+        Some("2026-06-26T17:00:00.000Z"),
+      )
 
-  /** Recalibration of a manufacturing: its description, work deadline and/or lifecycle status. */
+  /**
+   * Recalibration of a manufacturing: its multiplier ×N (`quantity`, 1 to 999), description, work deadline and/or lifecycle status. A new `quantity`
+   * proportionally rescales the task estimates and the material quantities (see `Order.changeManufacturingQuantity`). Command order:
+   *   - a `status` other than `completed` goes first: the multiplier of a completed manufacturing is locked, so reopening it (or pausing it) must
+   *     happen before the rescale of the same request;
+   *   - then the `quantity`, so the description and deadline changes apply to the rescaled manufacturing;
+   *   - a `completed` status goes last, after the rescale, so the manufacturing is completed with its final estimates.
+   *
+   * `wholeUnitMaterials` are the materials of the manufacturing counted in whole units (see [[MaterialCatalog.wholeUnitMaterials]]): the rescale
+   * rounds them up to a whole unit.
+   */
   final case class ManufacturingUpdateRequest(
       description: Option[String],
       completionDate: Option[String],
       status: Option[String],
       reason: Option[String],
+      quantity: Option[Int] = None,
   ):
-    def toCommands(rawManufacturingId: UUID): ValidatedNec[String, List[OrderService.Command]] =
+    def toCommands(rawManufacturingId: UUID, wholeUnitMaterials: Set[MaterialId]): ValidatedNec[String, List[OrderService.Command]] =
       val manufacturingId = ScheduledManufacturingId(rawManufacturingId)
       (
+        quantity.traverse(_.refineValidatedNec[ManufacturingQuantity].leftMap(_.map(message => s"quantity: $message"))),
         completionDate.traverse(parseDate(_, "completionDate")),
         status.traverse(manufacturingStatusToDomain),
-      ).mapN { (parsedCompletionDate, parsedStatus) =>
-        description.map(d => OrderService.Command.ChangeManufacturingDescription(manufacturingId, normalizeText(d))).toList ++
-          parsedCompletionDate.map(date => OrderService.Command.ChangeManufacturingCompletionDate(manufacturingId, date)).toList ++
+      ).mapN { (parsedQuantity, parsedCompletionDate, parsedStatus) =>
+        val statusChange =
           parsedStatus.map(s => OrderService.Command.ChangeManufacturingStatus(manufacturingId, s, reason.flatMap(r => normalizeText(r)))).toList
+        val (statusFirst, statusLast) = if parsedStatus.contains(ManufacturingStatus.Completed) then (Nil, statusChange) else (statusChange, Nil)
+        statusFirst ++
+          parsedQuantity.map(OrderService.Command.ChangeManufacturingQuantity(manufacturingId, _, wholeUnitMaterials)).toList ++
+          description.map(d => OrderService.Command.ChangeManufacturingDescription(manufacturingId, normalizeText(d))).toList ++
+          parsedCompletionDate.map(date => OrderService.Command.ChangeManufacturingCompletionDate(manufacturingId, date)).toList ++
+          statusLast
       }
+  end ManufacturingUpdateRequest
 
   object ManufacturingUpdateRequest:
     val example: ManufacturingUpdateRequest =
-      ManufacturingUpdateRequest(Some("Serramenti in alluminio"), Some("2026-06-20T17:00:00.000Z"), Some("in_progress"), None)
+      ManufacturingUpdateRequest(Some("Serramenti in alluminio"), Some("2026-06-20T17:00:00.000Z"), Some("in_progress"), None, Some(2))
 
   /** Replaces the dependency graph between the order manufacturings. */
   final case class OrderDependenciesUpdateRequest(dependencies: List[ManufacturingDependencyDto]):

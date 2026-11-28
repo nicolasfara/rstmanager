@@ -1,6 +1,7 @@
 package io.github.nicolasfara.rstmanager.work.domain.order
 
 import io.github.nicolasfara.rstmanager.hr.domain.EmployeeId
+import io.github.nicolasfara.rstmanager.warehouse.domain.material.MaterialId
 import io.github.nicolasfara.rstmanager.work.domain.manufacturing.ManufacturingDependencies
 import io.github.nicolasfara.rstmanager.work.domain.manufacturing.scheduled.*
 import io.github.nicolasfara.rstmanager.work.domain.order.OrderError.*
@@ -95,6 +96,15 @@ enum Order derives CanEqual:
     }
       .validate(_.mustBeInProgressOrSuspended)
 
+  /**
+   * Changes the customer delivery date of an active or suspended order (the baseline for delay decisions). Like at creation, any date is accepted;
+   * the work deadline is a separate value and does not move with it.
+   */
+  def updateDeliveryDate(newDeliveryDate: DateTime, now: DateTime): Decision[OrderError, OrderEvent, Order] =
+    this
+      .perform(mustBeInProgressOrSuspended.toDecision *> OrderDeliveryDateChanged(newDeliveryDate, now).accept)
+      .validate(_.mustBeInProgressOrSuspended)
+
   /** Reopens a cancelled or completed order, returning it to the in-progress state. */
   def reopen(now: DateTime): Decision[OrderError, OrderEvent, Order] =
     this.decide {
@@ -167,6 +177,32 @@ enum Order derives CanEqual:
       now: DateTime,
   ): Decision[OrderError, OrderEvent, Order] =
     editChecked(_ => validateMaterials(manufacturingId, materials))(ManufacturingMaterialsChanged(manufacturingId, materials, now))
+
+  /**
+   * Changes the multiplier ×N of a manufacturing inside an active or suspended order, proportionally rescaling it by `newQuantity / oldQuantity`:
+   *   - every task expected duration becomes `round_half_up(old × new / oldQuantity)` minutes, at least 1 when it was positive;
+   *   - every material quantity becomes `round_half_up(old × new / oldQuantity)` thousandths of its unit, at least 1 thousandth; a material in
+   *     `wholeUnitMaterials` (counted in pieces or packs, as the service knows from the warehouse) is then rounded up to a whole unit;
+   *   - completed durations and task states are untouched (a completed task stays completed), as is the manufacturing lifecycle state.
+   *
+   * The rescaled values are computed here and stored in the event, so replay never recomputes them. The same multiplier is a no-op: accepted with no
+   * event, even for a completed manufacturing; any other multiplier for a completed manufacturing is rejected
+   * (`CompletedManufacturingQuantityLocked`). An unknown manufacturing is rejected with `ManufacturingNotFound`.
+   */
+  def changeManufacturingQuantity(
+      manufacturingId: ScheduledManufacturingId,
+      newQuantity: Int :| ManufacturingQuantity,
+      wholeUnitMaterials: Set[MaterialId],
+      now: DateTime,
+  ): Decision[OrderError, OrderEvent, Order] =
+    mustBeInProgressOrSuspended
+      .andThen(order => rescaleManufacturing(dataOf(order), manufacturingId, newQuantity, wholeUnitMaterials).toValidatedNec)
+      .toDecision
+      .flatMap {
+        case None => Decision.pure(this)
+        case Some((taskExpectedDurations, materials)) =>
+          edit(ManufacturingQuantityChanged(manufacturingId, newQuantity, taskExpectedDurations, materials, now))
+      }
 
   /** Adds a task to a manufacturing inside an active or suspended order; its id must be new and its prerequisites must exist without a cycle. */
   def addManufacturingTask(
@@ -329,6 +365,11 @@ object Order extends DomainModel[Order, OrderEvent, OrderError]:
         case order: InProgressOrder => order.focus(_.data.description).replace(newDescription)
         case order: SuspendedOrder => order.focus(_.data.description).replace(newDescription)
       }
+    case OrderDeliveryDateChanged(newDeliveryDate, _) =>
+      _.mustBeInProgressOrSuspended.map {
+        case order: InProgressOrder => order.focus(_.data.deliveryDate).replace(newDeliveryDate)
+        case order: SuspendedOrder => order.focus(_.data.deliveryDate).replace(newDeliveryDate)
+      }
     case ManufacturingDependenciesChanged(newDependencies, _) =>
       _.mustBeInProgressOrSuspended.map(replayManufacturingDependencies(_, newDependencies))
     case TaskDependenciesChanged(manufacturingId, newDependencies, _) =>
@@ -373,7 +414,9 @@ object Order extends DomainModel[Order, OrderEvent, OrderError]:
     case ManufacturingDependenciesChanged(newDependencies, _) => Some(changeManufacturingDependencies(_, newDependencies))
     case TaskDependenciesChanged(manufacturingId, newDependencies, _) => Some(changeTaskDependencies(_, manufacturingId, newDependencies))
     case ManufacturingMaterialsChanged(manufacturingId, materials, _) => Some(changeManufacturingMaterials(_, manufacturingId, materials))
+    case ManufacturingQuantityChanged(manufacturingId, newQuantity, taskExpectedDurations, materials, _) =>
+      Some(changeManufacturingQuantity(_, manufacturingId, newQuantity, taskExpectedDurations, materials))
     case OrderCreated(_, _) | OrderCancelled(_, _) | OrderSuspended(_, _) | OrderReactivated(_) | OrderCompleted(_) | OrderDelivered(_) |
-        OrderPromisedDeliveryDateChanged(_, _) | OrderPriorityChanged(_, _) | OrderDescriptionChanged(_, _) =>
+        OrderPromisedDeliveryDateChanged(_, _) | OrderPriorityChanged(_, _) | OrderDescriptionChanged(_, _) | OrderDeliveryDateChanged(_, _) =>
       None
 end Order

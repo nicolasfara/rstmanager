@@ -130,7 +130,7 @@ object OrderFormView:
 
   // ---- Summary -----------------------------------------------------------------------------------
 
-  /** What the "Riepilogo" shows, live. */
+  /** What the "Riepilogo" shows, live. While `provisional`, hours and cost are estimates (a new ×N not saved yet): shown as "≈ …" with a note. */
   final case class Summary(
       number: Signal[String],
       customer: Signal[String],
@@ -140,7 +140,12 @@ object OrderFormView:
       manufacturings: Signal[Int],
       minutes: Signal[Int],
       materialsCost: Signal[String],
+      provisional: Signal[Boolean] = Signal.fromValue(false),
   )
+
+  /** `text` marked "≈" while `provisional`. */
+  private def estimated(text: Signal[String], provisional: Signal[Boolean]): Signal[String] =
+    text.combineWith(provisional).map((value, estimate) => if estimate then s"≈ $value" else value)
 
   /** The sticky sidebar: "Riepilogo" with the summary rows, then `extra` (checklists, actions). */
   def sidebar(summary: Summary)(extra: Modifier[HtmlElement]*): HtmlElement =
@@ -158,16 +163,20 @@ object OrderFormView:
       div(
         cls := "space-y-1.5 border-t border-slate-100 pt-3",
         summaryRow("Lavorazioni", summary.manufacturings.map(_.toString)),
-        summaryRow("Ore totali", summary.minutes.map(OrderCreateModel.hoursText)),
-        summaryRow("Costo materiali", summary.materialsCost.map(WarehouseFormats.formatEuro)),
+        summaryRow("Ore totali", estimated(summary.minutes.map(OrderCreateModel.hoursText), summary.provisional)),
+        summaryRow("Costo materiali", estimated(summary.materialsCost.map(WarehouseFormats.formatEuro), summary.provisional)),
+        child.maybe <-- summary.provisional.distinct.map(
+          Option.when(_)(p(cls := "text-xs text-slate-500", "≈ stime con la nuova quantità: definitive al salvataggio.")),
+        ),
       ),
       extra,
     )
 
   /** "n lav. · h:mm h · € x", the totals of the mobile bar. */
   def mobileTotals(summary: Summary): Signal[String] =
-    summary.manufacturings.combineWith(summary.minutes, summary.materialsCost).map { (count, minutes, cost) =>
-      s"$count lav. · ${OrderCreateModel.hoursText(minutes)} · ${WarehouseFormats.formatEuro(cost)}"
+    summary.manufacturings.combineWith(summary.minutes, summary.materialsCost, summary.provisional).map { (count, minutes, cost, estimate) =>
+      val mark = if estimate then "≈ " else ""
+      s"$count lav. · $mark${OrderCreateModel.hoursText(minutes)} · $mark${WarehouseFormats.formatEuro(cost)}"
     }
 
   // ---- Recap -------------------------------------------------------------------------------------

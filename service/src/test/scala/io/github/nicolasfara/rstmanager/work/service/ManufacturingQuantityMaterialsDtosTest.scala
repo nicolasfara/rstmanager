@@ -2,10 +2,17 @@ package io.github.nicolasfara.rstmanager.work.service
 
 import java.util.UUID
 
+import io.github.nicolasfara.rstmanager.service.http.ApiError
 import io.github.nicolasfara.rstmanager.warehouse.domain.{ Quantity, UnitOfMeasure, UnitPrice }
 import io.github.nicolasfara.rstmanager.warehouse.domain.material.{ MaterialCode, MaterialDescription, MaterialId, MaterialInfo, MaterialRecord }
 import io.github.nicolasfara.rstmanager.warehouse.service.MaterialApp.StoredMaterial
 import io.github.nicolasfara.rstmanager.work.domain.manufacturing.{ Manufacturing, ManufacturingMaterial }
+import io.github.nicolasfara.rstmanager.work.domain.manufacturing.scheduled.{
+  ManufacturingStatus,
+  ScheduledManufacturingError,
+  ScheduledManufacturingId,
+}
+import io.github.nicolasfara.rstmanager.work.domain.order.{ OrderError, OrderService }
 import io.github.nicolasfara.rstmanager.work.domain.task.{ Task, TaskDuration, TaskId, TaskName }
 import io.github.nicolasfara.rstmanager.work.service.ManufacturingHttpApi.{
   CatalogMaterialDto,
@@ -14,13 +21,19 @@ import io.github.nicolasfara.rstmanager.work.service.ManufacturingHttpApi.{
   ManufacturingResponse,
   given,
 }
-import io.github.nicolasfara.rstmanager.work.service.OrderDtos.{ ManufacturingDto, MaterialCatalog, given }
+import io.github.nicolasfara.rstmanager.work.service.OrderDtos.{
+  ManufacturingDto,
+  ManufacturingUpdateRequest,
+  MaterialCatalog,
+  OrderUpdateRequest,
+  given,
+}
 
 import cats.data.ValidatedNec
 import cats.effect.{ IO, Ref }
 import cats.effect.unsafe.implicits.global
 import cats.syntax.all.*
-import com.github.nscala_time.time.Imports.LocalDate
+import com.github.nscala_time.time.Imports.{ DateTime, LocalDate }
 import io.circe.Json
 import io.circe.parser.decode
 import io.circe.syntax.*
@@ -157,6 +170,51 @@ class ManufacturingQuantityMaterialsDtosTest extends AnyFlatSpecLike:
     val json = ManufacturingDto.example.asJson.mapObject(_.remove("quantity"))
     json.as[ManufacturingDto].map(_.quantity) shouldEqual Right(None)
     json.mapObject(_.add("quantity", Json.fromInt(3))).as[ManufacturingDto].map(_.quantity) shouldEqual Right(Some(3))
+
+  "ManufacturingUpdateRequest" should "reopen or pause before the rescale, and complete after it" in:
+    val manufacturingId = ScheduledManufacturingId(id)
+    val request = ManufacturingUpdateRequest(Some("Serramenti"), None, Some("in_progress"), None, Some(2))
+    valid(request.toCommands(id, Set(MaterialId(screwsId)))) shouldEqual List(
+      OrderService.Command.ChangeManufacturingStatus(manufacturingId, ManufacturingStatus.InProgress, None),
+      OrderService.Command.ChangeManufacturingQuantity(manufacturingId, 2, Set(MaterialId(screwsId))),
+      OrderService.Command.ChangeManufacturingDescription(manufacturingId, Some("Serramenti")),
+    )
+    valid(request.copy(status = Some("completed")).toCommands(id, Set.empty)) shouldEqual List(
+      OrderService.Command.ChangeManufacturingQuantity(manufacturingId, 2, Set.empty),
+      OrderService.Command.ChangeManufacturingDescription(manufacturingId, Some("Serramenti")),
+      OrderService.Command.ChangeManufacturingStatus(manufacturingId, ManufacturingStatus.Completed, None),
+    )
+    valid(request.copy(status = None).toCommands(id, Set.empty)).headOption shouldEqual
+      Some(OrderService.Command.ChangeManufacturingQuantity(manufacturingId, 2, Set.empty))
+    valid(request.copy(quantity = None, status = None).toCommands(id, Set.empty)) shouldEqual
+      List(OrderService.Command.ChangeManufacturingDescription(manufacturingId, Some("Serramenti")))
+
+  it should "know from the warehouse which materials are counted in whole units" in:
+    MaterialCatalog(materials).wholeUnitMaterials shouldEqual Set(MaterialId(screwsId))
+
+  it should "reject a multiplier out of 1 to 999" in:
+    List(0, 1000).map(n => errors(ManufacturingUpdateRequest(None, None, None, None, Some(n)).toCommands(id, Set.empty))) shouldEqual
+      List.fill(2)(List("quantity: La quantità della lavorazione deve essere compresa fra 1 e 999"))
+
+  it should "decode a request without quantity, as before the multiplier could change" in:
+    val json = Json.obj("description" -> Json.fromString("Serramenti"))
+    json.as[ManufacturingUpdateRequest] shouldEqual Right(ManufacturingUpdateRequest(Some("Serramenti"), None, None, None, None))
+    json.mapObject(_.add("quantity", Json.fromInt(3))).as[ManufacturingUpdateRequest].map(_.quantity) shouldEqual Right(Some(3))
+
+  "The order API" should "answer 409 when the multiplier of a completed manufacturing is changed" in:
+    OrderHttpApi.conflict(OrderError.ManufacturingError(ScheduledManufacturingError.CompletedManufacturingQuantityLocked)) shouldEqual
+      (StatusCode.Conflict -> ApiError("manufacturing-quantity-locked", "Lavorazione completata: la quantità non è modificabile.", Nil))
+
+  "OrderUpdateRequest" should "change the customer delivery date, parsed like at creation" in:
+    val request = OrderUpdateRequest(None, None, None, Some("2026-06-26T17:00:00.000Z"))
+    valid(request.toCommands) shouldEqual List(OrderService.Command.UpdateDeliveryDate(DateTime.parse("2026-06-26T17:00:00.000Z")))
+    errors(request.copy(deliveryDate = Some("26/06/2026")).toCommands) shouldEqual List("deliveryDate must be an ISO-8601 date-time.")
+
+  it should "decode a request without deliveryDate, as before the delivery date could change" in:
+    val json = Json.obj("priority" -> Json.fromString("urgent"))
+    json.as[OrderUpdateRequest] shouldEqual Right(OrderUpdateRequest(Some("urgent"), None, None, None))
+    json.mapObject(_.add("deliveryDate", Json.fromString("2026-06-26T17:00:00.000Z"))).as[OrderUpdateRequest].map(_.deliveryDate) shouldEqual
+      Right(Some("2026-06-26T17:00:00.000Z"))
 
   /** The material the order example names. */
   private def exampleMaterials: Map[MaterialId, StoredMaterial] =

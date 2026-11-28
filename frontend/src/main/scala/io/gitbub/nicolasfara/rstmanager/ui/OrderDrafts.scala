@@ -305,7 +305,26 @@ object OrderDrafts:
 
     /** Back to the proposed work deadline ("↺ Usa proposta"), which follows the delivery date again. */
     def withProposedDeadline: HeaderState = copy(workDeadline = proposedDeadline(deliveryDate), workDeadlineManuallyEdited = false)
+
+    /**
+     * The work deadline the planner suggests to avoid delays ("Usa data proposta"): kept as typed by hand, with the customer delivery moved to
+     * [[deadlineLeadDays]] days after it unless it is already later.
+     */
+    def withSuggestedDeadline(day: String): HeaderState =
+      val delivery = shiftDay(day, deadlineLeadDays).filter(_ > deliveryDate.trim.nn).getOrElse(deliveryDate)
+      copy(workDeadline = day, workDeadlineManuallyEdited = true, deliveryDate = delivery)
   end HeaderState
+
+  /**
+   * A manufacturing after "Usa data proposta" moved the work deadline from `previous` to `suggested`: an explicit completion date on the previous
+   * deadline day follows the deadline, any other one is kept (an empty date inherits the deadline anyway). The request carries the inherited dates
+   * filled in, so the server cannot tell them from explicit ones on the deadline day: its check moves both, and this mirrors it, so the order created
+   * is the one the suggestion was checked with.
+   */
+  def followSuggestedDeadline(core: MfgCoreState, previous: String, suggested: String): MfgCoreState =
+    val date = core.completionDate.trim.nn
+    val deadline = previous.trim.nn
+    if date.nonEmpty && date == deadline then core.copy(completionDate = suggested) else core
 
   object HeaderState:
     /** A blank header with the generated `number`, created `today` (`yyyy-MM-dd`), normal priority. */

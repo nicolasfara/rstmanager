@@ -110,6 +110,17 @@ enum ScheduledTask(val id: ScheduledTaskId, val taskId: TaskId, val expectedDura
   def changeExpectedDuration(newExpectedDuration: TaskDuration, at: DateTime): ScheduledTask =
     withDuration(newExpectedDuration, completedDuration, at)
 
+  /**
+   * Replaces the expected duration keeping the state and the completed duration as they are: a completed task stays completed and an open one stays
+   * open, even when its work now covers (or no longer covers) the estimate. Used when the whole manufacturing is rescaled, which re-estimates the
+   * work without recording any progress.
+   */
+  def withExpectedDuration(newExpectedDuration: TaskDuration): ScheduledTask = this match
+    case InProgressTask(id, taskId, _, completedDuration) => InProgressTask(id, taskId, newExpectedDuration, completedDuration)
+    case CompletedTask(id, taskId, _, completedDuration, completionDate) =>
+      CompletedTask(id, taskId, newExpectedDuration, completedDuration, completionDate)
+    case PendingTask(id, taskId, _) => PendingTask(id, taskId, newExpectedDuration)
+
   /** Re-derives the state from the durations; a task that was already completed keeps its original completion timestamp. */
   private def withDuration(expected: TaskDuration, completed: TaskDuration, at: DateTime): ScheduledTask =
     if completed.value >= expected.value then

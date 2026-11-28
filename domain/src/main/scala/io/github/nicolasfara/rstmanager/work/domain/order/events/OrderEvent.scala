@@ -3,6 +3,7 @@ package io.github.nicolasfara.rstmanager.work.domain.order.events
 import io.github.nicolasfara.rstmanager.hr.domain.EmployeeId
 import io.github.nicolasfara.rstmanager.work.domain.manufacturing.ManufacturingDependencies
 import io.github.nicolasfara.rstmanager.work.domain.manufacturing.scheduled.{
+  ManufacturingQuantity,
   ManufacturingStatus,
   ScheduledManufacturing,
   ScheduledManufacturingId,
@@ -136,4 +137,19 @@ enum OrderEvent derives CanEqual:
 
   /** The materials of a manufacturing have been replaced; each line carries the customer price frozen when it was added. */
   case ManufacturingMaterialsChanged(manufacturingId: ScheduledManufacturingId, materials: List[ScheduledMaterial], changedOn: DateTime)
+
+  /** The customer delivery date of the order (the baseline for delay decisions) has changed. */
+  case OrderDeliveryDateChanged(newDeliveryDate: DateTime, changedOn: DateTime)
+
+  /**
+   * The multiplier ×N of a manufacturing has changed. The event records the outcome of the proportional rescale decided at that time: the new
+   * expected duration of each task (by scheduled task id) and the new material lines. Task progress and states are untouched.
+   */
+  case ManufacturingQuantityChanged(
+      manufacturingId: ScheduledManufacturingId,
+      newQuantity: Int :| ManufacturingQuantity,
+      taskExpectedDurations: Map[ScheduledTaskId, TaskDuration],
+      materials: List[ScheduledMaterial],
+      changedOn: DateTime,
+  )
 end OrderEvent

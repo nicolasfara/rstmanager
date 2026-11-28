@@ -1,9 +1,11 @@
 package io.github.nicolasfara.rstmanager.work.domain.order
 
 import io.github.nicolasfara.rstmanager.hr.domain.EmployeeId
+import io.github.nicolasfara.rstmanager.warehouse.domain.material.MaterialId
 import io.github.nicolasfara.rstmanager.work.domain.manufacturing.{ ManufacturingDependencies, ManufacturingDependencyError }
 import io.github.nicolasfara.rstmanager.work.domain.manufacturing.ManufacturingDependencies.*
 import io.github.nicolasfara.rstmanager.work.domain.manufacturing.scheduled.{
+  ManufacturingQuantity,
   ManufacturingStatus,
   ScheduledManufacturing,
   ScheduledManufacturingError,
@@ -17,6 +19,7 @@ import io.github.nicolasfara.rstmanager.work.domain.task.scheduled.{ ScheduledTa
 
 import cats.syntax.all.*
 import com.github.nscala_time.time.Imports.DateTime
+import io.github.iltotore.iron.*
 import monocle.syntax.all.*
 
 /**
@@ -150,6 +153,35 @@ object OrderOperations:
       materials: List[ScheduledMaterial],
   ): Either[OrderError, ActiveOrder] =
     updateManufacturing(order, manufacturingId)(_.withMaterials(materials).asRight)
+
+  /**
+   * Applies a recorded multiplier change to one of the order manufacturings: the new quantity, task estimates and material lines, as stored in the
+   * event. Task progress and states and the manufacturing lifecycle state are kept.
+   */
+  def changeManufacturingQuantity(
+      order: ActiveOrder,
+      manufacturingId: ScheduledManufacturingId,
+      quantity: Int :| ManufacturingQuantity,
+      taskExpectedDurations: Map[ScheduledTaskId, TaskDuration],
+      materials: List[ScheduledMaterial],
+  ): Either[OrderError, ActiveOrder] =
+    updateManufacturing(order, manufacturingId)(_.withQuantity(quantity, taskExpectedDurations, materials).asRight)
+
+  /**
+   * Decides the proportional rescale of one of the order manufacturings to `newQuantity`: the new task estimates and material lines, or `None` when
+   * the multiplier does not change (nothing to rescale). The materials in `wholeUnitMaterials` are rounded up to whole units. Fails when the
+   * manufacturing is unknown or a rescaled value leaves its range.
+   */
+  def rescaleManufacturing(
+      data: OrderData,
+      manufacturingId: ScheduledManufacturingId,
+      newQuantity: Int :| ManufacturingQuantity,
+      wholeUnitMaterials: Set[MaterialId],
+  ): Either[OrderError, Option[(Map[ScheduledTaskId, TaskDuration], List[ScheduledMaterial])]] =
+    findManufacturing(data, manufacturingId).flatMap { manufacturing =>
+      if (manufacturing.info.quantity: Int) == (newQuantity: Int) then None.asRight
+      else manufacturing.rescaledTo(newQuantity, wholeUnitMaterials).bimap(OrderError.ManufacturingError.apply, Some(_))
+    }
 
   /** Adds a task to one of the order manufacturings. */
   def addManufacturingTask(

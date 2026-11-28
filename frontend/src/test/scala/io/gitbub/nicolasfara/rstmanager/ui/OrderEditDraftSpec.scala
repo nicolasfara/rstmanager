@@ -90,7 +90,7 @@ final class OrderEditDraftSpec extends AnyFunSuite with Matchers:
     isDirty(draft) shouldBe false
     issues(draft, names, contexts) shouldBe Nil
     effects(draft, contexts) shouldBe Nil
-    draft.header shouldBe HeaderValues("normal", "2026-08-05", "Descrizione")
+    draft.header shouldBe HeaderValues("normal", "2026-08-05", "Descrizione", "2026-08-10")
     draft.mfgs.find(_.id == mfgB).map(_.current.dependsOn) shouldBe Some(Set(mfgA.toString))
 
   test("changes are labelled by section, manufacturing code and task name"):
@@ -191,14 +191,187 @@ final class OrderEditDraftSpec extends AnyFunSuite with Matchers:
     newTaskIssues(OrderDrafts.TaskState(sewing.toString, "0:45", Set.empty, ""), present) shouldBe Nil
     addTaskRequest(OrderDrafts.TaskState(sewing.toString, "0:45", Set.empty, "")) shouldBe Some(AddTaskRequest(sewing, 45, Nil, None))
 
-  test("the ×N of a saved manufacturing comes from the server, follows a rebase and is never a change or an effect"):
+  test("the ×N of a saved manufacturing comes from the server and follows a rebase"):
     val tripled = order.copy(manufacturings = List(mA.copy(quantity = 3), mB))
     val draft = fromOrder(tripled, keys())
     draft.mfgs.map(_.quantity) shouldBe List(3, 1)
+    draft.mfgs.map(_.current.quantity) shouldBe List("3", "1")
     val rebased = rebase(withPriority(draft, "urgent"), order.copy(manufacturings = List(mA.copy(quantity = 2), mB)), keys())
     rebased.mfgs.map(_.quantity) shouldBe List(2, 1)
     changes(rebased, names).map(_.label) shouldBe List("Testata: priorità")
     effects(fromOrder(tripled, keys()), contexts) shouldBe Nil
+
+  test("rescaled minutes: × new / old, rounded half up, at least one minute (the server rule)"):
+    rescaledMinutes(60, 2, 3) shouldBe 90
+    rescaledMinutes(45, 2, 3) shouldBe 68 // 67.5
+    rescaledMinutes(100, 3, 1) shouldBe 33
+    rescaledMinutes(50, 3, 1) shouldBe 17
+    rescaledMinutes(5, 2, 1) shouldBe 3 // 2.5
+    rescaledMinutes(1, 3, 1) shouldBe 1 // 0.33, at least one minute
+    rescaledMinutes(0, 3, 1) shouldBe 0 // nothing planned stays nothing
+    rescaledMinutes(120, 1, 999) shouldBe 119880
+
+  test("rescaled material quantities: the same rule on thousandths, 3 decimals"):
+    rescaledQuantity("2.000", 1, 3, false) shouldBe Some("6.000")
+    rescaledQuantity("2.500", 3, 1, false) shouldBe Some("0.833")
+    rescaledQuantity("2.000", 3, 1, false) shouldBe Some("0.667")
+    rescaledQuantity("1.000", 3, 2, false) shouldBe Some("0.667")
+    rescaledQuantity("0.005", 2, 1, false) shouldBe Some("0.003") // 0.0025
+    rescaledQuantity("0.001", 3, 1, false) shouldBe Some("0.001") // at least one thousandth
+    rescaledQuantity("0.000", 3, 1, false) shouldBe Some("0.000")
+    rescaledQuantity("abc", 2, 1, false) shouldBe None
+
+  test("materials counted in whole units round up after the rescale"):
+    isWholeUnit(Some("pieces")) shouldBe true
+    isWholeUnit(Some("packs")) shouldBe true
+    isWholeUnit(Some("linear_meters")) shouldBe false
+    isWholeUnit(Some("kilograms")) shouldBe false
+    isWholeUnit(None) shouldBe false
+    rescaledQuantity("3.000", 2, 1, true) shouldBe Some("2.000") // 1.5 -> 2
+    rescaledQuantity("4.000", 2, 1, true) shouldBe Some("2.000")
+    rescaledQuantity("2.000", 3, 4, true) shouldBe Some("3.000") // 2.667 -> 3
+    rescaledQuantity("1.000", 3, 1, true) shouldBe Some("1.000") // at least one unit
+    rescaledQuantity("0.000", 3, 1, true) shouldBe Some("0.000")
+    rescaledQuantity("2.500", 2, 1, false) shouldBe Some("1.250")
+
+  test("the rescale preview rounds up the whole-unit materials"):
+    val pieces = line.copy(unit = Some("pieces"), quantity = "3.000")
+    val draft = setQuantity(fromOrder(order.copy(manufacturings = List(mA.copy(quantity = 2, materials = List(pieces)), mB)), keys()), mfgA, "1")
+    rescalePreview(draft.mfgs.head, names).toList.flatMap(_.materials).map(item => (item.before, item.after)) shouldBe List(("3 pz", "2 pz"))
+
+  test("a new ×N rescales the planned hours not typed by hand and is sent before them"):
+    val draft = setQuantity(fromOrder(order, keys()), mfgA, "2")
+    val row = draft.mfgs.head
+    row.targetQuantity shouldBe Some(2)
+    row.shownQuantity shouldBe 2
+    row.tasks.map(_.current.expected) shouldBe List("2:00", "4:00")
+    changes(draft, names).map(_.label) shouldBe List("MFG-01: quantità (×N)")
+    effects(draft, contexts) shouldBe List(EditOp.UpdateMfg(mfgA, ManufacturingUpdateRequest(None, None, None, None, Some(2))))
+    // A hand edit is sent as an absolute value after the rescale, and survives a further ×N change.
+    val overridden = setQuantity(updateTask(draft, mfgA, taskA1)(_.copy(expected = "1:30")), mfgA, "3")
+    overridden.mfgs.head.tasks.map(_.current.expected) shouldBe List("1:30", "6:00")
+    effects(overridden, contexts) shouldBe List(
+      EditOp.UpdateMfg(mfgA, ManufacturingUpdateRequest(None, None, None, None, Some(3))),
+      EditOp.UpdateTask(mfgA, taskA1, TaskProgressUpdateRequest(None, Some(90))),
+    )
+
+  test("planned hours typed equal to the rescaled value stay typed on a further ×N change"):
+    // 1:00 at ×1 -> ×2 shows 2:00; the user types 2:00 on purpose, then ×3: the typed value is kept, not moved to 3:00.
+    val typed = setExpected(setQuantity(fromOrder(order, keys()), mfgA, "2"), mfgA, taskA1, "2:00")
+    typed.mfgs.head.tasks.head.expectedEdited shouldBe true
+    val tripled = setQuantity(typed, mfgA, "3")
+    tripled.mfgs.head.tasks.map(_.current.expected) shouldBe List("2:00", "6:00")
+    effects(tripled, contexts) shouldBe List(
+      EditOp.UpdateMfg(mfgA, ManufacturingUpdateRequest(None, None, None, None, Some(3))),
+      EditOp.UpdateTask(mfgA, taskA1, TaskProgressUpdateRequest(None, Some(120))),
+    )
+    // A structural response while the ×N is pending keeps the hand edit, even when the server holds the same hours.
+    val sameHours = mA.copy(tasks = List(task(taskA1, cutting, 120, 0), task(taskA2, sewing, 120, 30)))
+    val rebased = rebase(tripled, order.copy(manufacturings = List(sameHours, mB)), keys())
+    rebased.mfgs.head.tasks.head.expectedEdited shouldBe true
+    setQuantity(rebased, mfgA, "4").mfgs.head.tasks.head.current.expected shouldBe "2:00"
+
+  test("a hand edit confirmed by the server with no ×N pending follows the ×N again"):
+    val typed = updateTask(fromOrder(order, keys()), mfgA, taskA1)(_.copy(expected = "1:30"))
+    val savedMfg = mA.copy(tasks = List(task(taskA1, cutting, 90, 0), task(taskA2, sewing, 120, 30)))
+    val saved = rebase(typed, order.copy(manufacturings = List(savedMfg, mB)), keys())
+    saved.mfgs.head.tasks.head.expectedEdited shouldBe false
+    changes(saved, names) shouldBe Nil
+    setQuantity(saved, mfgA, "2").mfgs.head.tasks.head.current.expected shouldBe "3:00"
+
+  test("an invalid ×N is an issue and the untouched hours go back to the saved ones"):
+    val draft = setQuantity(setQuantity(fromOrder(order, keys()), mfgA, "2"), mfgA, "0")
+    draft.mfgs.head.tasks.map(_.current.expected) shouldBe List("1:00", "2:00")
+    issues(draft, names, contexts).map(i => (i.field, i.message)) shouldBe List(EditField.Mfg(mfgA, MfgPart.Quantity) -> quantityInvalid)
+    issues(setQuantity(fromOrder(order, keys()), mfgA, "1000"), names, contexts).map(_.message) shouldBe List(quantityInvalid)
+    changes(setQuantity(draft, mfgA, "1"), names) shouldBe Nil
+
+  test("after the ×N is saved the rescaled hours are the server ones: no change left"):
+    val draft = updateTask(setQuantity(fromOrder(order, keys()), mfgA, "2"), mfgA, taskA2)(_.copy(expected = "5:00"))
+    // Only the ×N was saved (the hand edit failed): the server rescaled both tasks.
+    val saved = mA.copy(quantity = 2, tasks = List(task(taskA1, cutting, 120, 0), task(taskA2, sewing, 240, 30)))
+    val rebased = rebase(draft, order.copy(manufacturings = List(saved, mB)), keys())
+    rebased.mfgs.head.tasks.map(_.current.expected) shouldBe List("2:00", "5:00")
+    changes(rebased, names).map(_.label) shouldBe List("MFG-01 · Cucitura: ore previste")
+
+  test("a task added while the ×N is unsaved follows the rescale"):
+    val draft = setQuantity(fromOrder(order, keys()), mfgA, "2")
+    val added = order.copy(manufacturings = List(mA.copy(tasks = mA.tasks :+ task(uuid(23), uuid(32), 30, 0)), mB))
+    val rebased = rebase(draft, added, keys())
+    rebased.mfgs.head.tasks.map(_.current.expected) shouldBe List("2:00", "4:00", "1:00")
+    changes(rebased, names).map(_.label) shouldBe List("MFG-01: quantità (×N)")
+
+  test("the rescale preview groups the planned hours and the materials, and says which values are typed by hand"):
+    val draft = setQuantity(fromOrder(order, keys()), mfgA, "3")
+    val preview = rescalePreview(draft.mfgs.head, names).getOrElse(fail("no preview"))
+    preview.hours shouldBe List(RescaleItem("Taglio", "1:00", "3:00", None), RescaleItem("Cucitura", "2:00", "6:00", None))
+    preview.materials.map(item => (item.label, item.before.takeWhile(_ != ' '), item.after.takeWhile(_ != ' '))) shouldBe List(("TES-001", "2", "6"))
+    preview.materialsTyped shouldBe false
+    // Hours typed by hand are saved in place of the rescaled ones; edited lines are not rescaled.
+    val typed = updateTask(draft, mfgA, taskA1)(_.copy(expected = "2:30"))
+    rescalePreview(typed.mfgs.head, names).map(_.hours.head) shouldBe Some(RescaleItem("Taglio", "1:00", "3:00", Some("2:30")))
+    val edited = updateMaterials(draft, mfgA)(_.map(_.copy(quantity = "5")))
+    rescalePreview(edited.mfgs.head, names).map(p => (p.materials, p.materialsTyped)) shouldBe Some((Nil, true))
+    rescalePreview(fromOrder(order, keys()).mfgs.head, names) shouldBe None
+
+  test("the rescale preview warns about open tasks whose hours done exceed the new planned hours"):
+    // Cucitura: 2:00 planned, 0:30 done; Taglio completed with 1:00 done.
+    val worked = mA.copy(quantity = 4, tasks = List(task(taskA1, cutting, 60, 60).copy(status = "completed"), task(taskA2, sewing, 120, 90)))
+    val draft = setQuantity(fromOrder(order.copy(manufacturings = List(worked, mB)), keys()), mfgA, "1")
+    rescalePreview(draft.mfgs.head, names).map(_.overruns) shouldBe Some(List(Overrun("Cucitura", "1:30", "0:30")))
+
+  test("provisional totals follow a new ×N: planned hours shown and materials rescaled at their price"):
+    val draft = setQuantity(fromOrder(order, keys()), mfgA, "2")
+    provisionalTotals(draft.mfgs.head) shouldBe Some(OrderDrafts.MfgTotals(2, 360, "40.00"))
+    provisionalTotals(fromOrder(order, keys()).mfgs.head) shouldBe None
+    val withCost = order.copy(materialsCost = "20.00")
+    provisionalOrderTotals(setQuantity(fromOrder(withCost, keys()), mfgA, "2")) shouldBe Some((450, "40.00"))
+    provisionalOrderTotals(fromOrder(withCost, keys())) shouldBe None
+
+  test("the deadline shifts by as many days as the customer delivery moves"):
+    // Delivery 10/08, deadline 05/08: five days of lead, kept.
+    val later = setDelivery(fromOrder(order, keys()), "2026-08-20")
+    later.header.deadline shouldBe "2026-08-15"
+    deadlineMovedWithDelivery(later) shouldBe Some("2026-08-15")
+    effects(later, contexts) shouldBe List(
+      EditOp.UpdateOrder(OrderUpdateRequest(None, Some("2026-08-15T00:00:00.000Z"), None, Some("2026-08-20T00:00:00.000Z"))),
+    )
+    val earlier = setDelivery(later, "2026-07-31")
+    earlier.header.deadline shouldBe "2026-07-26"
+    // Back to the saved delivery: back to the saved deadline, nothing left to save.
+    val back = setDelivery(earlier, "2026-08-10")
+    back.header.deadline shouldBe "2026-08-05"
+    deadlineMovedWithDelivery(back) shouldBe None
+    changes(back, names) shouldBe Nil
+
+  test("a deadline typed by hand no longer follows the delivery, until \"Usa proposta\""):
+    val typed = setDeadline(fromOrder(order, keys()), "2026-08-07")
+    val moved = setDelivery(typed, "2026-08-20")
+    moved.header.deadline shouldBe "2026-08-07"
+    deadlineMovedWithDelivery(moved) shouldBe None
+    changes(moved, names).map(_.label) shouldBe List("Testata: deadline fine lavorazione", "Testata: consegna cliente")
+    val proposed = useProposedDeadline(moved)
+    proposed.header.deadline shouldBe "2026-08-15"
+    setDelivery(proposed, "2026-08-25").header.deadline shouldBe "2026-08-20"
+
+  test("clearing the delivery leaves the deadline; the next delivery shifts it from the last one"):
+    val cleared = setDelivery(fromOrder(order, keys()), "")
+    cleared.header.deadline shouldBe "2026-08-05"
+    setDelivery(cleared, "2026-08-12").header.deadline shouldBe "2026-08-07"
+
+  test("manufacturings with a deadline after a changed delivery are pointed out"):
+    val draft = fromOrder(order, keys())
+    mfgsAfterNewDelivery(draft) shouldBe Nil
+    mfgsAfterNewDelivery(setDelivery(draft, "2026-08-01")) shouldBe List("MFG-02")
+    mfgsAfterNewDelivery(setDelivery(draft, "2026-07-30")) shouldBe List("MFG-01", "MFG-02")
+    mfgsAfterNewDelivery(setDelivery(draft, "")) shouldBe Nil
+    isAfterDelivery("2026-08-02", "2026-08-01") shouldBe true
+    isAfterDelivery("2026-08-01", "2026-08-01") shouldBe false
+    isAfterDelivery("", "2026-08-01") shouldBe false
+
+  test("a cleared customer delivery is an issue"):
+    val draft = setDelivery(fromOrder(order, keys()), "")
+    issues(draft, names, contexts).map(i => (i.field, i.message)) shouldBe List(EditField.Header(HeaderPart.Delivery) -> deliveryRequired)
 
   test("stock warnings count the edited lines of the open manufacturings and the new ones, never a completed one"):
     val completedB = mB.copy(status = "completed", materials = List(line.copy(quantity = "5.000")))

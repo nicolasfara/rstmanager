@@ -253,10 +253,6 @@ object PlanningPage:
       // The task's overall progress: (completed, expected) hours.
       val progress: Signal[Option[(Int, Int)]] =
         scheduledTaskById.map(_.get(slice.taskId).map(task => (task.completedMinutes.getOrElse(0), task.expectedMinutes)))
-      val percent: Signal[Int] = progress.map {
-        case Some((completed, expected)) if expected > 0 => math.min(100, math.max(0, completed * 100 / expected))
-        case _ => 0
-      }
       val manufacturingCode: Signal[String] =
         manufacturingCodes.map(_.getOrElse(slice.manufacturingId, Formats.shortId(slice.manufacturingId)))
       val manufacturingDescription: Signal[Option[String]] =
@@ -341,25 +337,7 @@ object PlanningPage:
           ),
         ),
         // Task progress: thin bar + completed/total hours, green once the estimate is covered
-        div(
-          cls := "mt-2 flex items-center gap-2",
-          div(
-            cls := "h-1.5 min-w-0 flex-1 overflow-hidden rounded-full bg-white/80",
-            div(
-              cls := "h-full rounded-full transition-all",
-              cls <-- percent.map(p => if p >= 100 then "bg-emerald-500" else "bg-slate-500/70"),
-              width <-- percent.map(p => s"$p%"),
-            ),
-          ),
-          span(
-            cls := "shrink-0 text-[11px] tabular-nums text-slate-500",
-            title := "Ore svolte / ore totali del task",
-            child.text <-- progress.map {
-              case Some((completed, expected)) => s"${Formats.duration(completed)}/${Formats.duration(expected)}h"
-              case None => "—"
-            },
-          ),
-        ),
+        div(cls := "mt-2", progressBar(progress, "bg-white/80", "Ore svolte / ore totali del task")),
         // Employee assignment + projected remaining hours
         div(
           cls := "mt-2 flex items-center justify-between gap-2 border-t border-white/60 pt-1.5 text-xs",

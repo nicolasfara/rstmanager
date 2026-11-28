@@ -271,7 +271,13 @@ object Dtos:
       dependencies: Option[List[ManufacturingDependencyByIndexDto]] = None,
   )
 
-  final case class OrderUpdateRequest(priority: Option[String], promisedDeliveryDate: Option[String], description: Option[String] = None)
+  /** Partial update of an order: only the defined fields change. `deliveryDate` (customer delivery) is the same ISO text as [[OrderRequest]]. */
+  final case class OrderUpdateRequest(
+      priority: Option[String],
+      promisedDeliveryDate: Option[String],
+      description: Option[String] = None,
+      deliveryDate: Option[String] = None,
+  )
   final case class TransitionRequest(action: String, reason: Option[String])
   final case class TaskProgressUpdateRequest(completedMinutes: Option[Int], expectedMinutes: Option[Int])
 
@@ -281,12 +287,16 @@ object Dtos:
   /** Replaces the task dependency graph of a manufacturing. */
   final case class TaskDependenciesUpdateRequest(dependencies: List[TaskDependencyDto])
 
-  /** Update a manufacturing's free-text description, work deadline and/or lifecycle status (`reason` used when pausing). */
+  /**
+   * Update a manufacturing's free-text description, work deadline and/or lifecycle status (`reason` used when pausing). `quantity` (the multiplier
+   * ×N, 1..999) is applied first by the server, which rescales the expected task durations and the material quantities proportionally.
+   */
   final case class ManufacturingUpdateRequest(
       description: Option[String],
       completionDate: Option[String],
       status: Option[String],
       reason: Option[String],
+      quantity: Option[Int] = None,
   )
 
   /** Add a new scheduled task (referencing a catalog task) to a manufacturing, optionally with a preferred employee. */

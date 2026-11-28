@@ -80,7 +80,7 @@ class OpenApiExamplesTest extends AnyFlatSpecLike:
     orderData.setOfManufacturing.head.info.materials.map(_.unitPrice) shouldBe List(UnitPrice(185000L))
     validOrFail(MaterialsUpdateRequest.example.toCommand(generatedManufacturingId, exampleCatalog, Nil))
     validOrFail(OrderUpdateRequest.example.toCommands)
-    validOrFail(ManufacturingUpdateRequest.example.toCommands(generatedManufacturingId))
+    validOrFail(ManufacturingUpdateRequest.example.toCommands(generatedManufacturingId, Set.empty))
     validOrFail(TransitionRequest.example.toCommand)
     validOrFail(TaskProgressUpdateRequest.example.toCommands(generatedManufacturingId, id))
     validOrFail(EmployeeRequest.example.toDomain(id))

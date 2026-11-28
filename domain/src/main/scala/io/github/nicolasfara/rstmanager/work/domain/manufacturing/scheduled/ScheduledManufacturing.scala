@@ -1,6 +1,8 @@
 package io.github.nicolasfara.rstmanager.work.domain.manufacturing.scheduled
 
 import io.github.nicolasfara.rstmanager.hr.domain.EmployeeId
+import io.github.nicolasfara.rstmanager.warehouse.domain.Quantity
+import io.github.nicolasfara.rstmanager.warehouse.domain.material.MaterialId
 import io.github.nicolasfara.rstmanager.work.domain.manufacturing.ManufacturingDependencies
 import io.github.nicolasfara.rstmanager.work.domain.manufacturing.scheduled.ScheduledManufacturingError.*
 import io.github.nicolasfara.rstmanager.work.domain.task.{ TaskDuration, TaskId }
@@ -10,6 +12,7 @@ import io.github.nicolasfara.rstmanager.work.domain.task.scheduled.ScheduledTask
 import cats.data.*
 import cats.syntax.all.*
 import com.github.nscala_time.time.Imports.DateTime
+import io.github.iltotore.iron.*
 
 /** Lifecycle status a manufacturing can be manually moved to (see [[ScheduledManufacturing.changeStatus]]). */
 enum ManufacturingStatus derives CanEqual:
@@ -89,6 +92,47 @@ enum ScheduledManufacturing(val info: ScheduledManufacturingInfo) derives CanEqu
    */
   def withMaterials(materials: List[ScheduledMaterial]): ScheduledManufacturing =
     withInfo(info.copy(materials = materials))
+
+  /**
+   * The task estimates and material lines of this manufacturing proportionally rescaled from its current multiplier to `newQuantity` (see
+   * [[ScheduledManufacturing.rescale]]): the new expected duration of every task, by scheduled task id, and the new material lines (same materials
+   * and frozen prices). The materials in `wholeUnitMaterials` (counted in pieces or packs) are then rounded up to a whole unit (see
+   * [[ScheduledManufacturing.rescaleWhole]]). Fails with [[ScheduledManufacturingError.CompletedManufacturingQuantityLocked]] for a completed
+   * manufacturing, and with [[ScheduledManufacturingError.RescaleOutOfRange]] when a rescaled value leaves its range.
+   */
+  def rescaledTo(
+      newQuantity: Int :| ManufacturingQuantity,
+      wholeUnitMaterials: Set[MaterialId],
+  ): Either[ScheduledManufacturingError, (Map[ScheduledTaskId, TaskDuration], List[ScheduledMaterial])] =
+    val (from, to) = (info.quantity: Int, newQuantity: Int)
+    val tasks = info.tasks.toList.traverse { task =>
+      val minutes = ScheduledManufacturing.rescale(task.expectedDuration.value.toLong, from, to)
+      Option.when(minutes <= Int.MaxValue)(minutes.toInt).flatMap(TaskDuration.option).map(task.id -> _).toRight(RescaleOutOfRange)
+    }
+    val materials = info.materials.traverse { material =>
+      Quantity.option {
+        if wholeUnitMaterials.contains(material.materialId) then ScheduledManufacturing.rescaleWhole(material.quantity.value, from, to)
+        else ScheduledManufacturing.rescale(material.quantity.value, from, to)
+      }
+        .map(quantity => material.copy(quantity = quantity))
+        .toRight(RescaleOutOfRange)
+    }
+    this match
+      case CompletedManufacturing(_, _, _) => CompletedManufacturingQuantityLocked.asLeft
+      case _ => (tasks.map(_.toMap), materials).tupled
+  end rescaledTo
+
+  /**
+   * Applies a multiplier change: the new `quantity`, the given task estimates (tasks not listed keep theirs) and the new material lines. Only the
+   * estimates change: every task keeps its state and completed duration, and the manufacturing keeps its lifecycle state and timestamps.
+   */
+  def withQuantity(
+      quantity: Int :| ManufacturingQuantity,
+      taskExpectedDurations: Map[ScheduledTaskId, TaskDuration],
+      materials: List[ScheduledMaterial],
+  ): ScheduledManufacturing =
+    val tasks = info.tasks.map(task => taskExpectedDurations.get(task.id).fold(task)(task.withExpectedDuration))
+    withInfo(info.copy(quantity = quantity, tasks = tasks, materials = materials))
 
   /** Replaces the task dependency graph. */
   def withDependencies(dependencies: ManufacturingDependencies): ScheduledManufacturing =
@@ -219,3 +263,20 @@ enum ScheduledManufacturing(val info: ScheduledManufacturingInfo) derives CanEqu
       // Allow updates when reverting tasks - transition back to InProgressManufacturing
       InProgressManufacturing(info.copy(tasks = tasks, dependencies = deps), startedAt)
 end ScheduledManufacturing
+
+object ScheduledManufacturing:
+  /**
+   * Rescales a task estimate (minutes) or a material quantity (thousandths of its unit) from multiplier `from` to multiplier `to`:
+   * `value × to / from` rounded half up to a whole minute or thousandth, never below 1 when `value` is positive, so a positive amount never vanishes.
+   * Zero stays zero.
+   */
+  def rescale(value: Long, from: Int, to: Int): Long =
+    if value <= 0L || from <= 0 then value else ((2L * value * to + from) / (2L * from)).max(1L)
+
+  /**
+   * Rescales a quantity of a material counted in whole units (thousandths of a piece or pack) like [[rescale]], then rounds it up to the next whole
+   * unit (a multiple of 1000 thousandths): never a fraction of a piece, and at least one piece when it was positive. Zero stays zero.
+   */
+  def rescaleWhole(value: Long, from: Int, to: Int): Long =
+    val scaled = rescale(value, from, to)
+    if scaled <= 0L then scaled else (scaled + 999L) / 1000L * 1000L

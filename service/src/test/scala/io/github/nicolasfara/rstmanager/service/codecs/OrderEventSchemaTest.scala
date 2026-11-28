@@ -6,7 +6,8 @@ import io.github.nicolasfara.rstmanager.work.domain.order.events.OrderEvent
 import org.scalatest.matchers.should.Matchers.*
 
 class OrderEventSchemaTest extends JournalGoldenSuite[OrderEvent]("order-events", OrderEventSchema, JournalGoldenSuite.caseNames[OrderEvent]):
-  def current: List[String] = v4Counterparts.map("v5-" + _) :+ "v5-manufacturing-added-times-four"
+  def current: List[String] =
+    v4Counterparts.map("v5-" + _) ++ List("v5-manufacturing-added-times-four", "v5-order-delivery-date-changed", "v5-manufacturing-quantity-changed")
 
   /** Every case written by the previous release (v4, before the ×N multiplier): each v4 fixture has a v5 counterpart with `"quantity": 1`. */
   private def v4Counterparts: List[String] = v3Counterparts
@@ -88,5 +89,16 @@ class OrderEventSchemaTest extends JournalGoldenSuite[OrderEvent]("order-events"
       case other => fail(s"Unexpected event $other")
     decode("v5-manufacturing-added-times-four") match
       case OrderEvent.ManufacturingAdded(manufacturing, _) => (manufacturing.info.quantity: Int) shouldEqual 4
+      case other => fail(s"Unexpected event $other")
+
+  it should "read a delivery date change and a multiplier change with its rescaled values" in:
+    decode("v5-order-delivery-date-changed") match
+      case OrderEvent.OrderDeliveryDateChanged(newDeliveryDate, _) => newDeliveryDate.getMillis shouldEqual 1797894000000L
+      case other => fail(s"Unexpected event $other")
+    decode("v5-manufacturing-quantity-changed") match
+      case OrderEvent.ManufacturingQuantityChanged(_, newQuantity, taskExpectedDurations, materials, _) =>
+        (newQuantity: Int) shouldEqual 2
+        taskExpectedDurations.values.map(_.value).toList.sorted shouldEqual List(600, 960)
+        materials.map(_.quantity.toDecimalString) shouldEqual List("5.000", "8.000")
       case other => fail(s"Unexpected event $other")
 end OrderEventSchemaTest

@@ -4,7 +4,7 @@ import java.util.UUID
 
 import io.github.nicolasfara.rstmanager.customer.domain.CustomerId
 import io.github.nicolasfara.rstmanager.warehouse.domain.Amount
-import io.github.nicolasfara.rstmanager.work.domain.manufacturing.scheduled.{ ScheduledManufacturing, ScheduledManufacturingId }
+import io.github.nicolasfara.rstmanager.work.domain.manufacturing.scheduled.{ ManufacturingStatus, ScheduledManufacturing, ScheduledManufacturingId }
 import io.github.nicolasfara.rstmanager.work.domain.order.OrderDependencies.*
 
 import cats.data.NonEmptyList
@@ -64,6 +64,12 @@ final case class OrderData(
 ):
   /** What the materials of every manufacturing cost the customer. */
   def materialsCost: Amount = Amount.sum(setOfManufacturing.toList.map(_.info.materialsCost))
+
+  /** Whether every manufacturing of the order is completed. */
+  def allManufacturingsCompleted: Boolean = setOfManufacturing.forall(_.status == ManufacturingStatus.Completed)
+
+  /** Closes every manufacturing (and every task) still open at `at`: see [[ScheduledManufacturing.closeAt]]. */
+  def closeAllWork(at: DateTime): OrderData = this.focus(_.setOfManufacturing).modify(_.map(_.closeAt(at)))
 
   /** Sets (or clears) the order description. */
   def withDescription(newDescription: Option[String]): OrderData =

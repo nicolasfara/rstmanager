@@ -30,7 +30,8 @@ type SuspensionReason = DescribedAs[Not[Empty], "The suspension reason, if provi
  *   - `NewOrder`: initial empty state.
  *   - `InProgressOrder`: active order being executed.
  *   - `SuspendedOrder`: temporarily paused order.
- *   - `CompletedOrder`: work is complete (can still be reopened for further changes until delivered).
+ *   - `CompletedOrder`: work is complete (can still be reopened for further changes until delivered). `reopenTo` is the content to restore on
+ *     reopening when the completion closed open work by hand; `None` when the content is kept as it is.
  *   - `DeliveredOrder`: completed order already delivered.
  *   - `CancelledOrder`: order cancelled before delivery.
  *
@@ -41,7 +42,7 @@ enum Order derives CanEqual:
   case NewOrder
   case InProgressOrder(data: OrderData, promisedDeliveryDate: DateTime)
   case SuspendedOrder(data: OrderData, promisedDeliveryDate: DateTime, pausedOn: DateTime, reason: Option[String :| SuspensionReason])
-  case CompletedOrder(data: OrderData, completionDate: DateTime)
+  case CompletedOrder(data: OrderData, completionDate: DateTime, reopenTo: Option[OrderData] = None)
   case DeliveredOrder(data: OrderData, completionDate: DateTime, deliveredOn: DateTime)
   case CancelledOrder(data: OrderData, cancelledOn: DateTime, reason: Option[String :| CancellationReason])
 
@@ -68,9 +69,12 @@ enum Order derives CanEqual:
   def reactivate(now: DateTime): Decision[OrderError, OrderEvent, Order] =
     this.perform(mustBeSuspended.toDecision *> OrderReactivated(now).accept).validate(_.mustBeInProgress)
 
-  /** Completes an active or suspended order. */
+  /**
+   * Completes an active or suspended order by hand: every manufacturing and task still open is completed too, and reopening the order restores them
+   * as they were (see [[OrderCompletedWithWork]]).
+   */
   def complete(now: DateTime): Decision[OrderError, OrderEvent, Order] =
-    this.perform(mustBeInProgressOrSuspended.toDecision *> OrderCompleted(now).accept).validate(_.mustBeCompleted)
+    this.perform(mustBeInProgressOrSuspended.toDecision *> OrderCompletedWithWork(now).accept).validate(_.mustBeCompleted)
 
   /** Delivers a completed order. */
   def deliver(now: DateTime): Decision[OrderError, OrderEvent, Order] =
@@ -108,7 +112,7 @@ enum Order derives CanEqual:
   /** Reopens a cancelled or completed order, returning it to the in-progress state. */
   def reopen(now: DateTime): Decision[OrderError, OrderEvent, Order] =
     this.decide {
-      case CancelledOrder(_, _, _) | CompletedOrder(_, _) => Decision.accept(OrderReactivated(now))
+      case CancelledOrder(_, _, _) | CompletedOrder(_, _, _) => Decision.accept(OrderReactivated(now))
       case _ => Decision.reject(OnlyCancelledOrCompletedOrdersCanBeReopened)
     }
       .validate(_.mustBeInProgress)
@@ -131,7 +135,7 @@ enum Order derives CanEqual:
       employeeId: Option[EmployeeId],
       now: DateTime,
   ): Decision[OrderError, OrderEvent, Order] =
-    edit(ManufacturingPreferredEmployeeChanged(manufacturingId, employeeId, now))
+    edit(ManufacturingPreferredEmployeeChanged(manufacturingId, employeeId, now), now)
 
   /** Sets (or clears) the preferred employee of a task inside a manufacturing of an active or suspended order. */
   def changeTaskPreferredEmployee(
@@ -140,7 +144,7 @@ enum Order derives CanEqual:
       employeeId: Option[EmployeeId],
       now: DateTime,
   ): Decision[OrderError, OrderEvent, Order] =
-    edit(ManufacturingTaskPreferredEmployeeChanged(manufacturingId, taskId, employeeId, now))
+    edit(ManufacturingTaskPreferredEmployeeChanged(manufacturingId, taskId, employeeId, now), now)
 
   /** Changes the description of a manufacturing inside an active or suspended order. */
   def changeManufacturingDescription(
@@ -148,7 +152,7 @@ enum Order derives CanEqual:
       newDescription: Option[String],
       now: DateTime,
   ): Decision[OrderError, OrderEvent, Order] =
-    edit(ManufacturingDescriptionChanged(manufacturingId, newDescription, now))
+    edit(ManufacturingDescriptionChanged(manufacturingId, newDescription, now), now)
 
   /** Changes the work deadline of a manufacturing inside an active or suspended order. */
   def changeManufacturingCompletionDate(
@@ -156,7 +160,7 @@ enum Order derives CanEqual:
       newCompletionDate: DateTime,
       now: DateTime,
   ): Decision[OrderError, OrderEvent, Order] =
-    edit(ManufacturingCompletionDateChanged(manufacturingId, newCompletionDate, now))
+    edit(ManufacturingCompletionDateChanged(manufacturingId, newCompletionDate, now), now)
 
   /** Manually moves a manufacturing inside an active or suspended order to a new lifecycle status. */
   def changeManufacturingStatus(
@@ -165,7 +169,7 @@ enum Order derives CanEqual:
       reason: Option[String],
       now: DateTime,
   ): Decision[OrderError, OrderEvent, Order] =
-    edit(ManufacturingStatusChanged(manufacturingId, newStatus, reason, now))
+    edit(ManufacturingStatusChanged(manufacturingId, newStatus, reason, now), now)
 
   /**
    * Replaces the materials of a manufacturing inside an active or suspended order: materials distinct, quantities positive. The manufacturing keeps
@@ -176,7 +180,7 @@ enum Order derives CanEqual:
       materials: List[ScheduledMaterial],
       now: DateTime,
   ): Decision[OrderError, OrderEvent, Order] =
-    editChecked(_ => validateMaterials(manufacturingId, materials))(ManufacturingMaterialsChanged(manufacturingId, materials, now))
+    editChecked(_ => validateMaterials(manufacturingId, materials))(ManufacturingMaterialsChanged(manufacturingId, materials, now), now)
 
   /**
    * Changes the multiplier ×N of a manufacturing inside an active or suspended order, proportionally rescaling it by `newQuantity / oldQuantity`:
@@ -201,7 +205,7 @@ enum Order derives CanEqual:
       .flatMap {
         case None => Decision.pure(this)
         case Some((taskExpectedDurations, materials)) =>
-          edit(ManufacturingQuantityChanged(manufacturingId, newQuantity, taskExpectedDurations, materials, now))
+          edit(ManufacturingQuantityChanged(manufacturingId, newQuantity, taskExpectedDurations, materials, now), now)
       }
 
   /** Adds a task to a manufacturing inside an active or suspended order; its id must be new and its prerequisites must exist without a cycle. */
@@ -214,6 +218,7 @@ enum Order derives CanEqual:
   ): Decision[OrderError, OrderEvent, Order] =
     editChecked(validateTaskAddition(_, manufacturingId, task, dependsOn.toSet))(
       ManufacturingTaskAdded(manufacturingId, task, dependsOn, now, preferredEmployeeId),
+      now,
     )
 
   /** Removes a task from a manufacturing inside an active or suspended order. */
@@ -222,15 +227,22 @@ enum Order derives CanEqual:
       taskId: ScheduledTaskId,
       now: DateTime,
   ): Decision[OrderError, OrderEvent, Order] =
-    edit(ManufacturingTaskRemoved(manufacturingId, taskId, now))
+    val completesManufacturing = (order: Order) =>
+      order.orderData.flatMap(_.setOfManufacturing.find(_.info.id == manufacturingId)).exists { manufacturing =>
+        manufacturing.allTasksCompleted && manufacturing.status != ManufacturingStatus.Completed
+      }
+    editWithFollowUp(ManufacturingTaskRemoved(manufacturingId, taskId, now), now) { after =>
+      // Removing the last open task leaves only completed work: the manufacturing is completed with it.
+      Option.when(completesManufacturing(after))(ManufacturingStatusChanged(manufacturingId, ManufacturingStatus.Completed, None, now))
+    }
 
   /** Adds a manufacturing to an active or suspended order; its id and task ids must be new and its task graph valid. */
   def addManufacturing(manufacturing: ScheduledManufacturing, now: DateTime): Decision[OrderError, OrderEvent, Order] =
-    editChecked(validateManufacturingAddition(_, manufacturing))(ManufacturingAdded(manufacturing, now))
+    editChecked(validateManufacturingAddition(_, manufacturing))(ManufacturingAdded(manufacturing, now), now)
 
   /** Removes an existing manufacturing from an active or suspended order; the last one cannot be removed. */
   def removeManufacturing(manufacturingId: ScheduledManufacturingId, now: DateTime): Decision[OrderError, OrderEvent, Order] =
-    editChecked(validateManufacturingRemoval(_, manufacturingId))(ManufacturingRemoved(manufacturingId, now))
+    editChecked(validateManufacturingRemoval(_, manufacturingId))(ManufacturingRemoved(manufacturingId, now), now)
 
   /** Sets the absolute progress (completed minutes) of a task inside one of the order manufacturings. */
   def setTaskProgress(
@@ -239,7 +251,7 @@ enum Order derives CanEqual:
       completedDuration: TaskDuration,
       now: DateTime,
   ): Decision[OrderError, OrderEvent, Order] =
-    edit(ManufacturingTaskProgressSet(manufacturingId, taskId, completedDuration, Some(now)))
+    edit(ManufacturingTaskProgressSet(manufacturingId, taskId, completedDuration, Some(now)), now)
 
   /** Changes the total expected duration of a task inside one of the order manufacturings. */
   def changeTaskExpectedDuration(
@@ -248,7 +260,7 @@ enum Order derives CanEqual:
       expectedDuration: TaskDuration,
       now: DateTime,
   ): Decision[OrderError, OrderEvent, Order] =
-    edit(ManufacturingTaskExpectedHoursChanged(manufacturingId, taskId, expectedDuration, Some(now)))
+    edit(ManufacturingTaskExpectedHoursChanged(manufacturingId, taskId, expectedDuration, Some(now)), now)
 
   /** Completes a task inside one of the order manufacturings. */
   def completeTask(
@@ -257,15 +269,15 @@ enum Order derives CanEqual:
       withDuration: TaskDuration,
       now: DateTime,
   ): Decision[OrderError, OrderEvent, Order] =
-    edit(ManufacturingTaskCompleted(manufacturingId, taskId, withDuration, Some(now)))
+    edit(ManufacturingTaskCompleted(manufacturingId, taskId, withDuration, Some(now)), now)
 
   /** Reopens a completed task inside one of the order manufacturings. */
   def revertTask(manufacturingId: ScheduledManufacturingId, taskId: ScheduledTaskId, now: DateTime): Decision[OrderError, OrderEvent, Order] =
-    edit(ManufacturingTaskReverted(manufacturingId, taskId, Some(now)))
+    edit(ManufacturingTaskReverted(manufacturingId, taskId, Some(now)), now)
 
   /** Replaces the dependency graph between the manufacturings of an active or suspended order. */
   def changeManufacturingDependencies(newDependencies: OrderDependencies, now: DateTime): Decision[OrderError, OrderEvent, Order] =
-    edit(ManufacturingDependenciesChanged(newDependencies, now))
+    edit(ManufacturingDependenciesChanged(newDependencies, now), now)
 
   /** Replaces the task dependency graph of a manufacturing inside an active or suspended order. */
   def changeTaskDependencies(
@@ -273,15 +285,42 @@ enum Order derives CanEqual:
       newDependencies: ManufacturingDependencies,
       now: DateTime,
   ): Decision[OrderError, OrderEvent, Order] =
-    edit(TaskDependenciesChanged(manufacturingId, newDependencies, now))
+    edit(TaskDependenciesChanged(manufacturingId, newDependencies, now), now)
 
   /** Accepts a nested-content `event` when the change it makes ([[Order.nestedChange]]) applies to this editable order. */
-  private def edit(event: OrderEvent): Decision[OrderError, OrderEvent, Order] = editChecked(_ => ().asRight)(event)
+  private def edit(event: OrderEvent, now: DateTime): Decision[OrderError, OrderEvent, Order] = editWith(_ => ().asRight, event, now, _ => None)
 
   /** Like [[edit]], with an extra structural `check` on the current order content. */
-  private def editChecked(check: OrderData => Either[OrderError, Unit])(event: OrderEvent): Decision[OrderError, OrderEvent, Order] =
+  private def editChecked(check: OrderData => Either[OrderError, Unit])(event: OrderEvent, now: DateTime): Decision[OrderError, OrderEvent, Order] =
+    editWith(check, event, now, _ => None)
+
+  /** Like [[edit]], then accepts the `followUp` event (if any) that the order resulting from `event` calls for. */
+  private def editWithFollowUp(event: OrderEvent, now: DateTime)(followUp: Order => Option[OrderEvent]): Decision[OrderError, OrderEvent, Order] =
+    editWith(_ => ().asRight, event, now, followUp)
+
+  /**
+   * Accepts `event` (and its `followUp`) on this editable order; when they complete the last open manufacturing, the order is completed too at `now`
+   * ([[OrderCompleted]]: the work is already all done, so reopening keeps it as it is). Only the change that finishes the work completes the order:
+   * editing an order whose work was already all done (e.g. just reopened) leaves it open.
+   */
+  private def editWith(
+      check: OrderData => Either[OrderError, Unit],
+      event: OrderEvent,
+      now: DateTime,
+      followUp: Order => Option[OrderEvent],
+  ): Decision[OrderError, OrderEvent, Order] =
     val applies = mustBeEditable(check).andThen(order => Order.nestedChange(event).fold(().validNec)(change => change(order).toValidatedNec.void))
-    this.perform(applies.toDecision *> Decision.accept(event)).validate(_.mustBeInProgressOrSuspended)
+    this
+      .perform(applies.toDecision *> Decision.accept(event))
+      .flatMap(next => followUp(next).fold(Decision.pure(next))(extra => next.perform(Decision.accept(extra))))
+      .validate(_.mustBeInProgressOrSuspended)
+      .flatMap { (next: Order) =>
+        if !allWorkDone && next.allWorkDone then next.perform(OrderCompleted(now).accept)
+        else Decision.pure(next)
+      }
+
+  /** Whether the order has content and every one of its manufacturings is completed. */
+  private def allWorkDone: Boolean = orderData.exists(_.allManufacturingsCompleted)
 
   private def mustBeDelivered: ValidatedNec[OrderError, DeliveredOrder] = this match
     case order: DeliveredOrder => order.validNec
@@ -313,7 +352,7 @@ enum Order derives CanEqual:
     case NewOrder => None
     case InProgressOrder(data, _) => Some(data)
     case SuspendedOrder(data, _, _, _) => Some(data)
-    case CompletedOrder(data, _) => Some(data)
+    case CompletedOrder(data, _, _) => Some(data)
     case DeliveredOrder(data, _, _) => Some(data)
     case CancelledOrder(data, _, _) => Some(data)
 
@@ -340,7 +379,7 @@ object Order extends DomainModel[Order, OrderEvent, OrderError]:
     case OrderReactivated(_) => {
       case SuspendedOrder(orderData, promisedDeliveryDate, _, _) => InProgressOrder(orderData, promisedDeliveryDate).validNec
       case CancelledOrder(data, _, _) => InProgressOrder(data, data.deliveryDate).validNec
-      case CompletedOrder(data, _) => InProgressOrder(data, data.deliveryDate).validNec
+      case CompletedOrder(data, _, reopenTo) => InProgressOrder(reopenTo.getOrElse(data), data.deliveryDate).validNec
       case _ => OrderMustBeSuspended.invalidNec
     }
     case OrderCompleted(date) =>
@@ -348,8 +387,13 @@ object Order extends DomainModel[Order, OrderEvent, OrderError]:
         case InProgressOrder(data, _) => CompletedOrder(data, date)
         case SuspendedOrder(data, _, _, _) => CompletedOrder(data, date)
       }
+    case OrderCompletedWithWork(date) =>
+      _.mustBeInProgressOrSuspended.map { order =>
+        val data = dataOf(order)
+        CompletedOrder(data.closeAllWork(date), date, Some(data))
+      }
     case OrderDelivered(date) =>
-      _.mustBeCompleted.map { case CompletedOrder(data, completionDate) => DeliveredOrder(data, completionDate, date) }
+      _.mustBeCompleted.map { case CompletedOrder(data, completionDate, _) => DeliveredOrder(data, completionDate, date) }
     case OrderPromisedDeliveryDateChanged(newDate, _) =>
       _.mustBeInProgressOrSuspended.map {
         case order: InProgressOrder => order.focus(_.promisedDeliveryDate).replace(newDate)
@@ -416,7 +460,8 @@ object Order extends DomainModel[Order, OrderEvent, OrderError]:
     case ManufacturingMaterialsChanged(manufacturingId, materials, _) => Some(changeManufacturingMaterials(_, manufacturingId, materials))
     case ManufacturingQuantityChanged(manufacturingId, newQuantity, taskExpectedDurations, materials, _) =>
       Some(changeManufacturingQuantity(_, manufacturingId, newQuantity, taskExpectedDurations, materials))
-    case OrderCreated(_, _) | OrderCancelled(_, _) | OrderSuspended(_, _) | OrderReactivated(_) | OrderCompleted(_) | OrderDelivered(_) |
-        OrderPromisedDeliveryDateChanged(_, _) | OrderPriorityChanged(_, _) | OrderDescriptionChanged(_, _) | OrderDeliveryDateChanged(_, _) =>
+    case OrderCreated(_, _) | OrderCancelled(_, _) | OrderSuspended(_, _) | OrderReactivated(_) | OrderCompleted(_) | OrderCompletedWithWork(_) |
+        OrderDelivered(_) | OrderPromisedDeliveryDateChanged(_, _) | OrderPriorityChanged(_, _) | OrderDescriptionChanged(_, _) |
+        OrderDeliveryDateChanged(_, _) =>
       None
 end Order

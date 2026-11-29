@@ -131,6 +131,16 @@ enum ScheduledTask(val id: ScheduledTaskId, val taskId: TaskId, val expectedDura
     else if completed.value <= 0 then PendingTask(id, taskId, expected)
     else InProgressTask(id, taskId, expected, completed)
 
+  /**
+   * Closes the task at `at` whatever its state, as when its whole order is completed by hand: an open task becomes completed with its work covering
+   * the estimate (the work already recorded, when it is more); a completed task is unchanged.
+   */
+  def closeAt(at: DateTime): ScheduledTask = this match
+    case completed @ CompletedTask(_, _, _, _, _) => completed
+    case open =>
+      val work = if open.completedDuration.value >= expectedDuration.value then open.completedDuration else expectedDuration
+      CompletedTask(id, taskId, expectedDuration, work, at)
+
   /** Completes an in-progress task, recording `at` as the completion timestamp. */
   def completeTask(withDuration: TaskDuration, at: DateTime): Either[ScheduledTaskError, ScheduledTask] = this match
     case InProgressTask(id, taskId, expectedDuration, completedDuration) =>

@@ -126,7 +126,7 @@ object OrdersPage:
               order.id,
               action,
               "Completare l'ordine?",
-              s"Stai per segnare l'ordine ${order.number} come completato. Verifica che tutte le lavorazioni siano concluse.",
+              s"Stai per segnare l'ordine ${order.number} come completato: le lavorazioni e i task ancora aperti verranno completati. Se riapri l'ordine torneranno allo stato attuale.",
             ),
           ),
         )

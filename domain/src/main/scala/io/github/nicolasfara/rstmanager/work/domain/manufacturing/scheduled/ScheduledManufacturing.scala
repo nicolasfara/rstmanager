@@ -165,6 +165,17 @@ enum ScheduledManufacturing(val info: ScheduledManufacturingInfo) derives CanEqu
         if areAllTasksCompleted(this) then transitionToCompleted(this, at).asRight
         else ScheduledManufacturingError.CannotCompleteWithOpenTasks.asLeft
 
+  /**
+   * Closes the manufacturing at `at`, as when its whole order is completed by hand: every open task is closed (see [[ScheduledTask.closeAt]]) and the
+   * manufacturing becomes completed. One that is already completed is unchanged.
+   */
+  def closeAt(at: DateTime): ScheduledManufacturing = this match
+    case completed: CompletedManufacturing => completed
+    case open => CompletedManufacturing(info.copy(tasks = info.tasks.map(_.closeAt(at))), getStartedAt(open, at), at)
+
+  /** Whether every task of the manufacturing is completed. */
+  def allTasksCompleted: Boolean = areAllTasksCompleted(this)
+
   /** Advances an in-progress task by the given amount of minutes. */
   def advanceTask(taskId: ScheduledTaskId, duration: TaskDuration, at: DateTime): Either[ScheduledManufacturingError, ScheduledManufacturing] =
     changeTaskState(taskId, at, _.advanceInProgressTask(duration))

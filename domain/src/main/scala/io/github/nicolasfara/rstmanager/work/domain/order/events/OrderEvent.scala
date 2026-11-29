@@ -152,4 +152,11 @@ enum OrderEvent derives CanEqual:
       materials: List[ScheduledMaterial],
       changedOn: DateTime,
   )
+
+  /**
+   * The order has been completed by hand, closing at `completionDate` every manufacturing and task still open. Reopening the order restores them as
+   * they were before. Unlike [[OrderCompleted]] (the automatic completion once all the work is done, and every completion persisted before this event
+   * existed), it changes the order content.
+   */
+  case OrderCompletedWithWork(completionDate: DateTime)
 end OrderEvent

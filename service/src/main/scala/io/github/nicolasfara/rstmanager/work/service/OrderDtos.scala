@@ -686,7 +686,7 @@ object OrderDtos:
       case Order.NewOrder => None
       case Order.InProgressOrder(data, promised) => Some((data, "in_progress", Some(promised)))
       case Order.SuspendedOrder(data, promised, _, _) => Some((data, "suspended", Some(promised)))
-      case Order.CompletedOrder(data, _) => Some((data, "completed", None))
+      case Order.CompletedOrder(data, _, _) => Some((data, "completed", None))
       case Order.DeliveredOrder(data, _, _) => Some((data, "delivered", None))
       case Order.CancelledOrder(data, _, _) => Some((data, "cancelled", None))
   end OrderResponse

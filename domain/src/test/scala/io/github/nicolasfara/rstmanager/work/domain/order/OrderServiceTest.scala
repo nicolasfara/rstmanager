@@ -149,14 +149,14 @@ class OrderServiceTest extends AnyFlatSpecLike:
         notifications.toList shouldEqual List(Notification.SchedulingRecalculationRequested(orderId))
       case other => fail(s"Unexpected result: $other")
 
-  it should "set a task's absolute progress, completing the manufacturing while keeping the order in progress" in:
+  it should "set a task's absolute progress, completing the manufacturing and, with it, the order" in:
     val data = orderData()
     val result = run(Command.SetTaskProgress(manufacturingId, taskId, TaskDuration(8)), InProgressOrder(data, nextDay))
 
     result match
-      case EdomatonResult.Accepted(newState: InProgressOrder, events, notifications) =>
+      case EdomatonResult.Accepted(newState: CompletedOrder, events, notifications) =>
         events.toChain.toList match
-          case List(ManufacturingTaskProgressSet(eventManufacturingId, eventTaskId, _, Some(_))) =>
+          case List(ManufacturingTaskProgressSet(eventManufacturingId, eventTaskId, _, Some(_)), OrderCompleted(_)) =>
             (eventManufacturingId, eventTaskId) shouldEqual (manufacturingId, taskId)
           case other => fail(s"Unexpected events: $other")
         notifications.toList shouldEqual List(Notification.SchedulingRecalculationRequested(orderId))
@@ -401,15 +401,105 @@ class OrderServiceTest extends AnyFlatSpecLike:
       }
     }
 
-  it should "complete the last task of an order, completing its manufacturing while keeping the order in progress" in:
+  it should "complete the order once its last task completes its last open manufacturing" in:
     val data = orderData()
     val result = run(Command.CompleteTask(manufacturingId, taskId, TaskDuration(8)), InProgressOrder(data, nextDay))
 
     result match
-      case EdomatonResult.Accepted(newState: InProgressOrder, _, notifications) =>
+      case EdomatonResult.Accepted(newState: CompletedOrder, events, notifications) =>
         newState.data.setOfManufacturing.head shouldBe a[ScheduledManufacturing.CompletedManufacturing]
+        newState.reopenTo shouldBe None
+        events.toChain.toList should matchPattern { case List(ManufacturingTaskCompleted(_, _, _, _), OrderCompleted(_)) => }
         notifications.toList shouldEqual List(Notification.SchedulingRecalculationRequested(orderId))
       case other => fail(s"Unexpected result: $other")
+
+  it should "keep the order in progress while another manufacturing is still open" in:
+    run(Command.CompleteTask(manufacturingId, taskId, TaskDuration(8)), InProgressOrder(twoManufacturingsData(), nextDay)) match
+      case EdomatonResult.Accepted(newState: InProgressOrder, events, _) =>
+        newState.data.setOfManufacturing.head shouldBe a[ScheduledManufacturing.CompletedManufacturing]
+        events.toChain.toList should matchPattern { case List(ManufacturingTaskCompleted(_, _, _, _)) => }
+      case other => fail(s"Unexpected result: $other")
+
+  it should "complete a suspended order once all its work is done" in:
+    run(Command.CompleteTask(manufacturingId, taskId, TaskDuration(8)), SuspendedOrder(orderData(), nextDay, day, None)) match
+      case EdomatonResult.Accepted(_: CompletedOrder, _, _) => succeed
+      case other => fail(s"Unexpected result: $other")
+
+  it should "complete the order when its last open manufacturing is completed by hand" in:
+    val doneFirst = ScheduledManufacturing.CompletedManufacturing(
+      manufacturing().info.copy(tasks = NonEmptyList.one(ScheduledTask.CompletedTask(taskId, templateTaskId, TaskDuration(8), TaskDuration(8), day))),
+      day,
+      day,
+    )
+    val second = manufacturing(
+      secondManufacturingId,
+      NonEmptyList.one(ScheduledTask.CompletedTask(otherTaskId, templateTaskId, TaskDuration(8), TaskDuration(8), day)),
+    )
+    val state = InProgressOrder(orderData(NonEmptyList.of(doneFirst, second)), nextDay)
+    run(Command.ChangeManufacturingStatus(secondManufacturingId, ManufacturingStatus.Completed, None), state) match
+      case EdomatonResult.Accepted(newState: CompletedOrder, events, _) =>
+        newState.data.allManufacturingsCompleted shouldBe true
+        events.toChain.toList should matchPattern { case List(ManufacturingStatusChanged(_, _, _, _), OrderCompleted(_)) => }
+      case other => fail(s"Unexpected result: $other")
+
+  it should "complete the manufacturing, and the order, when its last open task is removed" in:
+    val done = ScheduledTask.CompletedTask(taskId, templateTaskId, TaskDuration(8), TaskDuration(8), day)
+    val state = InProgressOrder(orderData(NonEmptyList.one(manufacturing(NonEmptyList.of(done, task(otherTaskId))))), nextDay)
+    run(Command.RemoveManufacturingTask(manufacturingId, otherTaskId), state) match
+      case EdomatonResult.Accepted(newState: CompletedOrder, events, _) =>
+        newState.data.setOfManufacturing.head.status shouldEqual ManufacturingStatus.Completed
+        events.toChain.toList should matchPattern {
+          case List(
+                ManufacturingTaskRemoved(_, _, _),
+                ManufacturingStatusChanged(`manufacturingId`, ManufacturingStatus.Completed, None, _),
+                OrderCompleted(_),
+              ) =>
+        }
+      case other => fail(s"Unexpected result: $other")
+
+  it should "not complete again, on any later edit, an order reopened with all its work done" in:
+    val reopened = run(Command.CompleteTask(manufacturingId, taskId, TaskDuration(8)), InProgressOrder(orderData(), nextDay)) match
+      case EdomatonResult.Accepted(completed: CompletedOrder, _, _) =>
+        run(Command.Reopen, completed) match
+          case EdomatonResult.Accepted(open: InProgressOrder, _, _) => open
+          case other => fail(s"Unexpected result: $other")
+      case other => fail(s"Unexpected result: $other")
+    reopened.data.allManufacturingsCompleted shouldBe true
+    run(Command.ChangeManufacturingDescription(manufacturingId, Some("Updated")), reopened) match
+      case EdomatonResult.Accepted(_: InProgressOrder, events, _) => events.toChain.toList should have size 1
+      case other => fail(s"Unexpected result: $other")
+
+  it should "complete every open manufacturing and task when the order is completed by hand, restoring them on reopening" in:
+    val pending = ScheduledTask.PendingTask(pendingTaskId, templateTaskId, TaskDuration(5))
+    val started = InProgressTask(otherTaskId, templateTaskId, TaskDuration(8), TaskDuration(3))
+    val data = orderData(
+      NonEmptyList.of(
+        manufacturing(NonEmptyList.of(pending)),
+        ScheduledManufacturing.InProgressManufacturing(manufacturing(secondManufacturingId, NonEmptyList.one(started)).info, day),
+      ),
+    )
+    val completed = run(Command.Complete, InProgressOrder(data, nextDay)) match
+      case EdomatonResult.Accepted(newState: CompletedOrder, events, _) =>
+        events.toChain.toList should matchPattern { case List(OrderCompletedWithWork(_)) => }
+        newState.reopenTo shouldEqual Some(data)
+        newState.data.allManufacturingsCompleted shouldBe true
+        val tasks = newState.data.setOfManufacturing.toList.flatMap(_.info.tasks.toList)
+        tasks.foreach(_ shouldBe a[ScheduledTask.CompletedTask])
+        tasks.map(task => task.completedDuration.value) shouldEqual List(5, 8)
+        newState.data.setOfManufacturing.toList(1) match
+          case ScheduledManufacturing.CompletedManufacturing(_, startedAt, _) => startedAt shouldEqual day
+          case other => fail(s"Unexpected manufacturing: $other")
+        newState
+      case other => fail(s"Unexpected result: $other")
+
+    run(Command.Reopen, completed) match
+      case EdomatonResult.Accepted(newState: InProgressOrder, _, _) => newState.data shouldEqual data
+      case other => fail(s"Unexpected result: $other")
+
+  it should "replay a completion persisted before manual completions closed the work, without closing it" in:
+    val events = List(OrderCreated(orderData(), nextDay), OrderCompleted(day), OrderReactivated(day))
+    val replayed = events.foldLeft(Order.initial.validNec[OrderError])((state, event) => state.andThen(Order.transition(event)))
+    replayed.toOption shouldEqual Some(InProgressOrder(orderData(), nextDay))
 
   it should "rebuild the same state on every replay, taking lifecycle timestamps from the events" in:
     val completedOn = day.plusHours(10).nn
@@ -572,7 +662,7 @@ class OrderServiceTest extends AnyFlatSpecLike:
     orderData().materialsCost shouldEqual Amount.zero
 
   it should "change the materials of a completed manufacturing without reopening it" in:
-    val completed = run(Command.CompleteTask(manufacturingId, taskId, TaskDuration(8)), InProgressOrder(orderData(), nextDay)) match
+    val completed = run(Command.CompleteTask(manufacturingId, taskId, TaskDuration(8)), InProgressOrder(twoManufacturingsData(), nextDay)) match
       case EdomatonResult.Accepted(newState: InProgressOrder, _, _) => newState
       case other => fail(s"Unexpected result: $other")
     val completedManufacturing = completed.data.setOfManufacturing.head

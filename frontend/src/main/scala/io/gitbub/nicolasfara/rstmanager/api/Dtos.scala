@@ -516,6 +516,26 @@ object Dtos:
       problems: List[String] = Nil,
   )
 
+  /** The changes a bulk update makes to one material: `changes` are Italian human-readable lines (`"Prezzo cliente 10,00 → 10,50"`). */
+  final case class MaterialChangeDto(code: String, description: String, changes: List[String] = Nil)
+
+  /**
+   * Outcome of a bulk update of existing materials from the update workbook (Admin). On a dry run nothing is saved and the fields say what an upload
+   * would do: `updated` materials with at least one change, of which `adjusted` also get a stock adjustment, `unchanged` materials identical to the
+   * file. `unknown` are the codes not found among the active materials (ignored), `ignored` the codes left out for a problem in any of their rows,
+   * `problems` every problem by row, `changes` the changes of each updated material. The lists default to empty, as in [[MaterialImportResponse]].
+   */
+  final case class MaterialBulkUpdateResponse(
+      dryRun: Boolean,
+      updated: Int,
+      adjusted: Int,
+      unchanged: Int,
+      unknown: List[String] = Nil,
+      ignored: List[String] = Nil,
+      problems: List[String] = Nil,
+      changes: List[MaterialChangeDto] = Nil,
+  )
+
   // ---- Warehouse: stock movements ----------------------------------------------------------------
   // Quantities are decimal strings with 3 decimals, unit costs with 4, amounts with 2; days are `YYYY-MM-DD`. An omitted `on` is "today" server-side.
 
@@ -803,6 +823,8 @@ object Dtos:
   given Codec[StockDto] = deriveCodec
   given Codec[MaterialResponse] = deriveCodec
   given Codec[MaterialImportResponse] = ConfiguredCodec.derived(using withDefaults)
+  given Codec[MaterialChangeDto] = ConfiguredCodec.derived(using withDefaults)
+  given Codec[MaterialBulkUpdateResponse] = ConfiguredCodec.derived(using withDefaults)
   given Codec[PurchaseRequest] = deriveCodec
   given Codec[UnloadRequest] = deriveCodec
   given Codec[AdjustmentRequest] = deriveCodec

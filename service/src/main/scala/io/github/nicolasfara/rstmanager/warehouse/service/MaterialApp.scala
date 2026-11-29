@@ -81,6 +81,13 @@ object MaterialApp:
   def recordMovement(store: Store, id: MaterialId, command: MovementId => MaterialService.Command): IO[Either[MaterialError, MovementId]] =
     IO(MovementId(UUID.randomUUID().nn)).flatMap(movementId => dispatch(store, id, command(movementId)).map(_.as(movementId)))
 
+  /**
+   * Records a stock movement of material `id` whose id the caller drew beforehand (a planned movement, like the adjustments of the bulk update, which
+   * are dry-run with their id and voided by it if the update is undone): `command` is one of the movement commands.
+   */
+  def recordPlannedMovement(store: Store, id: MaterialId, command: MaterialService.Command): IO[Either[MaterialError, Unit]] =
+    dispatch(store, id, command)
+
   /** Voids movement `movementId` of material `id` for `reason`. */
   def voidMovement(store: Store, id: MaterialId, movementId: MovementId, reason: String :| MovementReason): IO[Either[MaterialError, Unit]] =
     dispatch(store, id, MaterialService.Command.VoidMovement(movementId, reason))

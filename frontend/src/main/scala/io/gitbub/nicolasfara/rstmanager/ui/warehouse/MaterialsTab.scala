@@ -1,5 +1,7 @@
 package io.gitbub.nicolasfara.rstmanager.ui.warehouse
 
+import scala.concurrent.ExecutionContext.Implicits.global
+
 import com.raquo.laminar.api.L.*
 import io.gitbub.nicolasfara.rstmanager.api.ApiClient
 import io.gitbub.nicolasfara.rstmanager.api.Dtos.*
@@ -21,6 +23,9 @@ enum MaterialTarget derives CanEqual:
 
   /** "Carica da Excel" (Admin). */
   case Import
+
+  /** "Aggiorna da Excel" (Admin). */
+  case BulkUpdate
 end MaterialTarget
 
 /**
@@ -30,15 +35,19 @@ end MaterialTarget
  * The list (full width) shows today's stock and value of each material — stacked cards below `lg`, a compact table from `lg` (see [[MaterialCards]])
  * — with at most three actions per material: "Movimento" (Operator) and "Movimenti" (Viewer) open the material sheet ([[MaterialSheetView]]: the
  * movement form over the movements list) focused on the form or on the list, and "Modifica" (Admin) opens [[MaterialFormView]], where the material is
- * also archived. "+ Nuovo materiale" and "Carica da Excel" (Admin, [[MaterialImportView]]) sit in the list toolbar. Each one is a page shown in place
- * of the list ([[SubView]]): the list stays mounted, so search, page, sort, and filters survive, and going back restores the scroll and the focus.
- * The outcome of the last upload stays above the list until dismissed.
+ * also archived. "+ Nuovo materiale", "Carica da Excel" (Admin, [[MaterialImportView]]), "Scarica per aggiornare" (the update workbook), and
+ * "Aggiorna da Excel" (Admin, [[MaterialBulkUpdateView]]) sit in the list toolbar. Each one is a page shown in place of the list ([[SubView]]): the
+ * list stays mounted, so search, page, sort, and filters survive, and going back restores the scroll and the focus. The outcome of the last upload
+ * (import or update) stays above the list until dismissed.
  */
 object MaterialsTab:
 
   def apply(): HtmlElement =
     val showArchived = Var(false)
     val lastImport = Var(Option.empty[MaterialImportResponse])
+    val lastBulkUpdate = Var(Option.empty[MaterialBulkUpdateResponse])
+    val downloading = Var(false)
+    val downloadError = Var(Option.empty[ApiError])
     val view = SubView[MaterialTarget]()
 
     val materials = loadable(AppBus.warehouseTicks.combineWith(showArchived.signal))(() => ApiClient.listMaterials(showArchived.now()))
@@ -62,12 +71,32 @@ object MaterialsTab:
       // The user may have left the page during the upload (and opened another one): close only the import page.
       view.closeIfShowing(MaterialTarget.Import)
 
+    def bulkUpdated(summary: MaterialBulkUpdateResponse): Unit =
+      lastBulkUpdate.set(Some(summary))
+      Notifications.success(MaterialBulkUpdate.confirmationText(summary))
+      view.closeIfShowing(MaterialTarget.BulkUpdate)
+
+    def downloadTemplate(): Unit =
+      if !downloading.now() then
+        downloading.set(true)
+        downloadError.set(None)
+        ApiClient.downloadUpdateTemplate(BusinessDay.today()).foreach { result =>
+          downloading.set(false)
+          result.left.foreach(showError(downloadError, "Download file di aggiornamento")(_))
+        }
+
+    def openUpload(target: MaterialTarget): Unit =
+      lastImport.set(None)
+      lastBulkUpdate.set(None)
+      view.open(target)
+
     def renderPage(target: MaterialTarget): HtmlElement = target match
       case MaterialTarget.New => MaterialFormView(None, materials, suppliers, () => view.close())
       case MaterialTarget.Edit(material) => MaterialFormView(Some(material), materials, suppliers, () => view.close())
       case MaterialTarget.Sheet(material, focus) =>
         MaterialSheetView(material, focus, materials, latest => view.replace(MaterialTarget.Edit(latest)), () => view.close())
       case MaterialTarget.Import => MaterialImportView(() => view.close(), imported)
+      case MaterialTarget.BulkUpdate => MaterialBulkUpdateView(() => view.close(), bulkUpdated)
 
     // ---- List: cards below lg, compact table from lg -------------------------------------------
 
@@ -149,6 +178,31 @@ object MaterialsTab:
         )
       })
 
+    val bulkUpdateBanner: Modifier[HtmlElement] =
+      child.maybe <-- lastBulkUpdate.signal.map(_.map { summary =>
+        div(
+          role := "status",
+          cls := "flex items-start justify-between gap-3 border-b border-emerald-200 bg-emerald-50 px-4 py-2 text-sm text-emerald-800",
+          div(
+            cls := "min-w-0",
+            div(MaterialBulkUpdate.confirmationText(summary)),
+            Option.when(summary.problems.nonEmpty)(
+              detailsTag(
+                cls := "mt-1 text-amber-800",
+                summaryTag(cls := "cursor-pointer text-xs font-medium", s"Errori dei materiali ignorati (${summary.problems.size})"),
+                MaterialBulkUpdateView.problemsList(summary),
+              ),
+            ),
+          ),
+          button(
+            tpe := "button",
+            cls := "inline-flex min-h-10 shrink-0 items-center rounded-md px-2 py-0.5 text-xs font-medium text-emerald-700 hover:bg-emerald-100 md:min-h-0",
+            "Chiudi",
+            onClick --> (_ => lastBulkUpdate.set(None)),
+          ),
+        )
+      })
+
     def tableCard: HtmlElement =
       card(
         cls := "overflow-hidden",
@@ -168,9 +222,26 @@ object MaterialsTab:
                 cls := s"$btnGhost min-h-10 md:min-h-0",
                 "Carica da Excel",
                 title := "Carica materiali da un file Excel",
-                onClick --> (_ =>
-                  lastImport.set(None); view.open(MaterialTarget.Import)
-                ),
+                onClick --> (_ => openUpload(MaterialTarget.Import)),
+              ),
+            ),
+            roleGated(Role.Admin)(
+              button(
+                tpe := "button",
+                cls := s"$btnGhost min-h-10 md:min-h-0 disabled:opacity-40",
+                title := "Scarica tutti i materiali in un file Excel da modificare e ricaricare con «Aggiorna da Excel»",
+                child.text <-- downloading.signal.map(busy => if busy then "Download…" else "Scarica per aggiornare"),
+                disabled <-- downloading.signal,
+                onClick --> (_ => downloadTemplate()),
+              ),
+            ),
+            roleGated(Role.Admin)(
+              button(
+                tpe := "button",
+                cls := s"$btnGhost min-h-10 md:min-h-0",
+                "Aggiorna da Excel",
+                title := "Aggiorna i materiali esistenti da un file Excel",
+                onClick --> (_ => openUpload(MaterialTarget.BulkUpdate)),
               ),
             ),
             roleGated(Role.Admin)(
@@ -198,7 +269,11 @@ object MaterialsTab:
             ),
           ),
         ),
+        child.maybe <-- downloadError.signal.map(
+          _.map(err => div(cls := "border-b border-slate-100 p-3", errorBanner(err, () => downloadError.set(None)))),
+        ),
         importBanner,
+        bulkUpdateBanner,
         renderResult(materials) { all =>
           if all.isEmpty then div(cls := "p-4", emptyState("Nessun materiale in magazzino."))
           else

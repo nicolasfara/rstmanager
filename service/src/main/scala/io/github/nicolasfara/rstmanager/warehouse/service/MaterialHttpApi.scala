@@ -23,7 +23,8 @@ import sttp.tapir.server.ServerEndpoint
 
 /**
  * JSON DTOs, tapir endpoints, and http4s server logic for the warehouse material API under `/warehouse/materials`, including the bulk import from
- * Excel (`POST /warehouse/materials/import`, see [[MaterialImport]]).
+ * Excel (`POST /warehouse/materials/import`, see [[MaterialImport]]) and the bulk update through an Excel template (`GET
+ * /warehouse/materials/update-template.xlsx`, `POST /warehouse/materials/bulk-update`, see [[MaterialBulkUpdate]]).
  *
  * Prices travel as decimal strings with exactly 4 decimals (`"3.7000"`), quantities with 3 (`"2.500"`), amounts with 2 (`"12.34"`), units as their
  * wire name (`"linear_meters"`), days as `YYYY-MM-DD`. Error messages are in Italian.
@@ -189,6 +190,51 @@ object MaterialHttpApi:
         plan.problems.map(_.message),
       )
 
+  /** What changes in a material of a bulk update: Italian lines (`Prezzo cliente 10,0000 € → 10,5000 €`, `Giacenza 40 → 38 (−2)`). */
+  final case class MaterialChangeDto(code: String, description: String, changes: List[String])
+
+  /**
+   * The outcome of a bulk update.
+   *
+   * @param updated
+   *   The materials with a change written (on a dry run, to be written).
+   * @param adjusted
+   *   How many of them get a stock adjustment.
+   * @param unchanged
+   *   The materials of the file without differences.
+   * @param unknown
+   *   The codes no active material has, sorted.
+   * @param ignored
+   *   The codes (normalized, sorted) not updated because one of their rows has a problem.
+   * @param problems
+   *   Every problem of the file, sorted by row.
+   * @param changes
+   *   What changes in each updated material, by first row.
+   */
+  final case class MaterialBulkUpdateResponse(
+      dryRun: Boolean,
+      updated: Int,
+      adjusted: Int,
+      unchanged: Int,
+      unknown: List[String],
+      ignored: List[String],
+      problems: List[String],
+      changes: List[MaterialChangeDto],
+  )
+
+  object MaterialBulkUpdateResponse:
+    def of(plan: MaterialBulkUpdate.UpdatePlan, dryRun: Boolean): MaterialBulkUpdateResponse =
+      MaterialBulkUpdateResponse(
+        dryRun,
+        plan.updates.size,
+        plan.updates.count(_.adjustment.isDefined),
+        plan.unchanged.size,
+        plan.unknown,
+        plan.ignored,
+        plan.problems.map(_.message),
+        plan.updates.map(update => MaterialChangeDto(update.code, update.after.description, update.changes)),
+      )
+
   private def describeInvariant(error: MaterialError): String = error match
     case MaterialError.DuplicateMpn(_, code) => duplicateMpnMessage(code)
     case other => other.toString
@@ -199,12 +245,16 @@ object MaterialHttpApi:
   given Codec[StockDto] = deriveCodec
   given Codec[MaterialResponse] = deriveCodec
   given Codec[MaterialImportResponse] = deriveCodec
+  given Codec[MaterialChangeDto] = deriveCodec
+  given Codec[MaterialBulkUpdateResponse] = deriveCodec
   given Schema[MpnDto] = Schema.derived
   given Schema[MaterialRequest] = Schema.derived
   given Schema[MaterialSupplierDto] = Schema.derived
   given Schema[StockDto] = Schema.derived
   given Schema[MaterialResponse] = Schema.derived
   given Schema[MaterialImportResponse] = Schema.derived
+  given Schema[MaterialChangeDto] = Schema.derived
+  given Schema[MaterialBulkUpdateResponse] = Schema.derived
 
   private val collection = "warehouse" / "materials"
 
@@ -253,7 +303,7 @@ object MaterialHttpApi:
       .in(
         xlsxBody.description(
           s"The .xlsx workbook (at most ${MaterialImport.maxBytes / (1024 * 1024)} MB): first sheet, headers on row 1 " +
-            s"(${MaterialImport.Column.values.map(_.header).mkString(", ")}), one row per MPN; the rows with the same CODICE are one material.",
+            s"(${MaterialImport.importColumns.map(_.header).mkString(", ")}), one row per MPN; the rows with the same CODICE are one material.",
         ),
       )
       .tag("Warehouse")
@@ -263,15 +313,48 @@ object MaterialHttpApi:
       )
       .out(jsonBody[MaterialImportResponse])
 
-  def endpoints: List[AnyEndpoint] = List(create, list, read, update, archive, importXlsx)
+  /** The template (bytes) and its `Content-Disposition` header (`attachment; filename="aggiornamento-magazzino-YYYY-MM-DD.xlsx"`). */
+  val updateTemplate: Secured.SecuredEndpoint[Unit, (Array[Byte], String)] =
+    Secured.base.get
+      .in(collection / "update-template.xlsx")
+      .tag("Warehouse")
+      .summary("Excel template of the active materials, to edit and load back with bulk-update")
+      .out(
+        xlsxBody.description(
+          s"Sheet ${MaterialBulkUpdate.sheetName} (${MaterialBulkUpdate.columns.map(_.header).mkString(", ")}; one row per MPN, stock today), " +
+            "then Istruzioni.",
+        ),
+      )
+      .out(header[String](sttp.model.HeaderNames.ContentDisposition))
+
+  val bulkUpdate: Secured.SecuredEndpoint[(Option[Boolean], Array[Byte]), MaterialBulkUpdateResponse] =
+    Secured.base.post
+      .in(collection / "bulk-update")
+      .in(query[Option[Boolean]]("dryRun").description("Only check the file and report what would change (default false)."))
+      .in(
+        xlsxBody.description(
+          s"The .xlsx workbook (at most ${MaterialImport.maxBytes / (1024 * 1024)} MB), as the update template has it: first sheet, headers on row 1 " +
+            s"(${MaterialBulkUpdate.columns.map(_.header).mkString(", ")}), one row per MPN.",
+        ),
+      )
+      .tag("Warehouse")
+      .summary(
+        "Update the active materials from an Excel workbook: data replaced, MPNs added or updated, GIACENZA reached with an adjustment; a material " +
+          "with a problem in any of its rows is ignored, unknown codes are listed; 422 import-rejected only for a file that cannot be read as a whole",
+      )
+      .out(jsonBody[MaterialBulkUpdateResponse])
+
+  def endpoints: List[AnyEndpoint] = List(create, list, updateTemplate, read, update, archive, importXlsx, bulkUpdate)
 
   def routes(store: MaterialApp.Store, suppliers: SupplierApp.Store, security: ApiSecurity): List[ServerEndpoint[Any, IO]] = List(
     security.secure(create, Role.Admin)(createLogic(store, suppliers)),
     security.secure(list, Role.Viewer)(listLogic(store, suppliers)),
+    security.secure(updateTemplate, Role.Viewer)(_ => templateLogic(store, suppliers)),
     security.secure(read, Role.Viewer)(readLogic(store, suppliers)),
     security.secure(update, Role.Admin)(updateLogic(store, suppliers)),
     security.secure(archive, Role.Admin)(archiveLogic(store)),
     security.secure(importXlsx, Role.Admin)(importLogic(store, suppliers)),
+    security.secure(bulkUpdate, Role.Admin)(bulkUpdateLogic(store, suppliers)),
   )
 
   /** The file was rejected as a whole (unreadable, too large, headers missing, no rows, too many rows): nothing was written. */
@@ -383,6 +466,157 @@ object MaterialHttpApi:
         },
       )
     yield (materials ++ removed).flatten
+
+  // ---- Bulk update ------------------------------------------------------------------------------
+
+  /** The update template of the active materials with their stock today, as an attachment. */
+  private def templateLogic(store: MaterialApp.Store, suppliers: SupplierApp.Store): IO[Either[ApiFailure, (Array[Byte], String)]] =
+    val built =
+      for
+        day <- today
+        materials <- MaterialApp.list(store)
+        names <- supplierNames(suppliers, materials)
+        bytes <- WarehouseExport.write(MaterialBulkUpdate.template(materials, names, day))
+      yield (bytes, WarehouseReportsHttpApi.contentDisposition(MaterialBulkUpdate.templateFileName(day)))
+    built.attempt.map(_.leftMap(internal))
+
+  /** The names of the suppliers of the MPNs of `materials`, deleted ones included. */
+  private def supplierNames(suppliers: SupplierApp.Store, materials: List[MaterialRecord]): IO[Map[SupplierId, String]] =
+    suppliersById(suppliers, materials.flatMap(_.info.suppliers)).map(_.view.mapValues(stored => stored.supplier.name: String).toMap)
+
+  /** The bulk update file was rejected as a whole: nothing was written. Same shape as [[importRejected]]. */
+  private def bulkUpdateRejected(problems: List[String]): ApiFailure =
+    StatusCode.UnprocessableEntity -> ApiError("import-rejected", "Aggiornamento annullato: nessun materiale è stato modificato.", problems)
+
+  /** The bulk update failed while writing and what it had written was undone (the details say what could not be). */
+  private def bulkUpdateFailed(status: StatusCode, details: List[String]): ApiFailure =
+    status -> ApiError("import-failed", "Aggiornamento interrotto e annullato.", details)
+
+  /**
+   * Reads and checks the workbook (see [[MaterialBulkUpdate.plan]]) against the active materials and suppliers; on a dry run answers with what would
+   * change, otherwise writes the updates and adjustments ([[writeBulkUpdate]]). Nothing is written when nothing changes.
+   */
+  private def bulkUpdateLogic(store: MaterialApp.Store, suppliers: SupplierApp.Store)(
+      dryRun: Option[Boolean],
+      body: Array[Byte],
+  ): IO[Either[ApiFailure, MaterialBulkUpdateResponse]] =
+    if body.length > MaterialImport.maxBytes then
+      IO.pure(bulkUpdateRejected(List(s"File: il file supera ${MaterialImport.maxBytes / (1024 * 1024)} MB, il massimo consentito")).asLeft)
+    else
+      val updated =
+        for
+          read <- IO.blocking(MaterialBulkUpdate.readSheet(body))
+          result <- read match
+            case Left(problems) => IO.pure(bulkUpdateRejected(problems.toChain.toList.sortBy(_.line).map(_.message)).asLeft)
+            case Right(rows) =>
+              for
+                day <- today
+                materials <- MaterialApp.list(store)
+                active <- SupplierApp.list(suppliers)
+                names <- supplierNames(suppliers, materials)
+                ids <- MaterialBulkUpdate.codes(rows).traverse(code => IO(MovementId(UUID.randomUUID().nn)).map(code -> _))
+                plan = MaterialBulkUpdate.plan(rows, MaterialBulkUpdate.UpdateContext(day, materials, active, names, ids.toMap))
+                outcome <-
+                  if dryRun.getOrElse(false) then IO.pure(MaterialBulkUpdateResponse.of(plan, dryRun = true).asRight)
+                  else if plan.updates.isEmpty then IO.pure(MaterialBulkUpdateResponse.of(plan, dryRun = false).asRight)
+                  else writeBulkUpdate(store, suppliers, plan, day)
+              yield outcome
+        yield result
+      updated.handleError(error => internal(error).asLeft)
+
+  /** What a bulk update has written so far (or may have), to undo it: the data each updated material had, the adjustments recorded. */
+  private final case class Applied(updated: List[MaterialInfo], adjusted: List[(MaterialInfo, MovementId)])
+
+  /**
+   * Writes the updates one material at a time: the material is re-read (it must still be as planned), its cross-aggregate references re-checked
+   * ([[checkReferences]]), its data updated, then its adjustment recorded (dated `day`). Uncancelable; on a rejected or failed write everything
+   * written is undone ([[undoBulkUpdate]]) and the update fails.
+   */
+  private def writeBulkUpdate(
+      store: MaterialApp.Store,
+      suppliers: SupplierApp.Store,
+      plan: MaterialBulkUpdate.UpdatePlan,
+      day: LocalDate,
+  ): IO[Either[ApiFailure, MaterialBulkUpdateResponse]] =
+    IO.uncancelable { _ =>
+      Ref.of[IO, Applied](Applied(Nil, Nil)).flatMap { applied =>
+        def tracked(write: IO[Either[MaterialError, Unit]], mark: Applied => Applied): EitherT[IO, MaterialError, Unit] =
+          EitherT(write.guaranteeCase {
+            case Outcome.Succeeded(result) => result.flatMap(_.fold(_ => IO.unit, _ => applied.update(mark)))
+            case Outcome.Errored(_) | Outcome.Canceled() => applied.update(mark)
+          })
+        def failure(update: MaterialBulkUpdate.PlannedUpdate, failed: ApiFailure): String =
+          val (_, error) = failed
+          s"Materiale ${update.code}: ${error.message}" + (if error.details.isEmpty then "" else s" (${error.details.mkString("; ")})")
+        def write(update: MaterialBulkUpdate.PlannedUpdate): EitherT[IO, String, Unit] =
+          val info = update.after
+          for
+            _ <- EitherT(
+              (MaterialApp.get(store, info.id), if update.infoChanged then checkReferences(store, suppliers, info) else IO.pure(None)).mapN {
+                (current, problem) =>
+                  current match
+                    case Some(record) if record == update.before => problem.toLeft(())
+                    case Some(_) =>
+                      conflict(
+                        "material-changed",
+                        "Il materiale è stato modificato nel frattempo: ricarica il file per vedere le differenze.",
+                        Nil,
+                      ).asLeft
+                    case None => materialNotFound(info.id.value).asLeft
+              },
+            ).leftMap(failure(update, _))
+            _ <-
+              if update.infoChanged then
+                tracked(MaterialApp.update(store, info), done => done.copy(updated = update.before.info :: done.updated))
+                  .leftMap(error => failure(update, materialFailure(error, info.id.value, Some(info))))
+              else EitherT.rightT[IO, String](())
+            _ <- update.adjustment.traverse_(adjustment =>
+              tracked(
+                MaterialApp.recordPlannedMovement(
+                  store,
+                  info.id,
+                  MaterialService.Command.Adjust(adjustment.movementId, adjustment.delta, None, MaterialBulkUpdate.reason, Some(day)),
+                ),
+                done => done.copy(adjusted = (info, adjustment.movementId) :: done.adjusted),
+              ).leftMap(error => failure(update, materialFailure(error, info.id.value, Some(info)))),
+            )
+          yield ()
+          end for
+        end write
+        plan.updates.traverse_(write).value.attempt.flatMap {
+          case Right(Right(())) => IO.pure(MaterialBulkUpdateResponse.of(plan, dryRun = false).asRight)
+          case Right(Left(cause)) =>
+            applied.get.flatMap(undoBulkUpdate(store, _)).map(undone => bulkUpdateFailed(StatusCode.Conflict, cause :: undone).asLeft)
+          case Left(error) =>
+            applied.get
+              .flatMap(undoBulkUpdate(store, _))
+              .map(undone => bulkUpdateFailed(StatusCode.InternalServerError, s"Errore imprevisto: $error" :: undone).asLeft)
+        }
+      }
+    }
+
+  /**
+   * Undoes an interrupted bulk update, latest write first: voids the adjustments it recorded ([[MaterialBulkUpdate.voidReason]]) and puts back the
+   * data the updated materials had. An adjustment that turns out not to exist was never written; what cannot be undone is listed.
+   */
+  private def undoBulkUpdate(store: MaterialApp.Store, applied: Applied): IO[List[String]] =
+    for
+      voided <- applied.adjusted.traverse((info, movementId) =>
+        MaterialApp.voidMovement(store, info.id, movementId, MaterialBulkUpdate.voidReason).attempt.map {
+          case Right(Right(())) | Right(Left(MaterialError.MovementNotFound(_))) => None
+          case Right(Left(error)) =>
+            Some(s"Non annullato: la rettifica di giacenza del materiale ${info.internalCode} non è stata annullata ($error)")
+          case Left(error) => Some(s"Non annullato: la rettifica di giacenza del materiale ${info.internalCode} non è stata annullata ($error)")
+        },
+      )
+      restored <- applied.updated.traverse(info =>
+        MaterialApp.update(store, info).attempt.map {
+          case Right(Right(())) => None
+          case Right(Left(error)) => Some(s"Non annullato: i dati del materiale ${info.internalCode} non sono stati ripristinati ($error)")
+          case Left(error) => Some(s"Non annullato: i dati del materiale ${info.internalCode} non sono stati ripristinati ($error)")
+        },
+      )
+    yield (voided ++ restored).flatten
 
   private def createLogic(store: MaterialApp.Store, suppliers: SupplierApp.Store)(
       request: MaterialRequest,

@@ -330,6 +330,27 @@ object ApiClient:
       .map((status, text) => decodeResponse[MaterialImportResponse](status, text))
       .recover { case err => Left(ApiError("network-error", errorMessage(err), Nil)) }
 
+  /**
+   * Downloads the update workbook (Viewer): every active material with its MPNs and today's stock, in the columns read back by
+   * [[bulkUpdateMaterials]], saved as `aggiornamento-magazzino-<today>.xlsx`.
+   */
+  def downloadUpdateTemplate(today: String): Future[Result[Unit]] =
+    download("/warehouse/materials/update-template.xlsx", s"aggiornamento-magazzino-${today.trim}.xlsx")
+
+  /**
+   * Bulk update of existing materials from the edited update workbook (Admin), sent as in [[importMaterials]]: with `dryRun` the server only says
+   * what an upload would change; otherwise it updates the materials and records the stock adjustments. A file refused as a whole is a 422
+   * `import-rejected` with one detail per problem. A real upload evicts every cached warehouse read when the response arrives.
+   */
+  def bulkUpdateMaterials(file: dom.File, dryRun: Boolean): Future[Result[MaterialBulkUpdateResponse]] =
+    val path = s"/warehouse/materials/bulk-update${queryString(List("dryRun" -> Some(dryRun.toString)))}"
+    val bytes: dom.Blob = file
+    val response = authedFetch(dom.HttpMethod.POST, path, Some(Payload(xlsxMediaType, bytes)))
+    if !dryRun then response.onComplete(_ => evictResource(path))
+    response
+      .map((status, text) => decodeResponse[MaterialBulkUpdateResponse](status, text))
+      .recover { case err => Left(ApiError("network-error", errorMessage(err), Nil)) }
+
   /** `DELETE` on a material archives it: it stays readable (with `includeArchived`) for the warehouse history. */
   def archiveMaterial(id: UUID): Future[Result[Unit]] = sendUnit(dom.HttpMethod.DELETE, s"/warehouse/materials/$id", None)
 

@@ -8,7 +8,7 @@ import scala.jdk.CollectionConverters.*
 import scala.math.BigDecimal.RoundingMode
 import scala.util.Using
 
-import io.github.nicolasfara.rstmanager.warehouse.domain.{ UnitOfMeasure, UnitPrice }
+import io.github.nicolasfara.rstmanager.warehouse.domain.{ SignedQuantity, UnitOfMeasure, UnitPrice }
 import io.github.nicolasfara.rstmanager.warehouse.domain.material.{ MaterialAggregate, MaterialError, MaterialId, MaterialInfo, Mpn }
 import io.github.nicolasfara.rstmanager.warehouse.domain.supplier.{ Supplier, SupplierAggregate, SupplierError, SupplierId }
 
@@ -43,7 +43,10 @@ object MaterialImport:
 
   type Checked[A] = ValidatedNec[Problem, A]
 
-  /** A required column of the sheet, by the header it has on row 1. */
+  /**
+   * A column of the sheet, by the header it has on row 1. The import requires [[importColumns]]; [[Column.Stock]] belongs only to the bulk update
+   * ([[MaterialBulkUpdate]]).
+   */
   enum Column(val header: String) derives CanEqual:
     case Code extends Column("CODICE")
     case Measure extends Column("UNITA' DI MISURA")
@@ -51,6 +54,9 @@ object MaterialImport:
     case Category extends Column("TIPOLOGIA")
     case CustomerPrice extends Column("PREZZO CLIENTE")
     case Notes extends Column("NOTE")
+
+    /** The stock the material should have: only the bulk update reads it. */
+    case Stock extends Column("GIACENZA")
     case SupplierName extends Column("FORNITORE")
     case PartNumber extends Column("CODICE MPN")
     case SupplierDescription extends Column("DESCRIZIONE FORNITORE")
@@ -59,6 +65,9 @@ object MaterialImport:
     /** The header as it is matched: see [[headerKey]]. */
     def key: String = headerKey(header)
   end Column
+
+  /** The columns the import requires, in the order the headers are listed. */
+  val importColumns: List[Column] = Column.values.toList.filterNot(_ == Column.Stock)
 
   /** The value of a non-empty cell; a formula counts with the value Excel last computed and saved in the file. */
   enum CellValue derives CanEqual:
@@ -84,6 +93,7 @@ object MaterialImport:
       mpn: Option[CellValue],
       supplierDescription: Option[CellValue],
       supplierPrice: Option[CellValue],
+      stock: Option[CellValue] = None,
   ) derives CanEqual
 
   /** What needs a new id: the (normalized) codes and the supplier names ([[supplierKey]]) of the file. */
@@ -136,7 +146,7 @@ object MaterialImport:
   def supplierKey(name: String): String = displayName(name).toLowerCase(Locale.ROOT).nn
 
   /** A supplier name as a new supplier gets it: surrounding blanks dropped, inner blanks collapsed. */
-  private def displayName(name: String): String = name.trim.nn.replaceAll("\\s+", " ").nn
+  private[service] def displayName(name: String): String = name.trim.nn.replaceAll("\\s+", " ").nn
 
   /** Units as the sheet may write them (case ignored): the Italian short names, the Italian names, and the wire names. */
   val unitAliases: Map[String, UnitOfMeasure] =
@@ -156,7 +166,10 @@ object MaterialImport:
    * The material rows of the first sheet of the workbook `bytes`: the headers on row 1, blank rows skipped, at least one and at most [[maxRows]]
    * rows. A file that is not a readable `.xlsx`, or whose headers miss a column, is rejected as a whole.
    */
-  def readSheet(bytes: Array[Byte]): Either[NonEmptyChain[Problem], List[ImportRow]] =
+  def readSheet(bytes: Array[Byte]): Either[NonEmptyChain[Problem], List[ImportRow]] = readSheet(bytes, importColumns)
+
+  /** [[readSheet]] requiring the headers of `required`, the only columns it reads. */
+  def readSheet(bytes: Array[Byte], required: List[Column]): Either[NonEmptyChain[Problem], List[ImportRow]] =
     Either
       .catchNonFatal(ReadableWorkbook.isOOXMLZipHeader(bytes.take(8)))
       .toOption
@@ -166,7 +179,7 @@ object MaterialImport:
         Either
           .catchNonFatal(
             Using.resource(new ReadableWorkbook(new ByteArrayInputStream(bytes)))(workbook =>
-              Using.resource(workbook.getFirstSheet.nn.openStream().nn)(stream => readRows(stream.iterator().nn.asScala)),
+              Using.resource(workbook.getFirstSheet.nn.openStream().nn)(stream => readRows(stream.iterator().nn.asScala, required)),
             ),
           )
           .leftMap(error => fileProblem(s"il file non si può leggere come cartella di lavoro Excel (${error.getMessage})"))
@@ -176,25 +189,25 @@ object MaterialImport:
   private def fileProblem(message: String): NonEmptyChain[Problem] = NonEmptyChain.one(Problem(0, s"File: $message"))
 
   /** Reads the header row, then at most one row more than [[maxRows]] (the stream is lazy: a huge sheet is not read past the limit). */
-  private def readRows(rows: Iterator[Row]): Either[NonEmptyChain[Problem], List[ImportRow]] =
+  private def readRows(rows: Iterator[Row], required: List[Column]): Either[NonEmptyChain[Problem], List[ImportRow]] =
     val buffered = rows.buffered
     val header = if buffered.hasNext && buffered.head.getRowNum == 1 then Some(buffered.next()) else None
-    columnsOf(header).flatMap { columns =>
+    columnsOf(header, required).flatMap { columns =>
       val material = buffered.flatMap(importRow(_, columns)).take(maxRows + 1).toList
       if material.isEmpty then fileProblem("il foglio non contiene righe di materiali sotto le intestazioni").asLeft
       else if material.sizeIs > maxRows then fileProblem(s"il foglio ha più di $maxRows righe di materiali, il massimo consentito").asLeft
       else material.asRight
     }
 
-  /** The column index of every [[Column]], from the header row (the first column with a header wins). */
-  private def columnsOf(header: Option[Row]): Either[NonEmptyChain[Problem], Map[Column, Int]] =
+  /** The column index of every column of `required`, from the header row (the first column with a header wins). */
+  private def columnsOf(header: Option[Row], required: List[Column]): Either[NonEmptyChain[Problem], Map[Column, Int]] =
     val found = header.toList
       .flatMap(_.iterator().nn.asScala.toList)
       .flatMap(cell => cellValue(cell).collect { case CellValue.Text(text) => headerKey(text) -> cell.getColumnIndex })
       .reverse
       .toMap
-    val columns = Column.values.toList.flatMap(column => found.get(column.key).map(column -> _))
-    val missing = Column.values.toList.filterNot(column => columns.exists(_._1 == column))
+    val columns = required.flatMap(column => found.get(column.key).map(column -> _))
+    val missing = required.filterNot(column => columns.exists(_._1 == column))
     NonEmptyChain
       .fromSeq(missing)
       .fold(columns.toMap.asRight)(absent =>
@@ -203,7 +216,7 @@ object MaterialImport:
             Problem(
               1,
               s"Riga 1: mancano le intestazioni ${absent.map(_.header).toList.mkString(", ")}" +
-                s" (servono ${Column.values.map(_.header).mkString(", ")})",
+                s" (servono ${required.map(_.header).mkString(", ")})",
             ),
           )
           .asLeft,
@@ -230,6 +243,7 @@ object MaterialImport:
       at(Column.PartNumber),
       at(Column.SupplierDescription),
       at(Column.SupplierPrice),
+      at(Column.Stock),
     )
     Option.when(Column.values.exists(column => cellOf(imported, column).isDefined))(imported)
   end importRow
@@ -263,15 +277,17 @@ object MaterialImport:
     case Column.PartNumber => row.mpn
     case Column.SupplierDescription => row.supplierDescription
     case Column.SupplierPrice => row.supplierPrice
+    case Column.Stock => row.stock
 
   // ---------------------------------------------------------------------------------------------------------------------------------------------
   // Cells
   // ---------------------------------------------------------------------------------------------------------------------------------------------
 
-  private def problem[A](line: Int, column: Column, message: String): Checked[A] = Problem(line, s"Riga $line, ${column.header}: $message").invalidNec
+  private[service] def problem[A](line: Int, column: Column, message: String): Checked[A] =
+    Problem(line, s"Riga $line, ${column.header}: $message").invalidNec
 
   /** The text of a cell; a number is written without trailing decimal zeros (`12.50` is `12.5`). */
-  private def text(row: ImportRow, column: Column): Checked[Option[String]] =
+  private[service] def text(row: ImportRow, column: Column): Checked[Option[String]] =
     cellOf(row, column) match
       case None => None.validNec
       case Some(CellValue.Text(value)) => Some(value).validNec
@@ -281,16 +297,41 @@ object MaterialImport:
 
   private val uncomputedMessage = "formula senza valore calcolato, apri e salva il file in Excel"
 
-  private def required(row: ImportRow, column: Column): Checked[String] =
+  private[service] def required(row: ImportRow, column: Column): Checked[String] =
     text(row, column).andThen(_.fold(problem(row.line, column, "il valore è obbligatorio"))(_.validNec))
 
   /**
    * A price: an Excel number (`9.8E-2` included) or a text in the Italian format (`1.234,56`, `3,7`; without a comma the dot is the decimal
    * separator), rounded HALF_UP to 4 decimals.
    */
-  private def price(row: ImportRow, column: Column): Checked[Option[UnitPrice]] =
-    def rounded(value: BigDecimal): Checked[UnitPrice] =
-      UnitPrice.fromDecimalString(value.setScale(UnitPrice.scale, RoundingMode.HALF_UP).bigDecimal.toPlainString.nn) match
+  private[service] def price(row: ImportRow, column: Column): Checked[Option[UnitPrice]] =
+    decimal(row, column, UnitPrice.scale, UnitPrice.fromDecimalString, raw => s"'$raw' non è un prezzo valido (scrivi ad esempio 12,50)")
+
+  /**
+   * A signed quantity: an Excel number or a text in the Italian format (`1.234,5`, `-2`), rounded HALF_UP to 3 decimals, read like [[price]].
+   */
+  private[service] def quantity(row: ImportRow, column: Column): Checked[Option[SignedQuantity]] =
+    decimal(
+      row,
+      column,
+      SignedQuantity.scale,
+      SignedQuantity.fromDecimalString,
+      raw => s"'$raw' non è una quantità valida (scrivi ad esempio 12,5)",
+    )
+
+  /**
+   * A decimal cell: an Excel number or a text in the Italian format (without a comma the dot is the decimal separator; blanks and `€` ignored),
+   * rounded HALF_UP to `scale` decimals and converted by `parse`; `invalid` describes a text that is not a number.
+   */
+  private def decimal[A](
+      row: ImportRow,
+      column: Column,
+      scale: Int,
+      parse: String => Either[String, A],
+      invalid: String => String,
+  ): Checked[Option[A]] =
+    def rounded(value: BigDecimal): Checked[A] =
+      parse(value.setScale(scale, RoundingMode.HALF_UP).bigDecimal.toPlainString.nn) match
         case Right(parsed) => parsed.validNec
         case Left(error) => problem(row.line, column, error)
     cellOf(row, column) match
@@ -299,8 +340,9 @@ object MaterialImport:
         val compact = raw.filterNot(c => c.isWhitespace || c == '€' || c == ' ')
         val plain = if compact.contains(',') then compact.replace(".", "").nn.replace(',', '.').nn else compact
         if plain.matches("""-?\d+(\.\d+)?""") then rounded(BigDecimal(plain)).map(Some(_))
-        else problem(row.line, column, s"'$raw' non è un prezzo valido (scrivi ad esempio 12,50)")
+        else problem(row.line, column, invalid(raw))
       case _ => text(row, column).as(None)
+  end decimal
 
   private def unit(row: ImportRow): Checked[UnitOfMeasure] =
     required(row, Column.Measure).andThen(raw =>
@@ -310,10 +352,10 @@ object MaterialImport:
     )
 
   /** The MPN of a row: supplier name, part number (normalized), supplier-side description, expected unit cost. */
-  private final case class RowMpn(supplier: String, code: String, description: Option[String], expectedUnitCost: Option[UnitPrice])
+  private[service] final case class RowMpn(supplier: String, code: String, description: Option[String], expectedUnitCost: Option[UnitPrice])
 
   /** A row whose cells are all well formed. */
-  private final case class ParsedRow(
+  private[service] final case class ParsedRow(
       line: Int,
       unit: UnitOfMeasure,
       description: Option[String],
@@ -326,7 +368,7 @@ object MaterialImport:
   /** An MPN of the material `code`, named on Excel row `line`. */
   private final case class MpnUse(code: String, line: Int, mpn: RowMpn)
 
-  private def parseRow(row: ImportRow): Checked[ParsedRow] =
+  private[service] def parseRow(row: ImportRow): Checked[ParsedRow] =
     (
       unit(row),
       text(row, Column.Description),
@@ -339,7 +381,7 @@ object MaterialImport:
     )
 
   /** The MPN group of a row: FORNITORE and CODICE MPN together, with the optional DESCRIZIONE FORNITORE and PREZZO FORNITORE. */
-  private def rowMpn(row: ImportRow): Checked[Option[RowMpn]] =
+  private[service] def rowMpn(row: ImportRow): Checked[Option[RowMpn]] =
     (
       text(row, Column.SupplierName),
       text(row, Column.PartNumber),
@@ -381,7 +423,7 @@ object MaterialImport:
   /** A problem and the codes it ignores: every code of the rows it is about. */
   private type Attributed = (Set[String], Problem)
 
-  private def problemsOf[A](checked: Checked[A]): List[Problem] = checked.fold(_.toChain.toList, _ => Nil)
+  private[service] def problemsOf[A](checked: Checked[A]): List[Problem] = checked.fold(_.toChain.toList, _ => Nil)
 
   /**
    * The plan of `rows` against `context`: the materials to create, and the codes ignored because of a problem of one of their rows.
@@ -520,10 +562,10 @@ object MaterialImport:
         if spellings.contains(typeKey(spelled)) then spellings else spellings + (typeKey(spelled) -> spelled),
       )
 
-  private def typeKey(materialType: String): String = materialType.toLowerCase(Locale.ROOT).nn
+  private[service] def typeKey(materialType: String): String = materialType.toLowerCase(Locale.ROOT).nn
 
   /** `Riga 5` or `Righe 5, 6`. */
-  private def linesLabel(lines: List[Int]): String = lines match
+  private[service] def linesLabel(lines: List[Int]): String = lines match
     case List(line) => s"Riga $line"
     case _ => s"Righe ${lines.mkString(", ")}"
 
@@ -590,7 +632,7 @@ object MaterialImport:
     }
   end material
 
-  private def materialProblem(error: MaterialError, info: MaterialInfo): List[String] =
+  private[service] def materialProblem(error: MaterialError, info: MaterialInfo): List[String] =
     WarehouseHttpSupport.materialProblems(error, info.id.value, Some(info))
 
   /** The new supplier `name`, dry-run on the empty state; a problem is reported on the first row that names it. */

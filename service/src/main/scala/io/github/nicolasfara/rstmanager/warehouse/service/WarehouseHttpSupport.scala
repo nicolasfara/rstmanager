@@ -93,6 +93,9 @@ object WarehouseHttpSupport:
   /** A unit price as the messages write it: at least 2 decimals, up to 4 (`3,70 €`, `3,7512 €`). */
   def displayUnitPrice(price: UnitPrice): String = s"${italianDecimal(price.value, UnitPrice.scale, 2)} €"
 
+  /** A unit price with all of its 4 decimals (`10,5000 €`), where a change in the last decimals matters (the bulk update preview). */
+  def displayExactUnitPrice(price: UnitPrice): String = s"${italianDecimal(price.value, UnitPrice.scale, UnitPrice.scale)} €"
+
   /**
    * A count of `10^-scale` units written the Italian way: thousands grouped by `.`, decimals after `,`, trailing decimal zeros dropped down to
    * `minDecimals`.

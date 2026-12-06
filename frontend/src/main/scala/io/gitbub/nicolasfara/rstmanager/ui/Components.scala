@@ -145,7 +145,16 @@ object Components:
       placeholderText: String,
       maxResults: Int,
   ): HtmlElement =
-    combobox(valueSignal, writer, opts.map(_.map((id, labelText) => (id, labelText, labelText))), labelMatch, placeholderText, maxResults, emptyMod)
+    combobox(
+      valueSignal,
+      writer,
+      opts.map(_.map((id, labelText) => (id, labelText, labelText))),
+      labelMatch,
+      placeholderText,
+      maxResults,
+      emptyMod,
+      None,
+    )
 
   /**
    * Variant of [[searchableSelect]] whose `inputMods` are applied to the inner text `<input>` (the root is a wrapper `div`), so a [[FieldSpec]]
@@ -159,7 +168,16 @@ object Components:
       maxResults: Int,
       inputMods: Modifier[HtmlElement],
   ): HtmlElement =
-    combobox(valueSignal, writer, opts.map(_.map((id, labelText) => (id, labelText, labelText))), labelMatch, placeholderText, maxResults, inputMods)
+    combobox(
+      valueSignal,
+      writer,
+      opts.map(_.map((id, labelText) => (id, labelText, labelText))),
+      labelMatch,
+      placeholderText,
+      maxResults,
+      inputMods,
+      None,
+    )
 
   /**
    * Variant of [[searchableSelect]] whose options are `(value, label, searchText)`: the label is what is shown, the search text what the typed query
@@ -174,7 +192,7 @@ object Components:
       placeholderText: String,
       maxResults: Int,
   ): HtmlElement =
-    combobox(valueSignal, writer, opts, SearchTerms.matches, placeholderText, maxResults, emptyMod)
+    combobox(valueSignal, writer, opts, SearchTerms.matches, placeholderText, maxResults, emptyMod, None)
 
   /** Variant of the search-text [[searchableSelect]] whose `inputMods` are applied to the inner text `<input>`. */
   @targetName("searchableSelectWithSearchTextAndInputMods")
@@ -186,7 +204,38 @@ object Components:
       maxResults: Int,
       inputMods: Modifier[HtmlElement],
   ): HtmlElement =
-    combobox(valueSignal, writer, opts, SearchTerms.matches, placeholderText, maxResults, inputMods)
+    combobox(valueSignal, writer, opts, SearchTerms.matches, placeholderText, maxResults, inputMods, None)
+
+  /**
+   * The "create" entry of a creatable [[searchableSelect]]: always the last row of the open list, labelled `label(typed)` (the trimmed search text,
+   * empty when nothing is typed). Picking it (click, or Enter while it is active) closes the list and calls `onCreate(typed)`, e.g. to open a
+   * creation dialog prefilled with what the user was looking for.
+   */
+  final case class ComboboxCreate(label: String => String, onCreate: String => Unit)
+
+  /**
+   * Variant of [[searchableSelect]] (with `inputMods`) that also offers `create` as the last row of the list, so a value that is not there yet can be
+   * created without leaving the form. When nothing matches the search, the create row is the active one: Enter creates.
+   */
+  def searchableSelect(
+      valueSignal: Signal[String],
+      writer: Observer[String],
+      opts: Signal[List[(String, String)]],
+      placeholderText: String,
+      maxResults: Int,
+      inputMods: Modifier[HtmlElement],
+      create: ComboboxCreate,
+  ): HtmlElement =
+    combobox(
+      valueSignal,
+      writer,
+      opts.map(_.map((id, labelText) => (id, labelText, labelText))),
+      labelMatch,
+      placeholderText,
+      maxResults,
+      inputMods,
+      Some(create),
+    )
 
   /** Sequence behind the DOM ids that shared components generate for ARIA references (listbox, dialog title). */
   private var domIdSeq = 0
@@ -208,6 +257,7 @@ object Components:
       placeholderText: String,
       maxResults: Int,
       inputMods: Modifier[HtmlElement],
+      create: Option[ComboboxCreate],
   ): HtmlElement =
     val listId = nextDomId("combobox-list")
     def optionId(index: Int): String = s"$listId-opt-$index"
@@ -224,6 +274,9 @@ object Components:
       val matching = typed.fold(options)(text => options.filter((_, _, searchText) => matches(text, searchText)))
       (matching.take(maxResults), (matching.size - maxResults).max(0))
     def visibleNow(): List[(String, String, String)] = visibleOf(query.now(), latestOpts.now())._1
+    // The create row (when offered) follows the visible options, at index `visible.size`.
+    val createCount = if create.isDefined then 1 else 0
+    def typedNow(): String = query.now().fold("")(_.trim.nn)
     val displayValue: Signal[String] =
       query.signal.combineWith(valueSignal, opts).map { case (typed, selected, options) =>
         typed.getOrElse(options.collectFirst { case (id, labelText, _) if id == selected => labelText }.getOrElse(""))
@@ -243,7 +296,9 @@ object Components:
         case _ => ()
     def openList(): Unit =
       if !open.now() then
-        active.set(ComboboxNav.initial(visibleNow().map(_._1), latestValue.now()))
+        val visible = visibleNow()
+        // With nothing listed, the create row (if any) is the one Enter picks.
+        active.set(if visible.isEmpty && create.isDefined then 0 else ComboboxNav.initial(visible.map(_._1), latestValue.now()))
         open.set(true)
         scrollActiveIntoView()
     def close(): Unit =
@@ -251,11 +306,17 @@ object Components:
       query.set(None)
       active.set(-1)
     def moveActive(delta: Int): Unit =
-      active.set(ComboboxNav.move(active.now(), delta, visibleNow().size))
+      active.set(ComboboxNav.move(active.now(), delta, visibleNow().size + createCount))
       scrollActiveIntoView()
     def choose(id: String): Unit =
       writer.onNext(id)
       close()
+    def chooseCreate(): Unit =
+      create.foreach { action =>
+        val typed = typedNow()
+        close()
+        action.onCreate(typed)
+      }
     def onKey(event: dom.KeyboardEvent): Unit = event.key match
       case "ArrowDown" =>
         event.preventDefault()
@@ -266,10 +327,16 @@ object Components:
           moveActive(-1)
       case "Enter" =>
         if open.now() then
-          visibleNow().lift(active.now()).foreach { (id, _, _) =>
-            event.preventDefault()
-            choose(id)
-          }
+          val visible = visibleNow()
+          val index = active.now()
+          visible.lift(index) match
+            case Some((id, _, _)) =>
+              event.preventDefault()
+              choose(id)
+            case None if create.isDefined && index == visible.size =>
+              event.preventDefault()
+              chooseCreate()
+            case None => ()
       case "Escape" =>
         // Consumed only while there is something to close, so a second Escape still reaches an enclosing dialog.
         if open.now() || query.now().isDefined then
@@ -313,8 +380,22 @@ object Components:
         cls := "absolute z-50 mt-1 max-h-56 w-full overflow-y-auto rounded-md border border-slate-200 bg-white shadow-lg",
         cls <-- open.signal.map(isOpen => if isOpen then "" else "hidden"),
         children <-- open.signal.combineWith(filtered).map { case (isOpen, options, hiddenCount) =>
+          // The create row: its label follows the typed text, so it is updated in place rather than rebuilt on every keystroke.
+          val createRow = create.toList.map { action =>
+            val index = options.size
+            div(
+              idAttr := optionId(index),
+              role := "option",
+              aria.selected := false,
+              cls := "cursor-pointer border-t border-slate-100 px-2.5 py-2 text-sm font-medium text-sky-700",
+              cls <-- active.signal.map(current => if current == index then "bg-sky-50" else ""),
+              child.text <-- query.signal.map(typed => action.label(typed.fold("")(_.trim.nn))),
+              onMouseEnter --> (_ => active.set(index)),
+              onMouseDown.preventDefault --> (_ => chooseCreate()),
+            )
+          }
           if !isOpen then Nil
-          else if options.isEmpty then List(div(cls := "px-2.5 py-2 text-sm text-slate-400", "Nessun risultato"))
+          else if options.isEmpty then div(cls := "px-2.5 py-2 text-sm text-slate-400", "Nessun risultato") :: createRow
           else
             options.zipWithIndex.map { case ((id, labelText, _), index) =>
               div(
@@ -336,7 +417,8 @@ object Components:
                   s"… e altri $hiddenCount risultati — continua a digitare per affinare la ricerca",
                 ),
               )
-              .toList
+              .toList ++ createRow
+          end if
         },
       ),
     )
@@ -1382,6 +1464,58 @@ object Components:
       div(cls := "w-full max-w-sm", dialogCard),
     )
   end confirmDialog
+
+  /**
+   * A modal dialog holding a small form (e.g. creating a customer without leaving the order page): a header with `titleText`, `description` (empty =
+   * none) and a close button, a scrollable `body`, and the `footer` (the form's actions) always visible under it. Nearly full-screen on a phone.
+   *
+   * It is an ARIA `dialog`: on opening the focus moves to the first field of `body`, Tab cycles inside the dialog, Escape and the close button call
+   * `onCancel`, and on closing the focus returns where it was. Clicking the backdrop does nothing, so a misplaced click never loses what was typed.
+   */
+  def formDialog(isOpen: Signal[Boolean], titleText: String, description: String, onCancel: () => Unit)(
+      body: Modifier[HtmlElement],
+      footer: Modifier[HtmlElement],
+  ): HtmlElement =
+    val titleId = nextDomId("dialog-title")
+    val bodyBox = div(cls := "min-h-0 flex-1 overflow-y-auto px-4 py-4 sm:px-6", body)
+    val dialogCard = div(
+      cls := "flex max-h-[calc(100dvh-1rem)] w-full max-w-2xl flex-col rounded-xl border border-slate-200 bg-white shadow-xl sm:max-h-[90vh]",
+      role := "dialog",
+      ariaModal := "true",
+      aria.labelledBy := titleId,
+      div(
+        cls := "flex items-start gap-3 border-b border-slate-100 px-4 py-3 sm:px-6",
+        div(
+          cls := "min-w-0 flex-1",
+          h2(idAttr := titleId, cls := "text-base font-semibold text-slate-900", titleText),
+          if description.isEmpty then emptyNode else p(cls := "mt-0.5 text-xs text-slate-500", description),
+        ),
+        button(
+          tpe := "button",
+          cls := "-mr-1 flex h-9 w-9 shrink-0 items-center justify-center rounded-md text-slate-500 hover:bg-slate-100 hover:text-slate-800",
+          aria.label := "Chiudi",
+          span(aria.hidden := true, cls := "text-lg leading-none", "✕"),
+          onClick --> (_ => onCancel()),
+        ),
+      ),
+      bodyBox,
+      div(cls := "border-t border-slate-100 px-4 py-3 sm:px-6", footer),
+    )
+    div(
+      cls := "fixed inset-0 z-50 items-center justify-center bg-slate-900/50 p-2 sm:p-4",
+      cls <-- isOpen.map(open => if open then "flex" else "hidden"),
+      onKeyDown --> { event =>
+        event.key match
+          case "Escape" =>
+            event.stopPropagation()
+            onCancel()
+          case "Tab" => trapTab(dialogCard.ref, event)
+          case _ => ()
+      },
+      dialogFocus(isOpen, () => focusablesIn(bodyBox.ref).headOption),
+      dialogCard,
+    )
+  end formDialog
 end Components
 
 /**

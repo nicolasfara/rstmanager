@@ -9,6 +9,7 @@ import scala.util.Try
 import com.raquo.laminar.api.L.*
 import io.gitbub.nicolasfara.rstmanager.api.ApiClient
 import io.gitbub.nicolasfara.rstmanager.api.Dtos.*
+import io.gitbub.nicolasfara.rstmanager.auth.{ AuthService, Role }
 import io.gitbub.nicolasfara.rstmanager.ui.Components.*
 import io.gitbub.nicolasfara.rstmanager.ui.OrderDrafts.{
   HeaderField,
@@ -144,6 +145,21 @@ object OrderCreateView:
     val removing = Var(Option.empty[Int])
 
     def catalogById(rawId: String): Option[ManufacturingCatalogResponse] = OrderMfgDraftCard.catalogLookup(catalogs.now())(rawId)
+
+    // Customers created from this page ("Nuovo cliente"): listed (and named in the summary) at once, before the customer list reloads.
+    val createdCustomers = Var(List.empty[(String, String)])
+    val customerOptions: Signal[List[(String, String)]] =
+      deps.customerOptions.combineWith(createdCustomers.signal).map { (loaded, created) =>
+        val known = loaded.map(_._1).toSet
+        loaded ++ created.filterNot((id, _) => known.contains(id))
+      }
+    val quickCreate = CustomerQuickCreate { created =>
+      val id = created.id.toString
+      createdCustomers.update(_ :+ (id -> created.businessName.getOrElse(s"${created.name} ${created.surname}")))
+      header.update(_.copy(customerId = id))
+    }
+    // Creating a customer needs the Admin role on the server: the shortcut is offered only to admins.
+    val canCreateCustomer = AuthService.currentHasRole(Role.Admin)
 
     /** The touch tracker of the fields of card `key`: a past submit attempt counts unless the card is [[fresh]]. */
     def touchOf(key: Int): FormTouch = touch.scoped(fresh.signal.map(set => !set.contains(key)).distinct)
@@ -400,14 +416,25 @@ object OrderCreateView:
             ),
           )(bind => textInput(header.signal.map(_.number), Observer[String](v => header.update(_.withNumber(v))), "ORD-2026-001").amend(bind)),
           field(headerField("Cliente", HeaderField.Customer)) { bind =>
-            searchableSelect(
-              header.signal.map(_.customerId),
-              Observer[String](v => header.update(_.copy(customerId = v))),
-              deps.customerOptions,
-              "Cerca cliente…",
-              20,
-              bind,
-            )
+            val selected = header.signal.map(_.customerId)
+            val select = Observer[String](v => header.update(_.copy(customerId = v)))
+            if !canCreateCustomer then searchableSelect(selected, select, customerOptions, "Cerca cliente…", 20, bind)
+            else
+              div(
+                searchableSelect(
+                  selected,
+                  select,
+                  customerOptions,
+                  "Cerca cliente…",
+                  20,
+                  bind,
+                  ComboboxCreate(typed => if typed.isEmpty then "+ Nuovo cliente" else s"+ Crea nuovo cliente «$typed»", quickCreate.open),
+                ),
+                div(
+                  cls := "mt-1 flex justify-end",
+                  button(tpe := "button", cls := s"$btnLink text-xs", "+ Nuovo cliente", onClick --> (_ => quickCreate.open(""))),
+                ),
+              )
           },
           field(headerField("Data creazione", HeaderField.CreationDate))(bind =>
             dateInput(header.signal.map(_.creationDate), h => v => h.copy(creationDate = v), bind),
@@ -527,7 +554,7 @@ object OrderCreateView:
 
     val summary = OrderFormView.Summary(
       header.signal.map(h => orDash(h.number)),
-      OrderFormView.customerName(deps, header.signal.map(_.customerId)),
+      OrderFormView.optionLabel(customerOptions, header.signal.map(_.customerId)),
       header.signal.map(h => orDash(DayText.long(h.deliveryDate))),
       header.signal.map(h => orDash(DayText.long(h.workDeadline))),
       header.signal.map(h => OrderFormView.priorityLabel(h.priority)),
@@ -641,6 +668,7 @@ object OrderCreateView:
       leaveDialog,
       removeDialog,
       delayDialog,
+      quickCreate.element,
     )
   end apply
 end OrderCreateView

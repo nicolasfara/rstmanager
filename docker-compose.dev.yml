@@ -17,7 +17,7 @@ services:
       - ./keycloak/rstmanager-realm.dev.json:/opt/keycloak/data/import/rstmanager-realm.json:ro
 
   seed:
-    image: alpine:3.22
+    image: alpine:3.25
     profiles: [seed]
     command: ["sh", "-c", "apk add --no-cache --quiet bash curl jq coreutils tzdata && exec bash /seed/dev-seed.sh"]
     environment:

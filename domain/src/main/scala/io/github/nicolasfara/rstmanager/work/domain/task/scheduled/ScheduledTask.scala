@@ -65,6 +65,11 @@ enum ScheduledTask(val id: ScheduledTaskId, val taskId: TaskId, val expectedDura
     case CompletedTask(_, _, _, completedDuration, _) => completedDuration
     case PendingTask(_, _, _) => TaskDuration(0)
 
+  /** Whether the task is completed. */
+  def isCompleted: Boolean = this match
+    case CompletedTask(_, _, _, _, _) => true
+    case InProgressTask(_, _, _, _) | PendingTask(_, _, _) => false
+
   /**
    * Reopens a completed task so progress can continue, keeping both its estimate and the work already done: whatever is left of the estimate is
    * planned again (nothing when the task overran it, until its expected duration is raised).

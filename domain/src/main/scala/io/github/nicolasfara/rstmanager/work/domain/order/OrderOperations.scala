@@ -17,6 +17,7 @@ import io.github.nicolasfara.rstmanager.work.domain.order.OrderDependencies.*
 import io.github.nicolasfara.rstmanager.work.domain.task.{ TaskDuration, TaskId }
 import io.github.nicolasfara.rstmanager.work.domain.task.scheduled.{ ScheduledTask, ScheduledTaskId }
 
+import cats.data.NonEmptyList
 import cats.syntax.all.*
 import com.github.nscala_time.time.Imports.DateTime
 import io.github.iltotore.iron.*
@@ -112,6 +113,22 @@ object OrderOperations:
       changedOn: DateTime,
   ): Either[OrderError, ActiveOrder] =
     updateManufacturing(order, manufacturingId)(_.changeStatus(status, reason, changedOn))
+
+  /** Closes one of the order manufacturings at `at`, completing every task still open (see [[ScheduledManufacturing.closeAt]]). */
+  def completeManufacturing(order: ActiveOrder, manufacturingId: ScheduledManufacturingId, at: DateTime): Either[OrderError, ActiveOrder] =
+    updateManufacturing(order, manufacturingId)(_.closeAt(at).asRight)
+
+  /**
+   * Closes at `at` the listed tasks of one of the order manufacturings that are still open, completing the manufacturing when every task is then
+   * completed (see [[ScheduledManufacturing.closeTasksAt]]).
+   */
+  def completeManufacturingTasks(
+      order: ActiveOrder,
+      manufacturingId: ScheduledManufacturingId,
+      taskIds: NonEmptyList[ScheduledTaskId],
+      at: DateTime,
+  ): Either[OrderError, ActiveOrder] =
+    updateManufacturing(order, manufacturingId)(_.closeTasksAt(taskIds.toList.toSet, at).asRight)
 
   /** Sets (or clears) the preferred employee for one of the order manufacturings. */
   def changeManufacturingPreferredEmployee(
@@ -257,6 +274,32 @@ object OrderOperations:
   def validateManufacturingRemoval(data: OrderData, manufacturingId: ScheduledManufacturingId): Either[OrderError, Unit] =
     findManufacturing(data, manufacturingId) *>
       Either.cond(data.setOfManufacturing.size > 1, (), OrderError.CannotRemoveLastManufacturing)
+
+  /** Checks that a manufacturing exists and is still open, so completing it (with its open tasks) changes something. */
+  def validateManufacturingCompletion(data: OrderData, manufacturingId: ScheduledManufacturingId): Either[OrderError, Unit] =
+    findManufacturing(data, manufacturingId).flatMap { manufacturing =>
+      Either.cond(manufacturing.status != ManufacturingStatus.Completed, (), OrderError.ManufacturingAlreadyCompleted(manufacturingId))
+    }
+
+  /**
+   * Decides which tasks completing `taskId` by hand closes: the task itself and every open task of its manufacturing it depends on, directly or
+   * transitively (see [[ScheduledManufacturing.withPrerequisites]]), in the manufacturing task order; completed prerequisites are left out. Fails
+   * when the manufacturing or the task is unknown, or when the task is already completed.
+   */
+  def tasksCompletedWithPrerequisites(
+      data: OrderData,
+      manufacturingId: ScheduledManufacturingId,
+      taskId: ScheduledTaskId,
+  ): Either[OrderError, NonEmptyList[ScheduledTaskId]] =
+    val alreadyCompleted = OrderError.TaskAlreadyCompleted(manufacturingId, taskId)
+    for
+      manufacturing <- findManufacturing(data, manufacturingId)
+      task <- manufacturing.info.tasks
+        .find(_.id == taskId)
+        .toRight(OrderError.ManufacturingError(ScheduledManufacturingError.TaskIdNotFound(taskId)))
+      _ <- Either.cond(!task.isCompleted, (), alreadyCompleted)
+      open <- NonEmptyList.fromList(manufacturing.withPrerequisites(task).filterNot(_.isCompleted).map(_.id)).toRight(alreadyCompleted)
+    yield open
 
   /** Applies a recorded manufacturing dependency graph as-is: validation happened when the event was decided, under the rules of that time. */
   def replayManufacturingDependencies(order: ActiveOrder, dependencies: OrderDependencies): ActiveOrder =

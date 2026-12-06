@@ -496,6 +496,87 @@ class OrderServiceTest extends AnyFlatSpecLike:
       case EdomatonResult.Accepted(newState: InProgressOrder, _, _) => newState.data shouldEqual data
       case other => fail(s"Unexpected result: $other")
 
+  it should "complete a manufacturing by hand with its pending, started and completed tasks, keeping the order open while others remain" in:
+    val pending = ScheduledTask.PendingTask(pendingTaskId, templateTaskId, TaskDuration(5))
+    val started = InProgressTask(otherTaskId, templateTaskId, TaskDuration(8), TaskDuration(3))
+    val done = ScheduledTask.CompletedTask(taskId, templateTaskId, TaskDuration(4), TaskDuration(6), day)
+    val first = ScheduledManufacturing.InProgressManufacturing(manufacturing(NonEmptyList.of(pending, started, done)).info, day)
+    val thirdTaskId = ScheduledTaskId(UUID.fromString("00000000-0000-0000-0000-000000000113").nn)
+    val data = orderData(NonEmptyList.of(first, manufacturing(secondManufacturingId, NonEmptyList.one(task(thirdTaskId)))))
+    val commandTime = new DateTime(Instant.parse("2026-06-14T12:00:00Z").nn.toEpochMilli)
+
+    run(Command.CompleteManufacturing(manufacturingId), InProgressOrder(data, nextDay)) match
+      case EdomatonResult.Accepted(newState: InProgressOrder, events, notifications) =>
+        events.toChain.toList shouldEqual List(ManufacturingCompletedWithTasks(manufacturingId, commandTime))
+        notifications.toList shouldEqual List(Notification.SchedulingRecalculationRequested(orderId))
+        newState.data.setOfManufacturing.head match
+          case ScheduledManufacturing.CompletedManufacturing(info, startedAt, completedAt) =>
+            startedAt shouldEqual day
+            completedAt shouldEqual commandTime
+            info.tasks.toList shouldEqual List(
+              ScheduledTask.CompletedTask(pendingTaskId, templateTaskId, TaskDuration(5), TaskDuration(5), commandTime),
+              ScheduledTask.CompletedTask(otherTaskId, templateTaskId, TaskDuration(8), TaskDuration(8), commandTime),
+              done,
+            )
+          case other => fail(s"Unexpected manufacturing: $other")
+        newState.data.setOfManufacturing.toList(1).status shouldEqual ManufacturingStatus.NotStarted
+      case other => fail(s"Unexpected result: $other")
+
+  it should "complete the order when the manufacturing completed by hand was its last open one" in:
+    val second = ScheduledManufacturing.CompletedManufacturing(
+      manufacturing(
+        secondManufacturingId,
+        NonEmptyList.one(ScheduledTask.CompletedTask(otherTaskId, templateTaskId, TaskDuration(8), TaskDuration(8), day)),
+      ).info,
+      day,
+      day,
+    )
+    val data =
+      orderData(NonEmptyList.of(manufacturing(NonEmptyList.one(ScheduledTask.PendingTask(pendingTaskId, templateTaskId, TaskDuration(5)))), second))
+    run(Command.CompleteManufacturing(manufacturingId), SuspendedOrder(data, nextDay, day, None)) match
+      case EdomatonResult.Accepted(newState: CompletedOrder, events, notifications) =>
+        events.toChain.toList should matchPattern { case List(ManufacturingCompletedWithTasks(`manufacturingId`, _), OrderCompleted(_)) => }
+        notifications.toList shouldEqual List(Notification.SchedulingRecalculationRequested(orderId))
+        newState.data.allManufacturingsCompleted shouldBe true
+        newState.reopenTo shouldBe None
+      case other => fail(s"Unexpected result: $other")
+
+  it should "reject completing by hand a manufacturing that is unknown or already completed" in:
+    val done = ScheduledManufacturing.CompletedManufacturing(
+      manufacturing(NonEmptyList.one(ScheduledTask.CompletedTask(taskId, templateTaskId, TaskDuration(8), TaskDuration(8), day))).info,
+      day,
+      day,
+    )
+    val state = InProgressOrder(orderData(NonEmptyList.of(done, manufacturing(secondManufacturingId, NonEmptyList.one(task(otherTaskId))))), nextDay)
+    val unknownId = ScheduledManufacturingId(UUID.fromString("00000000-0000-0000-0000-000000000199").nn)
+
+    rejectionOf(run(Command.CompleteManufacturing(manufacturingId), state)) shouldEqual List(ManufacturingAlreadyCompleted(manufacturingId))
+    rejectionOf(run(Command.CompleteManufacturing(unknownId), state)) shouldEqual List(ManufacturingNotFound(unknownId))
+
+  it should "reject completing a manufacturing by hand in an order that is not editable" in:
+    val data = orderData()
+    List[Order](NewOrder, CompletedOrder(data, day), DeliveredOrder(data, day, nextDay), CancelledOrder(data, day, None)).foreach { state =>
+      rejectionOf(run(Command.CompleteManufacturing(manufacturingId), state)) shouldEqual List(OrderMustBeInProgressOrPaused)
+    }
+
+  it should "replay a manual manufacturing completion deterministically, leniently when it no longer applies" in:
+    val completedOn = day.plusHours(10).nn
+    val events = List(OrderCreated(orderData(), nextDay), ManufacturingCompletedWithTasks(manufacturingId, completedOn))
+    def replay = events.foldLeft(Order.initial.validNec[OrderError])((state, event) => state.andThen(Order.transition(event)))
+
+    replay shouldEqual replay
+    val replayed = replay.toOption.collect { case order: InProgressOrder => order }
+    replayed.map(_.data.setOfManufacturing.head) match
+      case Some(ScheduledManufacturing.CompletedManufacturing(info, startedAt, completedAt)) =>
+        (startedAt, completedAt) shouldEqual (completedOn, completedOn)
+        info.tasks.toList shouldEqual List(ScheduledTask.CompletedTask(taskId, templateTaskId, TaskDuration(8), TaskDuration(8), completedOn))
+      case other => fail(s"Unexpected manufacturing: $other")
+    // Replaying it again (already completed) or on an unknown manufacturing leaves the order unchanged.
+    replayed.foreach { order =>
+      Order.transition(ManufacturingCompletedWithTasks(manufacturingId, nextDay))(order).toOption shouldEqual Some(order)
+      Order.transition(ManufacturingCompletedWithTasks(secondManufacturingId, nextDay))(order).toOption shouldEqual Some(order)
+    }
+
   it should "replay a completion persisted before manual completions closed the work, without closing it" in:
     val events = List(OrderCreated(orderData(), nextDay), OrderCompleted(day), OrderReactivated(day))
     val replayed = events.foldLeft(Order.initial.validNec[OrderError])((state, event) => state.andThen(Order.transition(event)))

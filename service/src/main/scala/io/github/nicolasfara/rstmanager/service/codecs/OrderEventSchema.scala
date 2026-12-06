@@ -15,8 +15,8 @@ import io.circe.{ Decoder, Json, JsonObject }
  *     frozen unit price in 1e-4 euro); `ManufacturingMaterialsChanged` replaces them. Older rows get `"materials": []`.
  *   - v4: the material lines name their warehouse item as `materialId` instead of `productId`.
  *   - v5: every scheduled manufacturing `info` carries its multiplier `quantity` (×N, 1 to 999). Older rows get `"quantity": 1`.
- *     `OrderDeliveryDateChanged`, `ManufacturingQuantityChanged` and `OrderCompletedWithWork` were added later as new cases of the same version: no
- *     older row holds them, so they need no upcaster.
+ *     `OrderDeliveryDateChanged`, `ManufacturingQuantityChanged`, `OrderCompletedWithWork`, `ManufacturingCompletedWithTasks` and
+ *     `ManufacturingTasksCompleted` were added later as new cases of the same version: no older row holds them, so they need no upcaster.
  *
  * Rows without a version predate materials, so they are v1 or v2. `ManufacturingTaskAdvanced` / `ManufacturingTaskRolledBack` kept their field names
  * across the switch to minutes, so their version cannot be told from the data; no release ever wrote them, and they are read as v2. Rows predating

@@ -26,4 +26,12 @@ object ListSearch:
 
   def order(o: OrderResponse, customer: Option[String]): List[String] =
     o.number :: (customer.toList ++ o.description.toList ++ o.manufacturings.flatMap(m => m.code :: m.description.toList))
+
+  /**
+   * A group of the planning delays: its order (as [[order]]; the customer alone while the order is not loaded) and the late manufacturings' codes.
+   */
+  def delayGroup(g: PlanningDelays.DelayGroup, customer: Option[String]): List[String] =
+    (g.order.fold(customer.toList)(order(_, customer)) ++ g.manufacturings.flatMap(m =>
+      m.manufacturing.toList.flatMap(mf => mf.code :: mf.description.toList),
+    )).distinct
 end ListSearch

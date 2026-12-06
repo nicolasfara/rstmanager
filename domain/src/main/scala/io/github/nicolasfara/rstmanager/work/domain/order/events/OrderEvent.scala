@@ -13,6 +13,7 @@ import io.github.nicolasfara.rstmanager.work.domain.order.{ CancellationReason, 
 import io.github.nicolasfara.rstmanager.work.domain.task.{ TaskDuration, TaskId }
 import io.github.nicolasfara.rstmanager.work.domain.task.scheduled.{ ScheduledTask, ScheduledTaskId }
 
+import cats.data.NonEmptyList
 import com.github.nscala_time.time.Imports.DateTime
 import io.github.iltotore.iron.*
 
@@ -159,4 +160,17 @@ enum OrderEvent derives CanEqual:
    * existed), it changes the order content.
    */
   case OrderCompletedWithWork(completionDate: DateTime)
+
+  /**
+   * A manufacturing has been completed by hand at `completedOn` together with every task still open (see [[ScheduledManufacturing.closeAt]]). Unlike
+   * [[ManufacturingStatusChanged]] to `Completed`, which requires every task to be completed already, it closes the open tasks too.
+   */
+  case ManufacturingCompletedWithTasks(manufacturingId: ScheduledManufacturingId, completedOn: DateTime)
+
+  /**
+   * Some tasks of a manufacturing have been completed by hand at `completedOn` (see [[ScheduledTask.closeAt]]): a task together with every open task
+   * it depends on, directly or transitively. `taskIds` lists them as decided, so replay never walks the dependency graph again; ids no longer in the
+   * manufacturing, or already completed, are skipped. The manufacturing is completed when every task is then completed.
+   */
+  case ManufacturingTasksCompleted(manufacturingId: ScheduledManufacturingId, taskIds: NonEmptyList[ScheduledTaskId], completedOn: DateTime)
 end OrderEvent

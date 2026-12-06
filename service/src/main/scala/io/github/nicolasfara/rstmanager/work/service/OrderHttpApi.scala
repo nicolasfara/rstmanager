@@ -35,6 +35,10 @@ object OrderHttpApi:
       ApiError.conflict("duplicate-materials", "Un materiale compare in più righe della lavorazione.", materialList(materialIds))
     case OrderError.NonPositiveMaterialQuantity(_, materialIds) =>
       ApiError.conflict("non-positive-material-quantity", "La quantità di ogni materiale deve essere maggiore di zero.", materialList(materialIds))
+    case OrderError.ManufacturingAlreadyCompleted(manufacturingId) =>
+      ApiError.conflict("manufacturing-already-completed", "La lavorazione è già completata.", List(manufacturingId.value.toString))
+    case OrderError.TaskAlreadyCompleted(_, taskId) =>
+      ApiError.conflict("task-already-completed", "La task è già completata.", List(taskId.value.toString))
     case OrderError.ManufacturingError(ScheduledManufacturingError.CompletedManufacturingQuantityLocked) =>
       ApiError.conflict("manufacturing-quantity-locked", "Lavorazione completata: la quantità non è modificabile.", Nil)
     case OrderError.ManufacturingError(ScheduledManufacturingError.RescaleOutOfRange) =>
@@ -54,6 +58,30 @@ object OrderHttpApi:
         Nil,
       )
     case OrderError.ManufacturingNotFound(manufacturingId) => manufacturingNotFound(manufacturingId.value)
+    case other => conflict(other)
+
+  /** Like [[conflict]], saying in Italian why the manufacturing cannot be completed. */
+  private def completeManufacturingConflict(error: OrderError): ApiFailure = error match
+    case OrderError.OrderMustBeInProgressOrPaused =>
+      ApiError.conflict(
+        "order-not-editable",
+        "Si può completare una lavorazione solo in un ordine in corso o sospeso: riapri l'ordine per modificarla.",
+        Nil,
+      )
+    case OrderError.ManufacturingNotFound(manufacturingId) => manufacturingNotFound(manufacturingId.value)
+    case other => conflict(other)
+
+  /** Like [[conflict]], saying in Italian why the task cannot be completed; an unknown manufacturing or task is answered with 404. */
+  private[service] def completeTaskConflict(error: OrderError): ApiFailure = error match
+    case OrderError.OrderMustBeInProgressOrPaused =>
+      ApiError.conflict(
+        "order-not-editable",
+        "Si può completare una task solo in un ordine in corso o sospeso: riapri l'ordine per modificarla.",
+        Nil,
+      )
+    case OrderError.ManufacturingNotFound(manufacturingId) => manufacturingNotFound(manufacturingId.value)
+    case OrderError.ManufacturingError(ScheduledManufacturingError.TaskIdNotFound(taskId)) =>
+      StatusCode.NotFound -> ApiError("not-found", "La task richiesta non esiste nella lavorazione.", List(taskId.value.toString))
     case other => conflict(other)
 
   private def materialList(materialIds: Set[MaterialId]): List[String] = materialIds.toList.map(_.value.toString).sorted
@@ -122,6 +150,23 @@ object OrderHttpApi:
       .tag("Orders")
       .summary("Update a manufacturing description, work deadline and/or lifecycle status")
       .in(jsonBody[ManufacturingUpdateRequest].example(ManufacturingUpdateRequest.example))
+      .out(jsonBody[OrderResponse])
+
+  val completeManufacturing: Secured.SecuredEndpoint[(UUID, UUID), OrderResponse] =
+    Secured.base.post
+      .in(collection / path[UUID]("id") / "manufacturings" / path[UUID]("manufacturingId") / "complete")
+      .tag("Orders")
+      .summary("Complete a manufacturing together with every task still open (completing the order when it was the last open manufacturing)")
+      .out(jsonBody[OrderResponse])
+
+  val completeTask: Secured.SecuredEndpoint[(UUID, UUID, UUID), OrderResponse] =
+    Secured.base.post
+      .in(collection / path[UUID]("id") / "manufacturings" / path[UUID]("manufacturingId") / "tasks" / path[UUID]("taskId") / "complete")
+      .tag("Orders")
+      .summary(
+        "Complete a task together with every open task it depends on, directly or transitively (completing the manufacturing, and the order, when " +
+          "no open work is left)",
+      )
       .out(jsonBody[OrderResponse])
 
   val addTask: Secured.SecuredEndpoint[(UUID, UUID, AddTaskRequest), OrderResponse] =
@@ -198,6 +243,8 @@ object OrderHttpApi:
       addManufacturing,
       removeManufacturing,
       updateManufacturing,
+      completeManufacturing,
+      completeTask,
       updateDependencies,
       updateTaskDependencies,
       addTask,
@@ -227,6 +274,8 @@ object OrderHttpApi:
       security.secure(addManufacturing, Role.Operator)(addManufacturingLogic(orders, tasks)),
       security.secure(removeManufacturing, Role.Operator)(removeManufacturingLogic(orders)),
       security.secure(updateManufacturing, Role.Operator)(updateManufacturingLogic(orders)),
+      security.secure(completeManufacturing, Role.Operator)(completeManufacturingLogic(orders)),
+      security.secure(completeTask, Role.Operator)(completeTaskLogic(orders)),
       security.secure(updateDependencies, Role.Operator)(updateDependenciesLogic(orders)),
       security.secure(updateTaskDependencies, Role.Operator)(updateTaskDependenciesLogic(orders)),
       security.secure(addTask, Role.Operator)(addTaskLogic(orders, tasks)),
@@ -353,6 +402,26 @@ object OrderHttpApi:
           withCatalog(orders, materialIds)(catalog => run(catalog.wholeUnitMaterials))
       }
   end updateManufacturingLogic
+
+  /** Completes a manufacturing with its open tasks; an unknown order or manufacturing is answered with 404. */
+  private def completeManufacturingLogic(orders: Orders)(id: UUID, manufacturingId: UUID): IO[Either[ApiFailure, OrderResponse]] =
+    OrderApp.get(orders.store, OrderId(id)).attempt.flatMap {
+      case Left(error) => IO.pure(ApiError.internal(error).asLeft)
+      case Right(None) => IO.pure(ApiError.notFound("Order", id.toString).asLeft)
+      case Right(Some(_)) =>
+        val command = OrderService.Command.CompleteManufacturing(ScheduledManufacturingId(manufacturingId))
+        runCommandsWith(orders, id, List(command), completeManufacturingConflict)
+    }
+
+  /** Completes a task with its open prerequisites; an unknown order, manufacturing or task is answered with 404. */
+  private def completeTaskLogic(orders: Orders)(id: UUID, manufacturingId: UUID, taskId: UUID): IO[Either[ApiFailure, OrderResponse]] =
+    OrderApp.get(orders.store, OrderId(id)).attempt.flatMap {
+      case Left(error) => IO.pure(ApiError.internal(error).asLeft)
+      case Right(None) => IO.pure(ApiError.notFound("Order", id.toString).asLeft)
+      case Right(Some(_)) =>
+        val command = OrderService.Command.CompleteTaskWithDependencies(ScheduledManufacturingId(manufacturingId), ScheduledTaskId(taskId))
+        runCommandsWith(orders, id, List(command), completeTaskConflict)
+    }
 
   /**
    * Replaces the materials of a manufacturing. The lines are checked against the warehouse (see [[MaterialCatalog]]) and against the materials the

@@ -53,12 +53,17 @@ object Formats:
   /** First segment of a UUID, handy for compact labels when no human name is available. */
   def shortId(id: UUID): String = id.toString.take(8)
 
-  /** Whole calendar days from `fromIso` to `toIso` (negative when `toIso` is earlier). `None` if either is unparseable. */
+  /**
+   * Whole calendar days from `fromIso` to `toIso` (negative when `toIso` is earlier), comparing the local days and ignoring the time of day: from
+   * 09/12 18:00 to 10/12 08:00 is 1 day, as the two dates shown. `None` if either is unparseable.
+   */
   def daysUntil(fromIso: String, toIso: String): Option[Int] =
     val from = new js.Date(fromIso)
     val to = new js.Date(toIso)
+    // The local day of a date as a day number (UTC midnight of the same calendar day, so DST shifts do not count).
+    def dayNumber(d: js.Date): Double = js.Date.UTC(d.getFullYear().toInt, d.getMonth().toInt, d.getDate().toInt) / 86400000.0
     if from.getTime().isNaN || to.getTime().isNaN then None
-    else Some(math.floor((to.getTime() - from.getTime()) / 86400000.0).toInt)
+    else Some(math.round(dayNumber(to) - dayNumber(from)).toInt)
 
   /** Extracts the local calendar date as `YYYY-MM-DD` from any ISO datetime string (ignores time and timezone offset). */
   def dateKey(iso: String): String =

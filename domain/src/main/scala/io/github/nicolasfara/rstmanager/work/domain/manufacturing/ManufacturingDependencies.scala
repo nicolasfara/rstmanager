@@ -1,5 +1,7 @@
 package io.github.nicolasfara.rstmanager.work.domain.manufacturing
 
+import scala.annotation.tailrec
+
 import io.github.nicolasfara.rstmanager.work.domain.manufacturing.ManufacturingDependencyError.CycleDetected
 import io.github.nicolasfara.rstmanager.work.domain.task.TaskId
 
@@ -44,6 +46,17 @@ object ManufacturingDependencies:
     /** Returns the direct prerequisites of a task, or an empty set when the task has no registered dependencies. */
     def dependenciesOf(task: TaskId): Set[TaskId] =
       md.find(task).map(_.diSuccessors.map(_.outer).toSet).getOrElse(Set.empty)
+
+    /**
+     * Returns every prerequisite of a task, direct or transitive (the prerequisites of its prerequisites, and so on), never the task itself. Total
+     * even on a cyclic graph: each task is visited once.
+     */
+    def transitiveDependenciesOf(task: TaskId): Set[TaskId] =
+      @tailrec
+      def visit(frontier: Set[TaskId], seen: Set[TaskId]): Set[TaskId] =
+        val next = frontier.flatMap(dependenciesOf).diff(seen)
+        if next.isEmpty then seen else visit(next, seen ++ next)
+      visit(Set(task), Set.empty) - task
 
     /** Returns `true` when the dependency graph contains at least one cycle. */
     def hasCycle: Boolean = md.isCyclic

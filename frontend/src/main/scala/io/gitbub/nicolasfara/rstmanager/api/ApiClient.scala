@@ -241,6 +241,7 @@ object ApiClient:
   // ---- Orders ------------------------------------------------------------------------------------
 
   def listOrders(): Future[Result[List[OrderResponse]]] = sendJson(dom.HttpMethod.GET, "/orders", None)
+  def getOrder(id: UUID): Future[Result[OrderResponse]] = sendJson(dom.HttpMethod.GET, s"/orders/$id", None)
   def createOrder(request: OrderRequest): Future[Result[OrderResponse]] =
     sendJson(dom.HttpMethod.POST, "/orders", jsonBody(request))
   def updateOrder(id: UUID, request: OrderUpdateRequest): Future[Result[OrderResponse]] =
@@ -254,6 +255,20 @@ object ApiClient:
       request: TaskProgressUpdateRequest,
   ): Future[Result[OrderResponse]] =
     sendJson(dom.HttpMethod.PUT, s"/orders/$orderId/manufacturings/$manufacturingId/tasks/$taskId", jsonBody(request))
+
+  /**
+   * Completes a whole manufacturing (Operator): its open tasks are closed and the manufacturing is completed; when it was the last open one, the
+   * order is completed too.
+   */
+  def completeManufacturing(orderId: UUID, manufacturingId: UUID): Future[Result[OrderResponse]] =
+    sendJson(dom.HttpMethod.POST, s"/orders/$orderId/manufacturings/$manufacturingId/complete", None)
+
+  /**
+   * Completes one scheduled task (Operator) together with every task it transitively depends on that is still open, atomically; the manufacturing and
+   * then the order are completed too when nothing is left open.
+   */
+  def completeTaskWithDependencies(orderId: UUID, manufacturingId: UUID, taskId: UUID): Future[Result[OrderResponse]] =
+    sendJson(dom.HttpMethod.POST, s"/orders/$orderId/manufacturings/$manufacturingId/tasks/$taskId/complete", None)
   def addManufacturing(orderId: UUID, request: ManufacturingDto): Future[Result[OrderResponse]] =
     sendJson(dom.HttpMethod.POST, s"/orders/$orderId/manufacturings", jsonBody(request))
   def removeManufacturing(orderId: UUID, manufacturingId: UUID): Future[Result[OrderResponse]] =

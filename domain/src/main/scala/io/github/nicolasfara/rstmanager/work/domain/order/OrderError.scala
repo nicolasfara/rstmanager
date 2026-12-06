@@ -18,6 +18,13 @@ enum OrderError derives CanEqual:
   case NoSuchOrder
   case OnlyCancelledOrCompletedOrdersCanBeReopened
   case ManufacturingNotFound(manufacturingId: ScheduledManufacturingId)
+
+  /** The manufacturing is already completed: completing it with its tasks would change nothing. */
+  case ManufacturingAlreadyCompleted(manufacturingId: ScheduledManufacturingId)
+
+  /** The task is already completed: completing it with its prerequisites would change nothing. */
+  case TaskAlreadyCompleted(manufacturingId: ScheduledManufacturingId, taskId: ScheduledTaskId)
+
   case ManufacturingError(error: ScheduledManufacturingError)
   case UnknownManufacturingInDependencies(manufacturingIds: Set[ScheduledManufacturingId])
   case ManufacturingDependencyCycle(cycle: Set[ScheduledManufacturingId])

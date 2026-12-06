@@ -98,8 +98,11 @@ object PlanningTaskView:
     )
   end progressBar
 
-  /** The read-only context card: manufacturing, order, customer, deadline (with the board's urgency badge) and the recorded progress. */
-  private def contextSection(target: TaskTarget, context: TaskContext): HtmlElement =
+  /**
+   * The read-only context card: manufacturing (with the link to its page, `openManufacturing`), order, customer, deadline (with the board's urgency
+   * badge) and the recorded progress.
+   */
+  private def contextSection(target: TaskTarget, context: TaskContext, openManufacturing: () => Unit): HtmlElement =
     val urgency = target match
       case TaskTarget.Progress(_, _, sliceDay) =>
         Some(PlanningPage.urgencyFor(Formats.daysUntil(sliceDay, context.deadline))).filter(_.label.nonEmpty)
@@ -113,6 +116,12 @@ object PlanningTaskView:
           cls := "flex flex-wrap items-center gap-2",
           span(cls := "text-lg font-bold leading-tight text-slate-900 break-words", context.manufacturingCode),
           OrderFormView.quantityBadge(context.quantity),
+          button(
+            tpe := "button",
+            cls := s"$btnLink ml-auto min-h-10 md:min-h-0",
+            "Vedi lavorazione e dipendenze →",
+            onClick --> (_ => openManufacturing()),
+          ),
         ),
         context.manufacturingDescription.fold[Modifier[HtmlElement]](emptyNode)(desc => p(cls := "mt-0.5 text-sm text-slate-600", desc)),
       ),
@@ -136,10 +145,10 @@ object PlanningTaskView:
   end contextSection
 
   /**
-   * The page of `target`. `employeeOptions` feeds "Dipendente preferito" (value = employee id, "" = automatic); `onExit` goes back to the board
-   * WITHOUT asking (the page runs the dirty guard itself before calling it).
+   * The page of `target`. `employeeOptions` feeds "Dipendente preferito" (value = employee id, "" = automatic); `onExit` goes back to the board and
+   * `onOpenManufacturing` opens the page of the task's manufacturing, both WITHOUT asking (the page runs the dirty guard itself before calling them).
    */
-  def apply(target: TaskTarget, employeeOptions: Signal[List[(String, String)]], onExit: () => Unit): HtmlElement =
+  def apply(target: TaskTarget, employeeOptions: Signal[List[(String, String)]], onExit: () => Unit, onOpenManufacturing: () => Unit): HtmlElement =
     val (context, mode, preferred) = target match
       case TaskTarget.Progress(ctx, pref, _) => (ctx, Mode.Progress, pref)
       case TaskTarget.Reactivate(ctx) => (ctx, Mode.Reactivate, None)
@@ -249,7 +258,7 @@ object PlanningTaskView:
       draft.bind,
       draft.dialog,
       formColumn("max-w-2xl")(
-        contextSection(target, context),
+        contextSection(target, context, () => draft.discardThen(onOpenManufacturing)),
         formSection("Avanzamento", hintText)(
           div(
             cls := "grid grid-cols-1 gap-x-6 gap-y-4 sm:grid-cols-2",

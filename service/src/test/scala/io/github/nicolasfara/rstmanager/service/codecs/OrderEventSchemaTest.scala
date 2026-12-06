@@ -12,6 +12,8 @@ class OrderEventSchemaTest extends JournalGoldenSuite[OrderEvent]("order-events"
       "v5-order-delivery-date-changed",
       "v5-manufacturing-quantity-changed",
       "v5-order-completed-with-work",
+      "v5-manufacturing-completed-with-tasks",
+      "v5-manufacturing-tasks-completed",
     )
 
   /** Every case written by the previous release (v4, before the ×N multiplier): each v4 fixture has a v5 counterpart with `"quantity": 1`. */
@@ -110,5 +112,20 @@ class OrderEventSchemaTest extends JournalGoldenSuite[OrderEvent]("order-events"
   it should "read a manual completion that closes the open work" in:
     decode("v5-order-completed-with-work") match
       case OrderEvent.OrderCompletedWithWork(completionDate) => completionDate.getMillis shouldEqual 1796054400000L
+      case other => fail(s"Unexpected event $other")
+
+  it should "read a manual manufacturing completion that closes its open tasks" in:
+    decode("v5-manufacturing-completed-with-tasks") match
+      case OrderEvent.ManufacturingCompletedWithTasks(manufacturingId, completedOn) =>
+        manufacturingId.value.toString shouldEqual "00000000-0000-0000-0000-000000000701"
+        completedOn.getMillis shouldEqual 1796054400000L
+      case other => fail(s"Unexpected event $other")
+
+  it should "read a manual task completion with the prerequisites it closed" in:
+    decode("v5-manufacturing-tasks-completed") match
+      case OrderEvent.ManufacturingTasksCompleted(manufacturingId, taskIds, completedOn) =>
+        manufacturingId.value.toString shouldEqual "00000000-0000-0000-0000-000000000701"
+        taskIds.toList.map(_.value.toString) shouldEqual List("00000000-0000-0000-0000-000000000801", "00000000-0000-0000-0000-000000000802")
+        completedOn.getMillis shouldEqual 1796054400000L
       case other => fail(s"Unexpected event $other")
 end OrderEventSchemaTest

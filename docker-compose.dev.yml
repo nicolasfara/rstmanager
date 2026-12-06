@@ -1,0 +1,36 @@
+# Local development override: demo users and sample data. NEVER use it in production.
+#
+#   docker compose -f docker-compose.yml -f docker-compose.dev.yml down -v
+#   docker compose -f docker-compose.yml -f docker-compose.dev.yml up --build -d
+#   docker compose -f docker-compose.yml -f docker-compose.dev.yml --profile seed run --rm seed
+#
+# A separate project name keeps the dev stack on its own volumes, so `down -v`
+# here never wipes the data of the plain `docker compose up` stack (they share
+# the published ports, so run one at a time).
+name: rstmanager-dev
+
+services:
+  keycloak:
+    volumes:
+      # Same target as the base file: Compose replaces the production realm with
+      # the dev one (demo users + password grant for the seed script).
+      - ./keycloak/rstmanager-realm.dev.json:/opt/keycloak/data/import/rstmanager-realm.json:ro
+
+  seed:
+    image: alpine:3.22
+    profiles: [seed]
+    command: ["sh", "-c", "apk add --no-cache --quiet bash curl jq coreutils tzdata && exec bash /seed/dev-seed.sh"]
+    environment:
+      # Tokens requested on the internal address still carry the external issuer
+      # pinned by KC_HOSTNAME, so the backend accepts them.
+      SEED_API_URL: http://planning-service:8080/api/v1
+      SEED_TOKEN_URL: http://keycloak:8080/auth/realms/rstmanager/protocol/openid-connect/token
+    volumes:
+      - ./scripts/dev-seed.sh:/seed/dev-seed.sh:ro
+    depends_on:
+      planning-service:
+        condition: service_healthy
+      keycloak:
+        condition: service_healthy
+    networks:
+      - rstmanager

@@ -39,6 +39,12 @@ object OrderService extends Order.Service[OrderService.Command, OrderService.Not
     case SetPreferredEmployee(manufacturingId: ScheduledManufacturingId, employeeId: Option[EmployeeId])
     case SetTaskPreferredEmployee(manufacturingId: ScheduledManufacturingId, taskId: ScheduledTaskId, employeeId: Option[EmployeeId])
     case ChangeManufacturingStatus(manufacturingId: ScheduledManufacturingId, newStatus: ManufacturingStatus, reason: Option[String])
+
+    /** Completes a manufacturing by hand together with every task still open. */
+    case CompleteManufacturing(manufacturingId: ScheduledManufacturingId)
+
+    /** Completes a task by hand together with every open task it depends on, directly or transitively. */
+    case CompleteTaskWithDependencies(manufacturingId: ScheduledManufacturingId, taskId: ScheduledTaskId)
     case AddManufacturingTask(
         manufacturingId: ScheduledManufacturingId,
         task: ScheduledTask,
@@ -102,6 +108,10 @@ object OrderService extends Order.Service[OrderService.Command, OrderService.Not
       decideAt((order, now) => order.changeTaskPreferredEmployee(manufacturingId, taskId, employeeId, now)).flatMap(publishSchedulingRecalculation)
     case Command.ChangeManufacturingStatus(manufacturingId, newStatus, reason) =>
       decideAt((order, now) => order.changeManufacturingStatus(manufacturingId, newStatus, reason, now)).flatMap(publishSchedulingRecalculation)
+    case Command.CompleteManufacturing(manufacturingId) =>
+      decideAt((order, now) => order.completeManufacturing(manufacturingId, now)).flatMap(publishSchedulingRecalculation)
+    case Command.CompleteTaskWithDependencies(manufacturingId, taskId) =>
+      decideAt((order, now) => order.completeTaskWithDependencies(manufacturingId, taskId, now)).flatMap(publishSchedulingRecalculation)
     case Command.AddManufacturingTask(manufacturingId, task, dependsOn, preferredEmployeeId) =>
       decideAt((order, now) => order.addManufacturingTask(manufacturingId, task, dependsOn, preferredEmployeeId, now))
         .flatMap(publishSchedulingRecalculation)

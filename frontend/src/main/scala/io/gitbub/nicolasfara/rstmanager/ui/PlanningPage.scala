@@ -12,6 +12,7 @@ import io.gitbub.nicolasfara.rstmanager.api.ApiClient
 import io.gitbub.nicolasfara.rstmanager.api.Dtos.*
 import io.gitbub.nicolasfara.rstmanager.auth.{ AuthService, Role }
 import io.gitbub.nicolasfara.rstmanager.ui.Components.*
+import io.gitbub.nicolasfara.rstmanager.ui.ManufacturingDetailView.ManufacturingTarget
 import io.gitbub.nicolasfara.rstmanager.ui.PlanningTaskView.TaskTarget
 import io.gitbub.nicolasfara.rstmanager.ui.Sorting.Column
 import io.gitbub.nicolasfara.rstmanager.ui.employees.CompanyCalendarView
@@ -60,6 +61,15 @@ object PlanningPage:
       .orElse(state.inProgress.map(ip => (ip.delayedOrders, ip.delayedManufacturings, ip.unplannedOrders, ip.warnings)))
       .getOrElse((Nil, Nil, Nil, Nil))
 
+  /** The page shown in place of the board: one planning task, or a whole manufacturing with its task graph. */
+  private enum Detail derives CanEqual:
+    case Task(target: TaskTarget)
+    case Manufacturing(target: ManufacturingTarget)
+
+  /** The manufacturing page of the task page's manufacturing (same labels, so its header is complete at once). */
+  private def manufacturingOf(context: PlanningTaskView.TaskContext): ManufacturingTarget =
+    ManufacturingTarget(context.orderId, context.manufacturingId, context.orderNumber, context.manufacturingCode, context.customerName)
+
   /** A completed scheduled task flattened with its order/manufacturing context, for the completed-tasks section. */
   private final case class CompletedRow(order: OrderResponse, manufacturing: ManufacturingResponse, task: ScheduledTaskDto)
 
@@ -86,8 +96,10 @@ object PlanningPage:
       case None => "Date da verificare"
 
   def apply(): HtmlElement =
-    // ---- Task page: shown in place of the board, which stays mounted (week, filters and scroll are kept) ----------------
-    val taskView = SubView[TaskTarget]()
+    // ---- Task / manufacturing page: shown in place of the board, which stays mounted (week, filters and scroll are kept) ---
+    val detailView = SubView[Detail]()
+    def openTask(target: TaskTarget): Unit = detailView.open(Detail.Task(target))
+    def openManufacturing(target: ManufacturingTarget): Unit = detailView.open(Detail.Manufacturing(target))
 
     val weekIndex = Var(0)
 
@@ -195,9 +207,7 @@ object PlanningPage:
         cls := s"$btnSmall $extraCls",
         "Riattiva",
         onClick.compose(_.sample(taskContextLookup)) --> { case (_, customers, names, shortages) =>
-          taskView.open(
-            TaskTarget.Reactivate(taskContext(ManufacturingContext(row.order, row.manufacturing), row.task, customers, names, shortages)),
-          )
+          openTask(TaskTarget.Reactivate(taskContext(ManufacturingContext(row.order, row.manufacturing), row.task, customers, names, shortages)))
         },
       )
     val catalogData = loadable(AppBus.manufacturingsTicks)(() => ApiClient.listManufacturingCatalog())
@@ -271,23 +281,44 @@ object PlanningPage:
         for
           ctx <- contexts.get(slice.manufacturingId)
           task <- ctx.manufacturing.tasks.find(_.id == slice.taskId)
-        do taskView.open(TaskTarget.Progress(taskContext(ctx, task, customers, names, missing), ctx.manufacturing.preferredEmployeeId, slice.day))
+        do openTask(TaskTarget.Progress(taskContext(ctx, task, customers, names, missing), ctx.manufacturing.preferredEmployeeId, slice.day))
       }
-      // Only an Operator can update a task: for a Viewer the card is plain content, not a button (UI gating is cosmetic, the server enforces it).
+      // Only an Operator can update a task: for a Viewer the card is plain content (UI gating is cosmetic, the server enforces it). The whole
+      // card opens the task page on a click; for the keyboard and screen readers the button is the task row below (a card with role "button"
+      // could not contain the manufacturing-code button), whose activation reaches this handler as a bubbling click.
+      val canUpdate = AuthService.currentHasRole(Role.Operator)
       val interactive: Modifier[HtmlElement] =
-        if !AuthService.currentHasRole(Role.Operator) then emptyMod
+        if !canUpdate then emptyMod
         else
           List(
             cls := "cursor-pointer transition hover:shadow-md hover:ring-1 hover:ring-slate-300",
+            onClick.compose(_.sample(taskContextLookup)) --> openSlice,
+          )
+      val taskRowContent: Modifier[HtmlElement] = List(
+        cls := "mt-2 flex w-full items-center justify-between gap-2 rounded-md bg-white/70 px-2 py-1 text-left text-xs",
+        span(
+          cls := "flex min-w-0 items-baseline gap-1",
+          span(cls := "shrink-0 text-slate-400", "Task"),
+          span(cls := "truncate font-medium text-slate-700", title <-- taskName, child.text <-- taskName),
+        ),
+        span(
+          cls := "shrink-0 font-semibold tabular-nums text-slate-700",
+          title := "Ore pianificate in questo giorno",
+          s"${Formats.duration(slice.candidateEmployee.assignedMinutes)}h",
+        ),
+      )
+      // Task (secondary): name + hours assigned to this slice; the card's button for an Operator.
+      val taskRow: HtmlElement =
+        if !canUpdate then div(taskRowContent)
+        else
+          button(
+            tpe := "button",
             cls := "focus:outline-none focus-visible:ring-2 focus-visible:ring-slate-500",
-            role := "button",
-            tabIndex := 0,
-            // The cart icon inside is not read out (the label replaces the content), so the shortage is part of the label.
+            // The cart icon of the card is not read out with the row, so the shortage is part of the label.
             aria.label <-- manufacturingCode.combineWith(taskName, shortages).map { (code, task, missing) =>
               s"Lavorazione $code, task $task: aggiorna avanzamento" + missing.fold("")(list => s". ${MaterialShortages.sliceTitle(list)}")
             },
-            onClick.compose(_.sample(taskContextLookup)) --> openSlice,
-            onKeyDown.filter(e => e.key == "Enter" || e.key == " ").preventDefault.compose(_.sample(taskContextLookup)) --> openSlice,
+            taskRowContent,
           )
       div(
         cls := "group rounded-lg border border-l-4 p-2.5",
@@ -313,29 +344,26 @@ object PlanningPage:
         child.maybe <-- customerName.map(
           _.map(name => div(cls := "break-words text-xs leading-tight text-slate-600", title := s"Cliente: $name", name)),
         ),
-        // Manufacturing (prominent): code + optional description
-        div(
-          cls := "mt-1 truncate text-base font-bold leading-tight text-slate-900",
-          title <-- manufacturingCode,
+        // Manufacturing (prominent): code + optional description. The code opens the manufacturing page (task graph) for every role; it
+        // stops the click so the card does not open the task page as well.
+        button(
+          tpe := "button",
+          cls := "mt-1 block max-w-full truncate rounded-sm text-left text-base font-bold leading-tight text-slate-900 underline-offset-2",
+          cls := "hover:underline focus:outline-none focus-visible:ring-2 focus-visible:ring-slate-500",
+          title <-- manufacturingCode.map(code => s"Apri la lavorazione $code"),
           child.text <-- manufacturingCode,
+          onClick.stopPropagation.compose(_.sample(manufacturingContexts, orderCustomerNames)) --> { (contexts, customers) =>
+            contexts.get(slice.manufacturingId).foreach { ctx =>
+              openManufacturing(
+                ManufacturingTarget(ctx.order.id, ctx.manufacturing.id, ctx.order.number, ctx.manufacturing.code, customers.get(ctx.order.id)),
+              )
+            }
+          },
         ),
         child.maybe <-- manufacturingDescription.map(
           _.map(desc => div(cls := "mt-0.5 truncate text-xs text-slate-500", title := desc, desc)),
         ),
-        // Task (secondary): name + hours assigned to this slice
-        div(
-          cls := "mt-2 flex items-center justify-between gap-2 rounded-md bg-white/70 px-2 py-1 text-xs",
-          span(
-            cls := "flex min-w-0 items-baseline gap-1",
-            span(cls := "shrink-0 text-slate-400", "Task"),
-            span(cls := "truncate font-medium text-slate-700", title <-- taskName, child.text <-- taskName),
-          ),
-          span(
-            cls := "shrink-0 font-semibold tabular-nums text-slate-700",
-            title := "Ore pianificate in questo giorno",
-            s"${Formats.duration(slice.candidateEmployee.assignedMinutes)}h",
-          ),
-        ),
+        taskRow,
         // Task progress: thin bar + completed/total hours, green once the estimate is covered
         div(cls := "mt-2", progressBar(progress, "bg-white/80", "Ore svolte / ore totali del task")),
         // Employee assignment + projected remaining hours
@@ -660,8 +688,59 @@ object PlanningPage:
         span(cls := "tabular-nums font-semibold text-slate-900", Formats.date(toIso)),
       )
 
-    def delayedOrderCard(delay: DelayedOrderDto, orders: Map[UUID, OrderResponse]): HtmlElement =
-      val order = orders.get(delay.orderId)
+    // Delays of the current plan, grouped by order (see [[PlanningDelays]]); outside `renderResult`, so the search keeps its focus across reloads.
+    val delayGroups: Signal[List[PlanningDelays.DelayGroup]] =
+      planningData.map {
+        case Some(Right(state)) =>
+          val (orderDelays, manufacturingDelays, _, _) = diagnostics(state)
+          (orderDelays, manufacturingDelays)
+        case _ => (Nil, Nil)
+      }
+        .combineWith(ordersById)
+        .map((orderDelays, manufacturingDelays, orders) => PlanningDelays.groups(orderDelays, manufacturingDelays, orders))
+        .distinct
+    val delayQuery = Var("")
+    val delayPager = Pagination(Paging.pageSizes.min)
+    val delaySearchFields: Signal[PlanningDelays.DelayGroup => List[String]] =
+      orderCustomerNames.map(names => group => ListSearch.delayGroup(group, names.get(group.orderId)))
+
+    /** A late manufacturing inside its order card: a button opening the manufacturing page. */
+    def delayedManufacturingRow(group: PlanningDelays.DelayGroup, late: PlanningDelays.ManufacturingDelay, customer: Option[String]): HtmlElement =
+      val code = late.manufacturing.map(_.code).getOrElse(Formats.shortId(late.delay.manufacturingId))
+      val orderNumber = group.order.map(_.number).getOrElse(Formats.shortId(group.orderId))
+      button(
+        tpe := "button",
+        cls := "block w-full rounded-md border border-orange-200 bg-white px-2 py-1.5 text-left transition hover:border-orange-300 hover:shadow-sm",
+        cls := "focus:outline-none focus-visible:ring-2 focus-visible:ring-slate-500",
+        title := s"Apri la lavorazione $code",
+        div(
+          cls := "flex items-start justify-between gap-2",
+          div(
+            cls := "min-w-0 flex-1",
+            div(
+              cls := "flex flex-wrap items-baseline gap-x-2 gap-y-0.5",
+              span(cls := "text-[11px] font-semibold uppercase tracking-wide text-orange-700", "Lavorazione"),
+              span(cls := "min-w-0 break-words text-sm font-semibold leading-snug text-slate-900 underline-offset-2", code),
+            ),
+            late.manufacturing
+              .flatMap(_.description)
+              .map(_.trim.nn)
+              .filter(_.nonEmpty)
+              .map(description => div(cls := "mt-0.5 truncate text-xs leading-snug text-slate-600", description)),
+          ),
+          span(
+            cls := "shrink-0 rounded-full bg-orange-100 px-2 py-0.5 text-[11px] font-semibold text-orange-800",
+            delayAmount(late.delay.expectedCompletionDate, late.delay.computedCompletionDate),
+          ),
+        ),
+        div(cls := "mt-1.5", datePair("Deadline", late.delay.expectedCompletionDate, "Stima", late.delay.computedCompletionDate)),
+        onClick --> (_ => openManufacturing(ManufacturingTarget(group.orderId, late.delay.manufacturingId, orderNumber, code, customer))),
+      )
+    end delayedManufacturingRow
+
+    /** One order of the delays: its own delay (or "Consegna in orario" when only manufacturings are late), then its late manufacturings. */
+    def delayGroupCard(group: PlanningDelays.DelayGroup, customer: Option[String]): HtmlElement =
+      val order = group.order
       div(
         cls := "rounded-md border border-amber-200 bg-white/80 p-2 shadow-sm",
         div(
@@ -673,79 +752,41 @@ object PlanningPage:
               span(cls := "text-[11px] font-semibold uppercase tracking-wide text-amber-700", "Ordine"),
               span(
                 cls := "min-w-0 break-words text-sm font-semibold leading-snug text-slate-900",
-                order.map(_.number).getOrElse(Formats.shortId(delay.orderId)),
+                order.map(_.number).getOrElse(Formats.shortId(group.orderId)),
               ),
             ),
-            order
-              .flatMap(_.description)
-              .map(description => div(cls := "mt-0.5 break-words text-xs leading-snug text-slate-600", description))
-              .getOrElse(emptyNode),
+            customer.map(name => div(cls := "mt-0.5 break-words text-xs leading-snug text-slate-600", name)),
+            order.flatMap(_.description).map(description => div(cls := "mt-0.5 break-words text-xs leading-snug text-slate-500", description)),
           ),
-          div(
-            cls := "shrink-0 rounded-full bg-amber-100 px-2 py-0.5 text-[11px] font-semibold text-amber-800",
-            delayAmount(delay.expectedDeliveryDate, delay.promisedDeliveryDate),
-          ),
+          group.orderDelay match
+            case Some(delay) =>
+              span(
+                cls := "shrink-0 rounded-full bg-amber-100 px-2 py-0.5 text-[11px] font-semibold text-amber-800",
+                delayAmount(delay.expectedDeliveryDate, delay.promisedDeliveryDate),
+              )
+            case None => badge("Consegna in orario", "shrink-0 bg-slate-50 text-slate-600 border-slate-200"),
         ),
         div(
           cls := "mt-2 flex flex-wrap gap-1.5",
           delayMetric("Stato", order.map(o => OrderStatus.label(o.status)).getOrElse("Non trovato")),
-          delayMetric("Priorità", order.map(_.priority).getOrElse("—")),
-          delayMetric("Lavorazioni", order.map(_.manufacturings.size.toString).getOrElse("—")),
-        ),
-        div(cls := "mt-2", datePair("Deadline", delay.expectedDeliveryDate, "Pianificata", delay.promisedDeliveryDate)),
-      )
-    end delayedOrderCard
-
-    def delayedManufacturingCard(delay: DelayedManufacturingDto, contexts: Map[UUID, ManufacturingContext]): HtmlElement =
-      val context = contexts.get(delay.manufacturingId)
-      val manufacturing = context.map(_.manufacturing)
-      val order = context.map(_.order)
-      val taskCount = manufacturing.map(_.tasks.size)
-      val expectedMinutes = manufacturing.map(_.tasks.map(_.expectedMinutes).sum)
-      div(
-        cls := "rounded-md border border-orange-200 bg-white/80 p-2 shadow-sm",
-        div(
-          cls := "flex items-start justify-between gap-2",
-          div(
-            cls := "min-w-0 flex-1",
-            div(
-              cls := "flex flex-wrap items-baseline gap-x-2 gap-y-0.5",
-              span(cls := "text-[11px] font-semibold uppercase tracking-wide text-orange-700", "Lavorazione"),
-              span(
-                cls := "min-w-0 break-words text-sm font-semibold leading-snug text-slate-900",
-                manufacturing.map(_.code).getOrElse(Formats.shortId(delay.manufacturingId)),
-              ),
-            ),
-            div(
-              cls := "mt-0.5 text-xs leading-snug text-slate-600",
-              order.map(o => s"Ordine ${o.number}").getOrElse(s"Ordine ${Formats.shortId(delay.orderId)}"),
-            ),
-            manufacturing
-              .flatMap(_.description)
-              .map(description => div(cls := "mt-0.5 break-words text-xs leading-snug text-slate-600", description))
-              .getOrElse(emptyNode),
-          ),
-          div(
-            cls := "shrink-0 rounded-full bg-orange-100 px-2 py-0.5 text-[11px] font-semibold text-orange-800",
-            delayAmount(delay.expectedCompletionDate, delay.computedCompletionDate),
+          delayMetric("Priorità", order.map(o => OrderFormView.priorityLabel(o.priority)).getOrElse("—")),
+          delayMetric(
+            "Lavorazioni in ritardo",
+            order.fold(group.manufacturings.size.toString)(o => s"${group.manufacturings.size} di ${o.manufacturings.size}"),
           ),
         ),
-        div(
-          cls := "mt-2 flex flex-wrap gap-1.5",
-          delayMetric("Stato", manufacturing.map(m => OrderStatus.label(m.status)).getOrElse("Non trovata")),
-          delayMetric("Task", taskCount.map(_.toString).getOrElse("—")),
-          delayMetric("Ore", expectedMinutes.map(minutes => s"${Formats.duration(minutes)}h").getOrElse("—")),
+        group.orderDelay.map(delay =>
+          div(cls := "mt-2", datePair("Deadline", delay.expectedDeliveryDate, "Pianificata", delay.promisedDeliveryDate)),
         ),
-        div(cls := "mt-2", datePair("Deadline", delay.expectedCompletionDate, "Stima", delay.computedCompletionDate)),
+        if group.manufacturings.isEmpty then emptyNode
+        else ul(cls := "mt-2 space-y-1.5", group.manufacturings.map(late => li(delayedManufacturingRow(group, late, customer)))),
       )
-    end delayedManufacturingCard
+    end delayGroupCard
 
-    def delaysSection(state: PlanningStateDto): HtmlElement =
-      val (delayedOrders, delayedManufacturings, _, _) = diagnostics(state)
+    val delaysSection: HtmlElement =
       div(
-        child <-- ordersById.combineWith(manufacturingContexts).map { case (orders, contexts) =>
-          val cards = delayedOrders.map(delayedOrderCard(_, orders)) ++ delayedManufacturings.map(delayedManufacturingCard(_, contexts))
-          if cards.isEmpty then emptyNode
+        child <-- delayGroups.map(_.isEmpty).distinct.map { none =>
+          if none then emptyNode
           else
             card(
               cls := "overflow-hidden border-amber-200 bg-amber-50/50",
@@ -754,15 +795,29 @@ object PlanningPage:
                 div(cls := "text-sm font-semibold text-amber-900", "Ritardi da verificare"),
                 div(
                   cls := "flex items-center gap-2 text-xs text-amber-800",
-                  span(cls := "rounded-full bg-amber-200/70 px-2 py-0.5 font-semibold text-amber-900", cards.size.toString),
-                  span("Oltre deadline o stima corrente"),
+                  span(
+                    cls := "rounded-full bg-amber-200/70 px-2 py-0.5 font-semibold text-amber-900",
+                    title := "Ordini con ritardi",
+                    child.text <-- delayGroups.map(_.size.toString),
+                  ),
+                  span("Ordini oltre la consegna promessa o con lavorazioni oltre la deadline"),
                 ),
+                div(cls := "w-full sm:w-72", searchBox(delayQuery, "Cerca per ordine, cliente, lavorazione…", delayPager)),
               ),
-              div(cls := "grid grid-cols-1 gap-2 p-2 lg:grid-cols-2 2xl:grid-cols-3", cards),
+              searchedPages(delayGroups, delayQuery.signal, delaySearchFields, delayPager, "Nessun ordine in ritardo corrisponde alla ricerca.") {
+                groups =>
+                  div(
+                    child <-- orderCustomerNames.map { customers =>
+                      div(
+                        cls := "grid grid-cols-1 gap-2 p-2 lg:grid-cols-2 2xl:grid-cols-3",
+                        groups.map(group => delayGroupCard(group, customers.get(group.orderId))),
+                      )
+                    },
+                  )
+              },
             )
         },
       )
-    end delaysSection
 
     def panel(title: String, items: List[String], tone: String): com.raquo.laminar.nodes.ChildNode.Base =
       if items.isEmpty then emptyNode
@@ -1085,13 +1140,13 @@ object PlanningPage:
       ),
       div(
         cls := "space-y-4",
-        taskView.listMods,
+        detailView.listMods,
         sectionTitle("Pianificazione dei lavori"),
         simulatorSection,
+        delaysSection,
         renderResult(planningData) { state =>
           div(
             cls := "space-y-4",
-            delaysSection(state),
             panel("Errori di dominio", state.errors.map(e => e.message), "text-rose-600"),
             card(
               div(
@@ -1108,7 +1163,19 @@ object PlanningPage:
         },
         child <-- ordersList.map(completedSection),
       ),
-      taskView.page(target => PlanningTaskView(target, employeeOptions, () => taskView.close())),
+      detailView.page {
+        case Detail.Task(target) =>
+          val context = target match
+            case TaskTarget.Progress(ctx, _, _) => ctx
+            case TaskTarget.Reactivate(ctx) => ctx
+          PlanningTaskView(
+            target,
+            employeeOptions,
+            () => detailView.close(),
+            () => detailView.replace(Detail.Manufacturing(manufacturingOf(context))),
+          )
+        case Detail.Manufacturing(target) => ManufacturingDetailView(target, () => detailView.close())
+      },
     )
   end apply
 end PlanningPage

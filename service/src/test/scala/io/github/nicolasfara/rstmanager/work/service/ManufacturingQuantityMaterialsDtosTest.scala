@@ -14,6 +14,7 @@ import io.github.nicolasfara.rstmanager.work.domain.manufacturing.scheduled.{
 }
 import io.github.nicolasfara.rstmanager.work.domain.order.{ OrderError, OrderService }
 import io.github.nicolasfara.rstmanager.work.domain.task.{ Task, TaskDuration, TaskId, TaskName }
+import io.github.nicolasfara.rstmanager.work.domain.task.scheduled.ScheduledTaskId
 import io.github.nicolasfara.rstmanager.work.service.ManufacturingHttpApi.{
   CatalogMaterialDto,
   CatalogMaterialResponse,
@@ -204,6 +205,22 @@ class ManufacturingQuantityMaterialsDtosTest extends AnyFlatSpecLike:
   "The order API" should "answer 409 when the multiplier of a completed manufacturing is changed" in:
     OrderHttpApi.conflict(OrderError.ManufacturingError(ScheduledManufacturingError.CompletedManufacturingQuantityLocked)) shouldEqual
       (StatusCode.Conflict -> ApiError("manufacturing-quantity-locked", "Lavorazione completata: la quantità non è modificabile.", Nil))
+
+  it should "answer 409 when an already completed manufacturing is completed again" in:
+    val manufacturingId = ScheduledManufacturingId(id)
+    OrderHttpApi.conflict(OrderError.ManufacturingAlreadyCompleted(manufacturingId)) shouldEqual
+      (StatusCode.Conflict -> ApiError("manufacturing-already-completed", "La lavorazione è già completata.", List(id.toString)))
+
+  it should "answer a task completion with its prerequisites with 404 for an unknown manufacturing or task, 409 otherwise" in:
+    val manufacturingId = ScheduledManufacturingId(id)
+    val taskId = ScheduledTaskId(id)
+    OrderHttpApi.completeTaskConflict(OrderError.TaskAlreadyCompleted(manufacturingId, taskId)) shouldEqual
+      (StatusCode.Conflict -> ApiError("task-already-completed", "La task è già completata.", List(id.toString)))
+    OrderHttpApi.completeTaskConflict(OrderError.ManufacturingError(ScheduledManufacturingError.TaskIdNotFound(taskId)))._1 shouldEqual
+      StatusCode.NotFound
+    OrderHttpApi.completeTaskConflict(OrderError.ManufacturingNotFound(manufacturingId))._1 shouldEqual StatusCode.NotFound
+    OrderHttpApi.completeTaskConflict(OrderError.OrderMustBeInProgressOrPaused) match
+      case (status, error) => (status, error.code) shouldEqual (StatusCode.Conflict, "order-not-editable")
 
   "OrderUpdateRequest" should "change the customer delivery date, parsed like at creation" in:
     val request = OrderUpdateRequest(None, None, None, Some("2026-06-26T17:00:00.000Z"))

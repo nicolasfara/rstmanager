@@ -172,6 +172,33 @@ enum Order derives CanEqual:
     edit(ManufacturingStatusChanged(manufacturingId, newStatus, reason, now), now)
 
   /**
+   * Completes by hand a manufacturing inside an active or suspended order, closing at `now` every task still open (its work then covers at least its
+   * estimate, see [[ScheduledTask.closeAt]]; completed tasks are kept). When it was the last open manufacturing, the order is completed too
+   * ([[OrderCompleted]]). An unknown manufacturing is rejected with `ManufacturingNotFound`, an already completed one with
+   * `ManufacturingAlreadyCompleted`.
+   */
+  def completeManufacturing(manufacturingId: ScheduledManufacturingId, now: DateTime): Decision[OrderError, OrderEvent, Order] =
+    editChecked(validateManufacturingCompletion(_, manufacturingId))(ManufacturingCompletedWithTasks(manufacturingId, now), now)
+
+  /**
+   * Completes by hand a task of a manufacturing inside an active or suspended order together with every open task it depends on, directly or
+   * transitively (its prerequisites in the manufacturing task graph), closing each at `now` (see [[ScheduledTask.closeAt]]; completed prerequisites
+   * are kept). The tasks to close are decided here and recorded in the event ([[ManufacturingTasksCompleted]]). When every task of the manufacturing
+   * is then completed the manufacturing is completed too, and when it was the last open manufacturing so is the order ([[OrderCompleted]]). An
+   * unknown manufacturing is rejected with `ManufacturingNotFound`, an unknown task with `TaskIdNotFound`, an already completed one with
+   * `TaskAlreadyCompleted`.
+   */
+  def completeTaskWithDependencies(
+      manufacturingId: ScheduledManufacturingId,
+      taskId: ScheduledTaskId,
+      now: DateTime,
+  ): Decision[OrderError, OrderEvent, Order] =
+    mustBeInProgressOrSuspended
+      .andThen(order => tasksCompletedWithPrerequisites(dataOf(order), manufacturingId, taskId).toValidatedNec)
+      .toDecision
+      .flatMap(taskIds => edit(ManufacturingTasksCompleted(manufacturingId, taskIds, now), now))
+
+  /**
    * Replaces the materials of a manufacturing inside an active or suspended order: materials distinct, quantities positive. The manufacturing keeps
    * its lifecycle state, so a completed one can be corrected without reopening it (the warehouse reconciles its consumption with the new quantities).
    */
@@ -443,6 +470,9 @@ object Order extends DomainModel[Order, OrderEvent, OrderError]:
       Some(changeManufacturingCompletionDate(_, manufacturingId, newCompletionDate))
     case ManufacturingStatusChanged(manufacturingId, newStatus, reason, changedOn) =>
       Some(changeManufacturingStatus(_, manufacturingId, newStatus, reason, changedOn))
+    case ManufacturingCompletedWithTasks(manufacturingId, completedOn) => Some(completeManufacturing(_, manufacturingId, completedOn))
+    case ManufacturingTasksCompleted(manufacturingId, taskIds, completedOn) =>
+      Some(completeManufacturingTasks(_, manufacturingId, taskIds, completedOn))
     case ManufacturingTaskAdded(manufacturingId, task, dependsOn, _, preferredEmployeeId) =>
       Some(addManufacturingTask(_, manufacturingId, task, dependsOn.toSet, preferredEmployeeId))
     case ManufacturingTaskRemoved(manufacturingId, taskId, _) => Some(removeManufacturingTask(_, manufacturingId, taskId))

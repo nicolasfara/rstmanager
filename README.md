@@ -133,7 +133,7 @@ Compose starts a Keycloak 26 container that imports the `rstmanager` realm from 
 `http://keycloak:8080/auth` address but validates the external issuer string (`RSTMANAGER_KEYCLOAK_ISSUER`). Everything derives from
 `RSTMANAGER_PUBLIC_AUTH_URL` (default `http://localhost:3333/auth`) — keep it consistent to avoid blanket 401s.
 
-The realm export contains **no users**. Create them in the admin console at http://localhost:3333/auth/admin (bootstrap credentials from
+The production realm export (`keycloak/rstmanager-realm.json`) contains **no users**. Create them in the admin console at http://localhost:3333/auth/admin (bootstrap credentials from
 `RSTMANAGER_KC_ADMIN_USER` / `RSTMANAGER_KC_ADMIN_PASSWORD`, default `admin`/`admin` — override them outside local dev) and assign one of the
 realm roles above.
 
@@ -158,6 +158,51 @@ For host-mode development (`sbt service/run` + `npm run dev`), start only `postg
 
 CORS is disabled by default (all browser traffic is same-origin through nginx/vite). To call the API from another origin, set
 `RSTMANAGER_CORS_ALLOWED_ORIGINS` (comma-separated) on the backend.
+
+For a local stack with demo users and sample data already in place, see the next section.
+
+## Local environment with sample data
+
+> **Development only.** The dev realm ships well-known passwords and enables the password grant (ROPC) on `rstmanager-frontend`. Never
+> deploy `docker-compose.dev.yml` or `keycloak/rstmanager-realm.dev.json`.
+
+`docker-compose.dev.yml` overrides the base Compose file: Keycloak imports `keycloak/rstmanager-realm.dev.json` (the production realm plus
+the demo users below and `directAccessGrantsEnabled` on `rstmanager-frontend`), and a one-shot `seed` service (profile `seed`) runs
+`scripts/dev-seed.sh` on the Compose network. The override sets the Compose project name to `rstmanager-dev`, so the dev stack has its own
+volumes and `down -v` never touches the data of a plain `docker compose up` stack (both publish the same ports: run one at a time).
+
+```bash
+docker compose -f docker-compose.yml -f docker-compose.dev.yml down -v            # fresh volumes: the realm is imported only once
+docker compose -f docker-compose.yml -f docker-compose.dev.yml up --build -d
+docker compose -f docker-compose.yml -f docker-compose.dev.yml --profile seed run --rm seed
+```
+
+Then open http://localhost:3333 and log in with one of these users:
+
+| User        | Password        | Realm role |
+|-------------|-----------------|------------|
+| `admin`     | `admin123!`     | `admin`    |
+| `operatore` | `operatore123!` | `operator` |
+| `viewer`    | `viewer123!`    | `viewer`   |
+
+The seed logs in as `admin` and creates, through the REST API, 3 customers, 4 employees (full- and part-time), 6 catalog tasks (Taglio,
+Cucitura, Saldatura, Montaggio, Rifinitura, Controllo), 2 manufacturing templates with diamond dependencies and 10 orders with 1–3
+manufacturings each, task dependencies and some progress. All dates are relative to today: some orders are due in a few days and come out
+late, and one order has only a late manufacturing. Finally it computes a planning attempt and prints a summary. It is idempotent: if any
+order already exists it does nothing (reset with `down -v`).
+
+Host mode works too: start only `postgres` and `keycloak` with the same override, run the backend and the frontend from sbt/vite, and run
+the script from the host. It needs `bash`, `curl`, `jq` and GNU `date` (`nix shell nixpkgs#jq` if `jq` is missing); the defaults target
+the published ports, override them with `SEED_API_URL` and `SEED_TOKEN_URL`:
+
+```bash
+docker compose -f docker-compose.yml -f docker-compose.dev.yml up -d postgres keycloak
+sbt service/run          # backend on http://localhost:8080
+sbt ~fastLinkJS          # another terminal
+npm run dev              # another terminal: http://localhost:3333
+scripts/dev-seed.sh      # SEED_API_URL=http://localhost:8080/api/v1
+                         # SEED_TOKEN_URL=http://localhost:8081/auth/realms/rstmanager/protocol/openid-connect/token
+```
 
 ## IDE config
 

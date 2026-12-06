@@ -1385,7 +1385,7 @@ object Components:
       onCancel: () => Unit,
       onConfirm: () => Unit,
   ): HtmlElement =
-    confirmDialog(isOpen, titleText, message, confirmLabel, "Annulla", tone, body, confirmEnabled, onCancel, onConfirm)
+    confirmDialog(isOpen, titleText, message, Signal.fromValue(confirmLabel), "Annulla", tone, body, confirmEnabled, onCancel, onConfirm)
 
   /** Variant of [[confirmDialog]] with a custom cancel label (e.g. "Continua a modificare" when discarding a draft). */
   def confirmDialog(
@@ -1398,13 +1398,36 @@ object Components:
       onCancel: () => Unit,
       onConfirm: () => Unit,
   ): HtmlElement =
-    confirmDialog(isOpen, titleText, message, confirmLabel, cancelLabel, tone, emptyNode, Signal.fromValue(true), onCancel, onConfirm)
+    confirmDialog(
+      isOpen,
+      titleText,
+      message,
+      Signal.fromValue(confirmLabel),
+      cancelLabel,
+      tone,
+      emptyNode,
+      Signal.fromValue(true),
+      onCancel,
+      onConfirm,
+    )
+
+  /** Variant of [[confirmDialog]] whose confirm label follows the pending action (e.g. "Completa 3 task"). */
+  def confirmDialog(
+      isOpen: Signal[Boolean],
+      titleText: Signal[String],
+      message: Signal[String],
+      confirmLabel: Signal[String],
+      tone: DialogTone,
+      onCancel: () => Unit,
+      onConfirm: () => Unit,
+  ): HtmlElement =
+    confirmDialog(isOpen, titleText, message, confirmLabel, "Annulla", tone, emptyNode, Signal.fromValue(true), onCancel, onConfirm)
 
   private def confirmDialog(
       isOpen: Signal[Boolean],
       titleText: Signal[String],
       message: Signal[String],
-      confirmLabel: String,
+      confirmLabel: Signal[String],
       cancelLabel: String,
       tone: DialogTone,
       body: Modifier[HtmlElement],
@@ -1419,7 +1442,13 @@ object Components:
     val messageId = nextDomId("dialog-message")
     val cancelButton = button(tpe := "button", cls := s"$btnGhost flex-1 justify-center", cancelLabel, onClick --> (_ => onCancel()))
     val confirmButton =
-      button(tpe := "button", cls := s"$confirmCls flex-1", confirmLabel, disabled <-- confirmEnabled.map(!_), onClick --> (_ => onConfirm()))
+      button(
+        tpe := "button",
+        cls := s"$confirmCls flex-1",
+        child.text <-- confirmLabel,
+        disabled <-- confirmEnabled.map(!_),
+        onClick --> (_ => onConfirm()),
+      )
     val bodyBox = div(body)
     val dialogCard = card(
       cls := "p-6",

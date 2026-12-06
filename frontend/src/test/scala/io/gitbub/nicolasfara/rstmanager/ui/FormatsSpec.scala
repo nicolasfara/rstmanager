@@ -18,6 +18,16 @@ final class FormatsSpec extends AnyFunSuite with Matchers:
     Formats.parseDuration("1:35") shouldBe Some(95)
     Formats.parseDuration(" 2:05 ") shouldBe Some(125)
 
+  // Local date-times (no offset), so the expectations hold in any time zone.
+  test("daysUntil counts calendar days, ignoring the time of day"):
+    Formats.daysUntil("2026-12-09T18:00:00", "2026-12-10T08:00:00") shouldBe Some(1)
+    Formats.daysUntil("2026-12-09T08:00:00", "2026-12-09T18:00:00") shouldBe Some(0)
+    Formats.daysUntil("2026-12-10T08:00:00", "2026-12-09T18:00:00") shouldBe Some(-1)
+    Formats.daysUntil("2026-03-28T12:00:00", "2026-03-30T12:00:00") shouldBe Some(2)
+
+  test("daysUntil is None for an unparseable date"):
+    Formats.daysUntil("not a date", "2026-12-09T08:00:00") shouldBe None
+
   test("parseDuration reads a plain integer as whole hours"):
     Formats.parseDuration("8") shouldBe Some(480)
     Formats.parseDuration("0") shouldBe Some(0)

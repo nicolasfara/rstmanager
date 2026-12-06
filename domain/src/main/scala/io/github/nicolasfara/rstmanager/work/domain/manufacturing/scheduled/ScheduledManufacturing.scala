@@ -173,6 +173,26 @@ enum ScheduledManufacturing(val info: ScheduledManufacturingInfo) derives CanEqu
     case completed: CompletedManufacturing => completed
     case open => CompletedManufacturing(info.copy(tasks = info.tasks.map(_.closeAt(at))), getStartedAt(open, at), at)
 
+  /**
+   * The scheduled tasks of this manufacturing that `task` needs before it can be done, directly or transitively (see
+   * [[ManufacturingDependencies.transitiveDependenciesOf]]), followed by `task` itself in the manufacturing task order. The dependency graph names
+   * catalog tasks, mapped here to their scheduled tasks (one per catalog task); prerequisites not scheduled here are skipped.
+   */
+  def withPrerequisites(task: ScheduledTask): List[ScheduledTask] =
+    val catalogIds = info.dependencies.transitiveDependenciesOf(task.taskId) + task.taskId
+    info.tasks.filter(scheduled => scheduled.id == task.id || catalogIds.contains(scheduled.taskId))
+
+  /**
+   * Closes at `at` the open tasks among `taskIds` (see [[ScheduledTask.closeAt]]), starting the manufacturing if it had not started and completing it
+   * when every task is then completed. Unknown or already completed ids are ignored; when none is left to close, the manufacturing is unchanged.
+   */
+  def closeTasksAt(taskIds: Set[ScheduledTaskId], at: DateTime): ScheduledManufacturing =
+    val toClose = (task: ScheduledTask) => taskIds.contains(task.id) && !task.isCompleted
+    if !info.tasks.exists(toClose) then this
+    else
+      val tasks = info.tasks.map(task => if toClose(task) then task.closeAt(at) else task)
+      promoteWhenAllTasksCompleted(transitionToInProgressIfNeeded(updateTasks(tasks, info.dependencies), at), at)
+
   /** Whether every task of the manufacturing is completed. */
   def allTasksCompleted: Boolean = areAllTasksCompleted(this)
 

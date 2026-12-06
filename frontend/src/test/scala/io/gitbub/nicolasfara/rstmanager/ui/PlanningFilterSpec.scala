@@ -6,7 +6,12 @@ import org.scalatest.matchers.should.Matchers
 /** Unit tests for the planning-board filters. */
 final class PlanningFilterSpec extends AnyFunSuite with Matchers:
 
-  private val keys = PlanningFilter.Keys(employeeId = "emp-1", taskId = "task-1", manufacturingCode = "CAP-01")
+  private val keys = PlanningFilter.Keys(
+    employeeId = "emp-1",
+    taskId = "task-1",
+    manufacturingCode = "CAP-01",
+    searchText = List("ORD-42", "Mario Rossi", "CAP-01", "Capottina blu", "Cucitura", "Anna Bianchi"),
+  )
 
   test("the empty filter matches every slice"):
     PlanningFilter.empty.isEmpty shouldBe true
@@ -21,8 +26,19 @@ final class PlanningFilterSpec extends AnyFunSuite with Matchers:
     PlanningFilter.empty.copy(manufacturingCode = "CAP-02").matches(keys) shouldBe false
 
   test("filters combine in AND"):
-    PlanningFilter("emp-1", "task-1", "CAP-01").matches(keys) shouldBe true
-    PlanningFilter("emp-1", "task-2", "CAP-01").matches(keys) shouldBe false
+    PlanningFilter("emp-1", "task-1", "CAP-01", "").matches(keys) shouldBe true
+    PlanningFilter("emp-1", "task-2", "CAP-01", "").matches(keys) shouldBe false
+
+  test("the search query matches every term against the slice's search texts"):
+    PlanningFilter.empty.copy(query = "  ").isEmpty shouldBe true
+    PlanningFilter.empty.copy(query = "capottina").isEmpty shouldBe false
+    PlanningFilter.empty.copy(query = "capottina rossi").matches(keys) shouldBe true
+    PlanningFilter.empty.copy(query = "ord-42 BLU").matches(keys) shouldBe true
+    PlanningFilter.empty.copy(query = "capottina verde").matches(keys) shouldBe false
+
+  test("the search query combines in AND with the selects"):
+    PlanningFilter("emp-1", "", "", "cucitura").matches(keys) shouldBe true
+    PlanningFilter("emp-2", "", "", "cucitura").matches(keys) shouldBe false
 
   test("a filter does not match a slice whose key is not resolved yet"):
     PlanningFilter.empty.copy(taskId = "task-1").matches(keys.copy(taskId = "")) shouldBe false

@@ -1,24 +1,29 @@
 package io.gitbub.nicolasfara.rstmanager.ui
 
 /**
- * Filters of the planning board: by assigned employee, catalog task and manufacturing template (by code). Each value is the select value of its
- * control; an empty value matches any slice, and the filters combine in AND.
+ * Filters of the planning board: by assigned employee, catalog task and manufacturing template (by code), plus a free-text `query`. Each select value
+ * is the value of its control; an empty value (or a blank query) matches any slice, and the filters combine in AND. The query is matched term by term
+ * against the slice's search texts (see [[SearchTerms.matchesAny]]).
  */
-final case class PlanningFilter(employeeId: String, taskId: String, manufacturingCode: String) derives CanEqual:
+final case class PlanningFilter(employeeId: String, taskId: String, manufacturingCode: String, query: String) derives CanEqual:
 
-  def isEmpty: Boolean = employeeId.isEmpty && taskId.isEmpty && manufacturingCode.isEmpty
+  def isEmpty: Boolean = employeeId.isEmpty && taskId.isEmpty && manufacturingCode.isEmpty && SearchTerms.terms(query).isEmpty
 
   def matches(keys: PlanningFilter.Keys): Boolean =
     (employeeId.isEmpty || employeeId == keys.employeeId) &&
       (taskId.isEmpty || taskId == keys.taskId) &&
-      (manufacturingCode.isEmpty || manufacturingCode == keys.manufacturingCode)
+      (manufacturingCode.isEmpty || manufacturingCode == keys.manufacturingCode) &&
+      SearchTerms.matchesAny(query, keys.searchText)
 
 object PlanningFilter:
 
-  val empty: PlanningFilter = PlanningFilter("", "", "")
+  val empty: PlanningFilter = PlanningFilter("", "", "", "")
 
-  /** What a planned slice is filtered on, resolved from its scheduled ids (empty when not resolvable yet). */
-  final case class Keys(employeeId: String, taskId: String, manufacturingCode: String)
+  /**
+   * What a planned slice is filtered on, resolved from its scheduled ids (empty when not resolvable yet): the select keys and the texts the free-text
+   * query is matched against (order number, customer, manufacturing code and description, task and employee names).
+   */
+  final case class Keys(employeeId: String, taskId: String, manufacturingCode: String, searchText: List[String])
 
   /**
    * Select options for one filter: "any" first, then the distinct `values` found in the plan sorted by label. A `selected` value that is no longer in

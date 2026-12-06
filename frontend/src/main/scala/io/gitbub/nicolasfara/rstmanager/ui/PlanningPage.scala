@@ -218,14 +218,18 @@ object PlanningPage:
 
     // ---- Board filters ---------------------------------------------------------------------------
     val boardFilter = Var(PlanningFilter.empty)
-    // Resolves what a slice is filtered on: its employee, its catalog task and its manufacturing template code.
+    // Resolves what a slice is filtered on: its employee, its catalog task, its manufacturing template code and the texts the search box matches.
     val sliceKeys: Signal[ScheduledTaskSliceDto => PlanningFilter.Keys] =
-      scheduledTaskById.combineWith(manufacturingCodes).map { (byId, codes) => slice =>
-        PlanningFilter.Keys(
-          slice.candidateEmployee.employeeId.toString,
-          byId.get(slice.taskId).map(_.taskId.toString).getOrElse(""),
-          codes.getOrElse(slice.manufacturingId, ""),
-        )
+      Signal.combine(scheduledTaskById, manufacturingContexts, orderCustomerNames, scheduledTaskNames, employeeNames).map {
+        (byId, contexts, customers, taskNames, employees) => slice =>
+          val context = contexts.get(slice.manufacturingId)
+          PlanningFilter.Keys(
+            slice.candidateEmployee.employeeId.toString,
+            byId.get(slice.taskId).map(_.taskId.toString).getOrElse(""),
+            context.fold("")(_.manufacturing.code),
+            context.toList.flatMap(ctx => ctx.order.number :: ctx.manufacturing.code :: ctx.manufacturing.description.toList) ++
+              customers.get(slice.orderId) ++ taskNames.get(slice.taskId) ++ employees.get(slice.candidateEmployee.employeeId),
+          )
       }
     val catalogTaskLabels: Signal[Map[String, String]] = catalogNames.map(_.map((id, name) => id.toString -> name))
     val employeeLabels: Signal[Map[String, String]] = employeeNames.map(_.map((id, name) => id.toString -> name))
@@ -402,7 +406,10 @@ object PlanningPage:
         else div(cls := "space-y-2", slices.map(sliceCard)),
       )
 
-    /** Employee / task / manufacturing selects over the values present in the plan, with a reset and a count of the matching slices. */
+    /**
+     * Free-text search plus searchable employee / task / manufacturing selects over the values present in the plan, with a reset and a count of the
+     * matching slices.
+     */
     def filterBar(slices: List[ScheduledTaskSliceDto], matching: Signal[Int]): HtmlElement =
       val planKeys: Signal[List[PlanningFilter.Keys]] = sliceKeys.map(slices.map)
       def filterSelect(
@@ -415,18 +422,31 @@ object PlanningPage:
       ): HtmlElement =
         field(
           labelText,
-          selectInput(
+          searchableSelect(
             boardFilter.signal.map(valueOf),
             Observer[String](value => boardFilter.update(withValue(_, value))),
             planKeys.combineWith(labels, boardFilter.signal).map { (keys, names, filter) =>
-              PlanningFilter.options(anyLabel, keys.map(keyOf), valueOf(filter), value => names.getOrElse(value, value.take(8)))
+              PlanningFilter
+                .options(anyLabel, keys.map(keyOf), valueOf(filter), value => names.getOrElse(value, value.take(8)))
+                .map((value, labelText) => (value, labelText, labelText))
             },
+            s"Cerca ${labelText.toLowerCase}…",
+            30,
           ),
         )
       div(
         cls := "mb-4 flex flex-wrap items-end gap-3 border-b border-slate-100 pb-4",
         div(
-          cls := "grid w-full grid-cols-1 gap-3 sm:grid-cols-3 lg:w-auto lg:flex-1",
+          cls := "grid w-full grid-cols-1 gap-3 sm:grid-cols-2 lg:w-auto lg:flex-1 xl:grid-cols-4",
+          field(
+            "Cerca",
+            textInput(
+              boardFilter.signal.map(_.query),
+              Observer[String](text => boardFilter.update(_.copy(query = text))),
+              "Ordine, cliente, lavorazione, task, dipendente…",
+              "search",
+            ),
+          ),
           filterSelect("Dipendente", "Tutti i dipendenti", employeeLabels, _.employeeId, _.employeeId, (f, v) => f.copy(employeeId = v)),
           filterSelect("Task", "Tutti i task", catalogTaskLabels, _.taskId, _.taskId, (f, v) => f.copy(taskId = v)),
           filterSelect(
@@ -481,7 +501,7 @@ object PlanningPage:
 
         val noMatch: HtmlElement = div(
           cls := "space-y-2",
-          emptyState("Nessun task pianificato corrisponde ai filtri selezionati."),
+          emptyState("Nessun task pianificato corrisponde ai filtri o alla ricerca."),
           div(
             cls := "text-center",
             button(tpe := "button", cls := btnGhost, "Azzera filtri", onClick --> (_ => boardFilter.set(PlanningFilter.empty))),
@@ -922,18 +942,16 @@ object PlanningPage:
       )
 
     /**
-     * Search box over the manufacturing catalog: typing filters by name or code, clicking a match appends one occurrence to the selection. The
-     * dropdown stays open after an add (the click keeps the input focused), so the same template can be added multiple times in a row.
+     * Search box over the manufacturing catalog: typing filters by code, name or description (term by term, see [[SearchTerms]]), clicking a match
+     * appends one occurrence to the selection. The dropdown stays open after an add (the click keeps the input focused), so the same template can be
+     * added multiple times in a row.
      */
     def simCatalogPicker(catalog: List[ManufacturingCatalogResponse]): HtmlElement =
       val maxResults = 8
       val query = Var("")
       val open = Var(false)
       val filtered: Signal[(List[ManufacturingCatalogResponse], Int)] = query.signal.map { typed =>
-        val needle = typed.trim.nn.toLowerCase.nn
-        val matches =
-          if needle.isEmpty then catalog
-          else catalog.filter(entry => entry.name.toLowerCase.nn.contains(needle) || entry.code.toLowerCase.nn.contains(needle))
+        val matches = catalog.filter(entry => SearchTerms.matchesAny(typed, List(entry.code, entry.name) ++ entry.description.toList))
         (matches.take(maxResults), (matches.size - maxResults).max(0))
       }
       div(

@@ -241,6 +241,7 @@ object ApiClient:
   // ---- Orders ------------------------------------------------------------------------------------
 
   def listOrders(): Future[Result[List[OrderResponse]]] = sendJson(dom.HttpMethod.GET, "/orders", None)
+  def nextOrderNumber(): Future[Result[NextOrderNumberResponse]] = sendJson(dom.HttpMethod.GET, "/orders/next-number", None)
   def getOrder(id: UUID): Future[Result[OrderResponse]] = sendJson(dom.HttpMethod.GET, s"/orders/$id", None)
   def createOrder(request: OrderRequest): Future[Result[OrderResponse]] =
     sendJson(dom.HttpMethod.POST, "/orders", jsonBody(request))

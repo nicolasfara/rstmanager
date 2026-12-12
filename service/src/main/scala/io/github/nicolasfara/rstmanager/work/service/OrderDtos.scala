@@ -743,6 +743,10 @@ object OrderDtos:
   given Codec[SetPreferredEmployeeRequest] = deriveCodec
   given Codec[OrderResponse] = deriveCodec
 
+  /** The number the next order would get: a preview, the server assigns the real one on creation. */
+  final case class NextOrderNumberResponse(number: String)
+  given Codec[NextOrderNumberResponse] = deriveCodec
+
   given Schema[TaskDependencyDto] = Schema.derived
   given Schema[ManufacturingDependencyDto] = Schema.derived
   given Schema[ManufacturingDependencyByIndexDto] = Schema.derived
@@ -762,4 +766,5 @@ object OrderDtos:
   given Schema[ManufacturingResponse] = Schema.derived
   given Schema[SetPreferredEmployeeRequest] = Schema.derived
   given Schema[OrderResponse] = Schema.derived
+  given Schema[NextOrderNumberResponse] = Schema.derived
 end OrderDtos

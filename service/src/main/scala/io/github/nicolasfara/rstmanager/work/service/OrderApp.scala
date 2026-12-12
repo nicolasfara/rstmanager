@@ -57,7 +57,14 @@ object OrderApp:
    * until `create` completes, so the order it creates is already listed when the next one picks its number.
    */
   def withNextNumber[A](store: Store, year: Int)(create: (String :| OrderNumber) => IO[A]): IO[A] =
-    store.numbering.lock.surround(list(store).flatMap(orders => create(OrderNumbers.next(year, orders.flatMap(_.orderData).map(_.number)))))
+    store.numbering.lock.surround(nextNumber(store, year).flatMap(create))
+
+  /**
+   * The number the next order created in `year` would get, without reserving it: a preview for the create form, which a concurrent creation can
+   * overtake.
+   */
+  def nextNumber(store: Store, year: Int): IO[String :| OrderNumber] =
+    list(store).map(orders => OrderNumbers.next(year, orders.flatMap(_.orderData).map(_.number)))
 
   /**
    * The id is registered *before* dispatching: the creation notification triggers the planning recalculation (outbox consumer), which reads the open

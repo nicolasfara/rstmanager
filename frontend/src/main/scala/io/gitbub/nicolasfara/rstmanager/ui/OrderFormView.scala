@@ -45,6 +45,9 @@ object OrderFormView:
   /** What a new order shows in place of its number, which the server assigns when the order is created. */
   val numberAssignedLabel = "Assegnato alla creazione"
 
+  /** Hint under the previewed number of a new order: the server confirms it only on creation. */
+  val numberPreviewHint = "Anteprima: il numero definitivo è assegnato alla creazione"
+
   val priorityOptions: List[(String, String)] = List("normal" -> "Normale", "urgent" -> "Urgente")
 
   def priorityLabel(priority: String): String = if priority == "urgent" then "Urgente" else "Normale"

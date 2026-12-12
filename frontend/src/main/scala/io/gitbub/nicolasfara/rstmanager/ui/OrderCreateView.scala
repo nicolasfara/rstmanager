@@ -186,6 +186,10 @@ object OrderCreateView:
         .map((list, templates, context) => OrderDrafts.orderTotals(list, OrderMfgDraftCard.catalogLookup(templates), context))
         .distinct
 
+    // Preview of the number the server will assign, refreshed when orders change (another creation can take it).
+    val numberPreview: Signal[Option[String]] =
+      loadable(AppBus.ordersTicks)(() => ApiClient.nextOrderNumber()).map(_.flatMap(_.toOption).map(_.number)).distinct
+
     // Stock of the materials the draft uses, loaded once a material line exists and refreshed on order and warehouse changes.
     val hasMaterials = snapshots.map(_.exists(_.materials.exists(row => !MaterialDrafts.isBlank(row)))).distinct
     val requirements: Signal[List[MaterialRequirementResponse]] =
@@ -404,7 +408,17 @@ object OrderCreateView:
       formSection(1, "Testata", "Cliente, date e priorità dell'ordine.", headerStatus)(
         div(
           cls := OrderFormView.headerGridCls,
-          readField("Numero ordine", span(cls := "text-slate-500", OrderFormView.numberAssignedLabel)),
+          readField(
+            "Numero ordine",
+            child <-- numberPreview.map {
+              case Some(number) =>
+                div(
+                  span(cls := "font-mono font-semibold text-slate-800", aria.describedBy := "oc-number-hint", number),
+                  div(idAttr := "oc-number-hint", cls := "text-xs text-slate-500", OrderFormView.numberPreviewHint),
+                )
+              case None => span(cls := "text-slate-500", OrderFormView.numberAssignedLabel)
+            },
+          ),
           field(headerField("Cliente", HeaderField.Customer)) { bind =>
             val selected = header.signal.map(_.customerId)
             val select = Observer[String](v => header.update(_.copy(customerId = v)))
@@ -543,7 +557,7 @@ object OrderCreateView:
     // ---- Sidebar & mobile bar ----------------------------------------------------------------------
 
     val summary = OrderFormView.Summary(
-      Signal.fromValue(OrderFormView.numberAssignedLabel),
+      numberPreview.map(_.getOrElse(OrderFormView.numberAssignedLabel)),
       OrderFormView.optionLabel(customerOptions, header.signal.map(_.customerId)),
       header.signal.map(h => orDash(DayText.long(h.deliveryDate))),
       header.signal.map(h => orDash(DayText.long(h.workDeadline))),

@@ -317,6 +317,9 @@ object Dtos:
       materialsCost: String = "0.00",
   )
 
+  /** The number the next order would get: a preview, the server assigns the real one on creation. */
+  final case class NextOrderNumberResponse(number: String)
+
   // ---- Planning ----------------------------------------------------------------------------------
 
   final case class PlanningTriggerDto(kind: String, orderId: Option[UUID], manufacturingId: Option[UUID], taskId: Option[UUID])
@@ -791,6 +794,7 @@ object Dtos:
   given Codec[TransitionRequest] = deriveCodec
   given Codec[TaskProgressUpdateRequest] = deriveCodec
   given Codec[OrderResponse] = ConfiguredCodec.derived(using withDefaults)
+  given Codec[NextOrderNumberResponse] = deriveCodec
 
   given Codec[PlanningTriggerDto] = deriveCodec
   given Codec[PlanningAttemptRequest] = deriveCodec

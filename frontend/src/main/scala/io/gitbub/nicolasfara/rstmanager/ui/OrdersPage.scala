@@ -78,10 +78,6 @@ object OrdersPage:
       manufacturingCatalogs.signal,
       employeeOptions,
       ordersData.map {
-        case Some(Right(list)) => list.map(_.number)
-        case _ => Nil
-      },
-      ordersData.map {
         case Some(Right(list)) => Some(list.map(_.id).toSet)
         case _ => None
       },

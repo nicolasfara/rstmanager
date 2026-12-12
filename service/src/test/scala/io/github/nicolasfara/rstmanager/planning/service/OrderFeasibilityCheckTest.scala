@@ -49,11 +49,11 @@ class OrderFeasibilityCheckTest extends AnyFlatSpecLike:
     )
 
   private def request(deadline: String, manufacturings: List[ManufacturingDto]): OrderRequest =
-    OrderRequest("ORD-1", UUID.randomUUID().nn, iso("2026-06-01"), iso("2026-06-30"), deadline, "normal", manufacturings)
+    OrderRequest(UUID.randomUUID().nn, iso("2026-06-01"), iso("2026-06-30"), deadline, "normal", manufacturings)
 
   private def check(body: OrderRequest): OrderFeasibilityResponse =
     body
-      .toDomain(OrderFeasibilityService.candidateId.value, MaterialCatalog.empty)
+      .toDomain(OrderFeasibilityService.candidateId.value, OrderFeasibilityService.candidateNumber, MaterialCatalog.empty)
       .fold(
         errors => fail(errors.toChain.toList.mkString(", ")),
         (data, deadline) =>

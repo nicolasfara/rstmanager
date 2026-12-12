@@ -35,7 +35,6 @@ private[ui] object OrderCreateModel:
   val submitErrorId = "oc-submit-error"
 
   def headerId(field: HeaderField): String = field match
-    case HeaderField.Number => "oc-number"
     case HeaderField.Customer => "oc-customer"
     case HeaderField.CreationDate => "oc-creation"
     case HeaderField.DeliveryDate => "oc-delivery"
@@ -126,7 +125,7 @@ object OrderCreateView:
       keyCounter
 
     val today = DayText.today()
-    val header = Var(HeaderState.initial(GeneratedCodes.next("ORD", Nil), today))
+    val header = Var(HeaderState.initial(today))
     val mfgs = Var(List.empty[MfgDraft])
     // Materials the draft lines are checked against, written by the drafts' materials editors once loaded.
     val materialsContext = Var(MaterialDrafts.Context.empty)
@@ -273,7 +272,6 @@ object OrderCreateView:
           case (Some(customerId), Right(list)) =>
             Right(
               OrderRequest(
-                h.number.trim.nn,
                 customerId,
                 Formats.toIso(h.creationDate),
                 Formats.toIso(h.deliveryDate),
@@ -331,8 +329,8 @@ object OrderCreateView:
       ApiClient.createOrder(request).foreach { result =>
         submitting.set(false)
         result match
-          case Right(_) =>
-            Notifications.success(s"Ordine ${request.number} creato")
+          case Right(created) =>
+            Notifications.success(s"Ordine ${created.number} creato")
             AppBus.mutatedOrders()
             onExit()
           case Left(err) =>
@@ -406,15 +404,7 @@ object OrderCreateView:
       formSection(1, "Testata", "Cliente, date e priorità dell'ordine.", headerStatus)(
         div(
           cls := OrderFormView.headerGridCls,
-          field(
-            touch.spec(
-              "Numero ordine",
-              headerId(HeaderField.Number),
-              true,
-              "Generato automaticamente, modificabile",
-              rawFor(IssueTarget.Header(HeaderField.Number)),
-            ),
-          )(bind => textInput(header.signal.map(_.number), Observer[String](v => header.update(_.withNumber(v))), "ORD-2026-001").amend(bind)),
+          readField("Numero ordine", span(cls := "text-slate-500", OrderFormView.numberAssignedLabel)),
           field(headerField("Cliente", HeaderField.Customer)) { bind =>
             val selected = header.signal.map(_.customerId)
             val select = Observer[String](v => header.update(_.copy(customerId = v)))
@@ -553,7 +543,7 @@ object OrderCreateView:
     // ---- Sidebar & mobile bar ----------------------------------------------------------------------
 
     val summary = OrderFormView.Summary(
-      header.signal.map(h => orDash(h.number)),
+      Signal.fromValue(OrderFormView.numberAssignedLabel),
       OrderFormView.optionLabel(customerOptions, header.signal.map(_.customerId)),
       header.signal.map(h => orDash(DayText.long(h.deliveryDate))),
       header.signal.map(h => orDash(DayText.long(h.workDeadline))),
@@ -661,7 +651,6 @@ object OrderCreateView:
       NavigationGuard.guard("Abbandonare il nuovo ordine?", "L'ordine non è stato creato: i dati inseriti andranno persi.", () => isDirty()),
       deps.catalogs --> catalogs.writer,
       deps.tasks --> (list => tasksById.set(list.map(task => task.id.toString -> task).toMap)),
-      deps.existingOrderNumbers --> (numbers => header.update(_.withGeneratedNumber(GeneratedCodes.next("ORD", numbers)))),
       summaryLayout(div(cls := "space-y-6", headerSection, mfgsSection, confirmSection), sidebar, mobileBar),
       checkInputs.changes --> (_ => invalidatePreview()),
       checkInputs.changes.debounce(800) --> (_ => previewCheck()),

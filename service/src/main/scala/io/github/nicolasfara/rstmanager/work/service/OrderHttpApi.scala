@@ -5,6 +5,7 @@ import java.util.UUID
 import io.github.nicolasfara.rstmanager.customer.service.CustomerApp
 import io.github.nicolasfara.rstmanager.hr.domain.EmployeeId
 import io.github.nicolasfara.rstmanager.hr.service.EmployeeApp
+import io.github.nicolasfara.rstmanager.planning.service.PlanningClock
 import io.github.nicolasfara.rstmanager.service.auth.Role
 import io.github.nicolasfara.rstmanager.service.http.{ ApiError, ApiSecurity, Secured }
 import io.github.nicolasfara.rstmanager.warehouse.domain.material.MaterialId
@@ -261,11 +262,12 @@ object OrderHttpApi:
       tasks: TaskApp.Store,
       employees: EmployeeApp.Store,
       materials: MaterialApp.Store,
+      clock: PlanningClock,
       security: ApiSecurity,
   ): List[ServerEndpoint[Any, IO]] =
     val orders = Orders(store, materials)
     List(
-      security.secure(create, Role.Operator)(createLogic(orders, customers, tasks)),
+      security.secure(create, Role.Operator)(createLogic(orders, customers, tasks, clock)),
       security.secure(list, Role.Viewer)(_ => listLogic(orders)),
       security.secure(read, Role.Viewer)(respondWith(orders, _)),
       security.secure(update, Role.Operator)(updateLogic(orders)),
@@ -294,21 +296,25 @@ object OrderHttpApi:
       orders: Orders,
       customers: CustomerApp.Store,
       tasks: TaskApp.Store,
+      clock: PlanningClock,
   )(request: OrderRequest): IO[Either[ApiFailure, OrderResponse]] =
-    IO(UUID.randomUUID().nn).flatMap { id =>
-      withCatalog(orders, request.materialIds) { catalog =>
-        request.toDomain(id, catalog).toEither match
-          case Left(errors) => IO.pure(ApiError.validation(errors).asLeft)
-          case Right((data, promised)) =>
-            validateReferences(customers, tasks, data).flatMap {
-              case Some(failure) => IO.pure(failure.asLeft)
-              case None =>
-                OrderApp.create(orders.store, data, promised).attempt.flatMap {
-                  case Left(error) => IO.pure(ApiError.internal(error).asLeft)
-                  case Right(Left(error)) => IO.pure(conflict(error).asLeft)
-                  case Right(Right(())) => respondWith(orders, id)
-                }
-            }
+    (IO(UUID.randomUUID().nn), clock.today).flatMapN { (id, today) =>
+      // The number is assigned by the server, from the current business year.
+      OrderApp.withNextNumber(orders.store, today.getYear) { number =>
+        withCatalog(orders, request.materialIds) { catalog =>
+          request.toDomain(id, number, catalog).toEither match
+            case Left(errors) => IO.pure(ApiError.validation(errors).asLeft)
+            case Right((data, promised)) =>
+              validateReferences(customers, tasks, data).flatMap {
+                case Some(failure) => IO.pure(failure.asLeft)
+                case None =>
+                  OrderApp.create(orders.store, data, promised).attempt.flatMap {
+                    case Left(error) => IO.pure(ApiError.internal(error).asLeft)
+                    case Right(Left(error)) => IO.pure(conflict(error).asLeft)
+                    case Right(Right(())) => respondWith(orders, id)
+                  }
+              }
+        }
       }
     }
 

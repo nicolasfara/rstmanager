@@ -11,6 +11,7 @@ import io.github.nicolasfara.rstmanager.work.domain.order.*
 import io.github.nicolasfara.rstmanager.work.domain.order.events.OrderEvent
 
 import cats.effect.{ IO, Resource }
+import cats.effect.std.Mutex
 import cats.syntax.all.*
 import com.github.nscala_time.time.Imports.DateTime
 import edomata.backend.Backend
@@ -30,7 +31,13 @@ object OrderApp:
 
   type EntityBackend = EventSourcedBackend[IO, Order, OrderEvent, OrderError, OrderService.Notification]
 
-  final case class Store(entity: EntityBackend, registry: RegistryBackend.Backend, reader: StreamReader[Order, OrderEvent, OrderError])
+  /** `numbering` serializes the creations, so two concurrent ones never get the same number ([[withNextNumber]]). */
+  final case class Store(
+      entity: EntityBackend,
+      registry: RegistryBackend.Backend,
+      reader: StreamReader[Order, OrderEvent, OrderError],
+      numbering: Mutex[IO],
+  )
 
   def build(pool: Resource[IO, Session[IO]]): Resource[IO, Store] =
     for
@@ -42,7 +49,15 @@ object OrderApp:
         .build
       registry <- RegistryBackend.build("order_index", pool)
       reader <- Resource.eval(StreamReader[Order, OrderEvent, OrderError]("orders", pool, StreamReader.entityCacheSize))
-    yield Store(entity, registry, reader)
+      numbering <- Resource.eval(Mutex[IO])
+    yield Store(entity, registry, reader, numbering)
+
+  /**
+   * Runs `create` with the next order number of `year` ([[OrderNumbers.next]] over every order, cancelled ones included). Creations run one at a time
+   * until `create` completes, so the order it creates is already listed when the next one picks its number.
+   */
+  def withNextNumber[A](store: Store, year: Int)(create: (String :| OrderNumber) => IO[A]): IO[A] =
+    store.numbering.lock.surround(list(store).flatMap(orders => create(OrderNumbers.next(year, orders.flatMap(_.orderData).map(_.number)))))
 
   /**
    * The id is registered *before* dispatching: the creation notification triggers the planning recalculation (outbox consumer), which reads the open

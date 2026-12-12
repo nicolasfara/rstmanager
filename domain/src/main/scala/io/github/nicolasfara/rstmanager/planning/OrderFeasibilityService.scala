@@ -5,10 +5,11 @@ import scala.annotation.tailrec
 import io.github.nicolasfara.rstmanager.hr.domain.Employee
 import io.github.nicolasfara.rstmanager.hr.domain.calendar.CompanyCalendar
 import io.github.nicolasfara.rstmanager.work.domain.manufacturing.scheduled.ScheduledManufacturingId
-import io.github.nicolasfara.rstmanager.work.domain.order.{ Order, OrderId }
+import io.github.nicolasfara.rstmanager.work.domain.order.{ Order, OrderId, OrderNumber }
 import io.github.nicolasfara.rstmanager.work.domain.order.Order.InProgressOrder
 
 import com.github.nscala_time.time.Imports.DateTime
+import io.github.iltotore.iron.*
 
 /**
  * Domain service checking, before an order is created, whether it fits the current production plan with the dates the user chose.
@@ -24,6 +25,9 @@ import com.github.nscala_time.time.Imports.DateTime
 object OrderFeasibilityService:
   /** Identifier to give the candidate order: name-based, so it cannot collide with a real (random) order id. */
   val candidateId: OrderId = OrderId(OrderSimulationService.syntheticId("feasibility/order"))
+
+  /** Number of the candidate order, which gets its real one only when it is created. */
+  val candidateNumber: String :| OrderNumber = "NUOVO".assume[OrderNumber]
 
   /**
    * An existing order that would be late only because the candidate is inserted.

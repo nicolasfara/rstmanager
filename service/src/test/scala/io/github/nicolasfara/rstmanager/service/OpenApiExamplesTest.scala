@@ -75,7 +75,7 @@ class OpenApiExamplesTest extends AnyFlatSpecLike:
 
   "OpenAPI request examples" should "be accepted by edge DTO validation" in:
     validOrFail(PlanningAttemptRequest.example.toDomain(now, id))
-    val (orderData, _) = validOrFail(OrderRequest.example.toDomain(id, () => generatedManufacturingId, exampleCatalog))
+    val (orderData, _) = validOrFail(OrderRequest.example.toDomain(id, "ORD-2026-001", () => generatedManufacturingId, exampleCatalog))
     orderData.setOfManufacturing.head.info.id shouldBe ScheduledManufacturingId(generatedManufacturingId)
     orderData.setOfManufacturing.head.info.materials.map(_.unitPrice) shouldBe List(UnitPrice(185000L))
     validOrFail(MaterialsUpdateRequest.example.toCommand(generatedManufacturingId, exampleCatalog, Nil))

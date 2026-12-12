@@ -209,12 +209,11 @@ diamond_a() { mfg "$1" "$2" "$3" "$4" Taglio Cucitura Saldatura Montaggio -- "Cu
 diamond_b() { mfg "$1" "$2" "$3" "$4" Taglio Cucitura Rifinitura Controllo -- "Cucitura<Taglio" "Rifinitura<Taglio" "Controllo<Cucitura" "Controllo<Rifinitura"; }
 linear() { mfg "$1" "$2" "$3" "$4" Taglio Cucitura Controllo -- "Cucitura<Taglio" "Controllo<Cucitura"; }
 
-declare -A ORDER_ID          # order number -> id
+declare -A ORDER_ID          # order label -> id
 declare -A MFG_ID            # manufacturing code -> id
-declare -A MFG_ORDER         # manufacturing code -> order number
-ORDER_NUMBERS=()
+declare -A MFG_ORDER         # manufacturing code -> order label
 
-# order NUMBER CUSTOMER PRIORITY DELIVERY_DAYS PROMISED_DAYS DESCRIPTION DEPS(index pairs "1<0", or "") MANUFACTURING_JSON...
+# order LABEL CUSTOMER PRIORITY DELIVERY_DAYS PROMISED_DAYS DESCRIPTION DEPS(index pairs "1<0", or "") MANUFACTURING_JSON...
 order() {
   local number="$1" customer="$2" priority="$3" delivery promised; delivery="$(day "$4")"; promised="$(day "$5")"
   local description="$6" deps_spec="$7"; shift 7
@@ -224,16 +223,17 @@ order() {
     deps="$(tr ' ' '\n' <<<"$deps_spec" | jq -R 'split("<") | {manufacturingIndex: (.[0] | tonumber), dependsOnIndexes: [.[1] | tonumber]}' | jq -s .)"
   fi
   local body response id
-  body="$(jq -n --arg number "$number" --arg customer "$customer" --arg created "$(day -3 09:00)" \
+  # LABEL only names the order in this script: the server assigns the order number.
+  body="$(jq -n --arg customer "$customer" --arg created "$(day -3 09:00)" \
     --arg delivery "$delivery" --arg promised "$promised" --arg priority "$priority" --arg description "$description" \
     --argjson manufacturings "$manufacturings" --argjson deps "$deps" '{
-      number: $number, customerId: $customer, creationDate: $created, deliveryDate: $delivery,
+      customerId: $customer, creationDate: $created, deliveryDate: $delivery,
       promisedDeliveryDate: $promised, priority: $priority, manufacturings: $manufacturings,
       description: $description, dependencies: $deps
     }')"
   response="$(api POST /orders "$body")"
   id="$(jq -r .id <<<"$response")"
-  ORDER_ID[$number]="$id"; ORDER_NUMBERS+=("$number")
+  ORDER_ID[$number]="$id"
   local code mid
   while IFS=$'\t' read -r code mid; do MFG_ID[$code]="$mid"; MFG_ORDER[$code]="$number"; done \
     < <(jq -r '.manufacturings[] | [.code, .id] | @tsv' <<<"$response")

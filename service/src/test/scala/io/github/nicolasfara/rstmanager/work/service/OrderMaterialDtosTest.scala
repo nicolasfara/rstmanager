@@ -115,7 +115,7 @@ class OrderMaterialDtosTest extends AnyFlatSpecLike:
     )
     val withOld =
       MaterialCatalog(catalog.materials.updated(MaterialId(oldId), stored(oldId, "OLD-1", UnitOfMeasure.Kilograms, 0L, archived = false)._2))
-    val (data, promised) = request.toDomain(UUID.randomUUID().nn, withOld).fold(errors => fail(errors.toChain.toList.mkString), identity)
+    val (data, promised) = request.toDomain(UUID.randomUUID().nn, "ORD-1", withOld).fold(errors => fail(errors.toChain.toList.mkString), identity)
     val order = Order.InProgressOrder(data, promised)
     // The archived material is shown as archived, an unknown one by its id only.
     val materials = catalog.materials.removed(MaterialId(profileId))

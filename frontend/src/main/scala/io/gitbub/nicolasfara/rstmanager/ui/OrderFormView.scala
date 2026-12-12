@@ -25,7 +25,6 @@ object OrderFormView:
       tasks: Signal[List[TaskResponse]],
       catalogs: Signal[List[ManufacturingCatalogResponse]],
       employeeOptions: Signal[List[(String, String)]],
-      existingOrderNumbers: Signal[List[String]],
       knownOrderIds: Signal[Option[Set[UUID]]],
   )
 
@@ -42,6 +41,9 @@ object OrderFormView:
   // ---- Shared vocabulary -------------------------------------------------------------------------
 
   val backLabel = "← Torna agli ordini"
+
+  /** What a new order shows in place of its number, which the server assigns when the order is created. */
+  val numberAssignedLabel = "Assegnato alla creazione"
 
   val priorityOptions: List[(String, String)] = List("normal" -> "Normale", "urgent" -> "Urgente")
 

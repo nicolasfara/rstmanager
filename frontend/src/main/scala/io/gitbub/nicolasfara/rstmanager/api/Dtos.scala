@@ -259,8 +259,8 @@ object Dtos:
 
   final case class SetPreferredEmployeeRequest(employeeId: Option[UUID])
 
+  /** A new order; the server assigns its number. */
   final case class OrderRequest(
-      number: String,
       customerId: UUID,
       creationDate: String,
       deliveryDate: String,

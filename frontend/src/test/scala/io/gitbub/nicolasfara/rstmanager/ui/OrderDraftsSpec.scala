@@ -221,10 +221,10 @@ final class OrderDraftsSpec extends AnyFunSuite with Matchers:
   private val customerId = uuid("00000000-0000-0000-0000-0000000000d1")
 
   private val validHeader: HeaderState =
-    HeaderState.initial("ORD-1", "2026-07-01").copy(customerId = customerId.toString).withDelivery("2026-09-10")
+    HeaderState.initial("2026-07-01").copy(customerId = customerId.toString).withDelivery("2026-09-10")
 
   test("withSuggestedDeadline sets the deadline and moves the delivery 5 days after it, never earlier"):
-    val header = HeaderState.initial("ORD-1", "2026-07-01").withDelivery("2026-09-10")
+    val header = HeaderState.initial("2026-07-01").withDelivery("2026-09-10")
     val moved = header.withSuggestedDeadline("2026-09-28")
     moved.workDeadline shouldBe "2026-09-28"
     moved.workDeadlineManuallyEdited shouldBe true
@@ -242,7 +242,7 @@ final class OrderDraftsSpec extends AnyFunSuite with Matchers:
     val suggested = "2026-09-28T00:00:00.000Z"
     val day = OrderFeasibility.suggestedDay(OrderFeasibilityResponse(None, "", true, true, Nil, Nil, Some(suggested), Nil))
     day shouldBe Some("2026-09-28")
-    val header = day.fold(HeaderState.initial("ORD-1", "2026-07-01"))(HeaderState.initial("ORD-1", "2026-07-01").withSuggestedDeadline)
+    val header = day.fold(HeaderState.initial("2026-07-01"))(HeaderState.initial("2026-07-01").withSuggestedDeadline)
     Formats.toIso(header.workDeadline) shouldBe suggested
     val inherited = MfgSnapshot(1, baseCore.copy(completionDate = ""), Nil)
     val explicit = MfgSnapshot(2, followSuggestedDeadline(baseCore.copy(completionDate = "2026-09-05"), "2026-09-05", header.workDeadline), Nil)
@@ -250,7 +250,7 @@ final class OrderDraftsSpec extends AnyFunSuite with Matchers:
       Right(List(suggested, suggested))
 
   test("withDelivery proposes the work deadline 5 days earlier, across month and year boundaries"):
-    val header = HeaderState.initial("ORD-1", "2026-07-01")
+    val header = HeaderState.initial("2026-07-01")
     header.withDelivery("2026-09-10").workDeadline shouldBe "2026-09-05"
     header.withDelivery("2026-03-03").workDeadline shouldBe "2026-02-26"
     header.withDelivery("2024-03-03").workDeadline shouldBe "2024-02-27" // leap year
@@ -258,7 +258,7 @@ final class OrderDraftsSpec extends AnyFunSuite with Matchers:
     header.withDelivery("").workDeadline shouldBe ""
 
   test("withDelivery stops following once the deadline is edited by hand, and withProposedDeadline resumes it"):
-    val edited = HeaderState.initial("ORD-1", "2026-07-01").withDelivery("2026-09-10").withDeadline("2026-08-01")
+    val edited = HeaderState.initial("2026-07-01").withDelivery("2026-09-10").withDeadline("2026-08-01")
     edited.workDeadlineManuallyEdited shouldBe true
     edited.withDelivery("2026-10-20") shouldBe edited.copy(deliveryDate = "2026-10-20")
     val restored = edited.withDelivery("2026-10-20").withProposedDeadline
@@ -266,21 +266,14 @@ final class OrderDraftsSpec extends AnyFunSuite with Matchers:
     restored.workDeadlineManuallyEdited shouldBe false
     restored.withDelivery("2026-11-10").workDeadline shouldBe "2026-11-05"
 
-  test("withGeneratedNumber refreshes the number only until it is typed"):
-    val header = HeaderState.initial("ORD-1", "2026-07-01")
-    header.withGeneratedNumber("ORD-2").number shouldBe "ORD-2"
-    header.withNumber("MIO-1").withGeneratedNumber("ORD-2").number shouldBe "MIO-1"
-
   test("deadlineAfterDelivery flags a work deadline later than the delivery date"):
     OrderDrafts.deadlineAfterDelivery(validHeader) shouldBe false
     OrderDrafts.deadlineAfterDelivery(validHeader.withDeadline("2026-09-11")) shouldBe true
     OrderDrafts.deadlineAfterDelivery(validHeader.copy(deliveryDate = "")) shouldBe false
 
   test("isPristine holds for the initial header without manufacturings only"):
-    val initial = HeaderState.initial("ORD-1", "2026-07-01")
+    val initial = HeaderState.initial("2026-07-01")
     OrderDrafts.isPristine(initial, "2026-07-01", Nil) shouldBe true
-    OrderDrafts.isPristine(initial.withGeneratedNumber("ORD-2"), "2026-07-01", Nil) shouldBe true // a regenerated number is not an edit
-    OrderDrafts.isPristine(initial.withNumber("ORD-2"), "2026-07-01", Nil) shouldBe false
     OrderDrafts.isPristine(initial.copy(description = "x"), "2026-07-01", Nil) shouldBe false
     OrderDrafts.isPristine(initial.copy(priority = "urgent"), "2026-07-01", Nil) shouldBe false
     OrderDrafts.isPristine(initial.copy(creationDate = "2026-06-30"), "2026-07-01", Nil) shouldBe false
@@ -291,16 +284,14 @@ final class OrderDraftsSpec extends AnyFunSuite with Matchers:
   private def targets(issues: List[Issue]): List[IssueTarget] = issues.map(_.target)
 
   test("headerIssues reports every missing header field, in form order"):
-    val issues = OrderDrafts.headerIssues(HeaderState.initial(" ", "").copy(priority = "normal"))
+    val issues = OrderDrafts.headerIssues(HeaderState.initial("").copy(priority = "normal"))
     targets(issues) shouldBe List(
-      IssueTarget.Header(HeaderField.Number),
       IssueTarget.Header(HeaderField.Customer),
       IssueTarget.Header(HeaderField.CreationDate),
       IssueTarget.Header(HeaderField.DeliveryDate),
       IssueTarget.Header(HeaderField.WorkDeadline),
     )
     issues.map(_.message) shouldBe List(
-      "Numero ordine obbligatorio",
       "Cliente obbligatorio",
       "Data di creazione obbligatoria",
       "Data di consegna cliente obbligatoria",
@@ -369,12 +360,12 @@ final class OrderDraftsSpec extends AnyFunSuite with Matchers:
     mfgIssues(validCustom.copy(materials = List(MaterialDrafts.Row.empty(1)))) shouldBe Nil // blank lines are ignored
 
   test("validate orders header issues, then the missing manufacturings, then each manufacturing in sequence"):
-    val header = validHeader.copy(number = "")
+    val header = validHeader.copy(customerId = "")
     targets(OrderDrafts.validate(header, Nil, _ => None, MaterialDrafts.Context.empty)) shouldBe
-      List(IssueTarget.Header(HeaderField.Number), IssueTarget.NoManufacturings)
+      List(IssueTarget.Header(HeaderField.Customer), IssueTarget.NoManufacturings)
     val snapshots = List(validCustom.copy(key = 1, core = baseCore.copy(code = "")), validCustom.copy(key = 2, tasks = Nil))
     targets(OrderDrafts.validate(header, snapshots, _ => None, MaterialDrafts.Context.empty)) shouldBe List(
-      IssueTarget.Header(HeaderField.Number),
+      IssueTarget.Header(HeaderField.Customer),
       IssueTarget.Manufacturing(1, MfgField.Code),
       IssueTarget.Manufacturing(2, MfgField.Tasks),
     )

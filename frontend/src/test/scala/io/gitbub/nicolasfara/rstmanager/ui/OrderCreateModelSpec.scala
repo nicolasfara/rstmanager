@@ -40,7 +40,7 @@ final class OrderCreateModelSpec extends AnyFunSuite with Matchers:
     OrderCreateModel.mfgKeyOf(IssueTarget.Task(5, 0, TaskField.Task)) shouldBe Some(5)
     OrderCreateModel.mfgKeyOf(IssueTarget.Manufacturing(4, MfgField.Catalog)) shouldBe Some(4)
     OrderCreateModel.mfgKeyOf(IssueTarget.NoManufacturings) shouldBe None
-    OrderCreateModel.isHeader(IssueTarget.Header(HeaderField.Number)) shouldBe true
+    OrderCreateModel.isHeader(IssueTarget.Header(HeaderField.Customer)) shouldBe true
     OrderCreateModel.isHeader(IssueTarget.NoManufacturings) shouldBe false
 
   test("inlineMessage drops the manufacturing/task context and capitalizes"):
@@ -50,7 +50,7 @@ final class OrderCreateModelSpec extends AnyFunSuite with Matchers:
     OrderCreateModel.inlineMessage("Cliente obbligatorio") shouldBe "Cliente obbligatorio"
 
   test("every validation issue has an inline message without context"):
-    val header = HeaderState.initial("", "2026-01-10")
+    val header = HeaderState.initial("2026-01-10")
     val custom = MfgSnapshot(1, emptyCore, List(TaskState("", "1:75", Set.empty, "")))
     OrderDrafts.validate(header, List(custom), catalog, MaterialDrafts.Context.empty).foreach { issue =>
       OrderCreateModel.inlineMessage(issue.message) should not include "Lavorazione"

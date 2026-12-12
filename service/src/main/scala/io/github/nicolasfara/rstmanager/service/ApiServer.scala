@@ -49,7 +49,7 @@ object ApiServer:
         CustomerHttpApi.routes(customers, security) ++
         TaskHttpApi.routes(tasks, manufacturings, security) ++
         ManufacturingHttpApi.routes(manufacturings, tasks, materials, security) ++
-        OrderHttpApi.routes(orders, customers, tasks, employees, materials, security) ++
+        OrderHttpApi.routes(orders, customers, tasks, employees, materials, planningClock, security) ++
         SupplierHttpApi.routes(suppliers, materials, security) ++
         MaterialHttpApi.routes(materials, suppliers, security) ++
         StockHttpApi.routes(materials, suppliers, orders, security) ++

@@ -145,7 +145,7 @@ object PlanningRoutes:
       materials: MaterialApp.Store,
   )(request: OrderRequest): IO[Either[ApiFailure, OrderFeasibilityResponse]] =
     MaterialApp.findMany(materials, request.materialIds).flatMap { found =>
-      request.toDomain(OrderFeasibilityService.candidateId.value, MaterialCatalog(found)).toEither match
+      request.toDomain(OrderFeasibilityService.candidateId.value, OrderFeasibilityService.candidateNumber, MaterialCatalog(found)).toEither match
         case Left(errors) => IO.pure(ApiError.validation(errors).asLeft)
         case Right((data, deadline)) =>
           gateway.snapshot(None, None).flatMap {

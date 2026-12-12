@@ -371,8 +371,8 @@ object OrderDtos:
     end fromDomain
   end ManufacturingDto
 
+  /** A new order; its number is not part of the request: the server assigns it ([[OrderNumbers]]). */
   final case class OrderRequest(
-      number: String,
       customerId: UUID,
       creationDate: String,
       deliveryDate: String,
@@ -385,10 +385,15 @@ object OrderDtos:
     /** The warehouse materials named by the material lines of every manufacturing. */
     def materialIds: List[MaterialId] = manufacturings.flatMap(_.materialIds).distinct
 
-    def toDomain(id: UUID, catalog: MaterialCatalog): ValidatedNec[String, (OrderData, DateTime)] =
-      toDomain(id, () => UUID.randomUUID().nn, catalog)
+    def toDomain(id: UUID, number: String :| OrderNumber, catalog: MaterialCatalog): ValidatedNec[String, (OrderData, DateTime)] =
+      toDomain(id, number, () => UUID.randomUUID().nn, catalog)
 
-    def toDomain(id: UUID, nextManufacturingId: () => UUID, catalog: MaterialCatalog): ValidatedNec[String, (OrderData, DateTime)] =
+    def toDomain(
+        id: UUID,
+        number: String :| OrderNumber,
+        nextManufacturingId: () => UUID,
+        catalog: MaterialCatalog,
+    ): ValidatedNec[String, (OrderData, DateTime)] =
       val manufacturingIds = manufacturings.map(_ => nextManufacturingId())
       val manufacturingList = manufacturings
         .zip(manufacturingIds)
@@ -399,18 +404,17 @@ object OrderDtos:
         .andThen(list => NonEmptyList.fromList(list).toValidNec("manufacturings must contain at least one manufacturing"))
 
       (
-        number.refineValidatedNec[OrderNumber],
         parseDate(creationDate, "creationDate"),
         parseDate(deliveryDate, "deliveryDate"),
         parseDate(promisedDeliveryDate, "promisedDeliveryDate"),
         priorityToDomain(priority, "priority"),
         manufacturingList,
         dependencyGraph(manufacturingIds),
-      ).mapN { (orderNumber, createdAt, expectedDelivery, promisedDelivery, orderPriority, manufacturingNel, manufacturingDependencies) =>
+      ).mapN { (createdAt, expectedDelivery, promisedDelivery, orderPriority, manufacturingNel, manufacturingDependencies) =>
         (
           OrderData(
             OrderId(id),
-            orderNumber,
+            number,
             CustomerId(customerId),
             createdAt,
             expectedDelivery,
@@ -458,7 +462,6 @@ object OrderDtos:
   object OrderRequest:
     val example: OrderRequest =
       OrderRequest(
-        "ORD-2026-001",
         UUID.fromString("00000000-0000-0000-0000-000000000201").nn,
         "2026-06-14T09:00:00.000Z",
         "2026-06-22T17:00:00.000Z",

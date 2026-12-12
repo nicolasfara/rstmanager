@@ -275,12 +275,10 @@ object OrderDrafts:
   val deadlineLeadDays: Int = 5
 
   /**
-   * Immutable state of the create-order header. `numberManuallyEdited` stops the generated number from being refreshed; `workDeadlineManuallyEdited`
-   * stops the work deadline from following the delivery date (see [[withDelivery]]). Dates are `yyyy-MM-dd` date-input text.
+   * Immutable state of the create-order header (the number is assigned by the server). `workDeadlineManuallyEdited` stops the work deadline from
+   * following the delivery date (see [[withDelivery]]). Dates are `yyyy-MM-dd` date-input text.
    */
   final case class HeaderState(
-      number: String,
-      numberManuallyEdited: Boolean,
       customerId: String,
       creationDate: String,
       deliveryDate: String,
@@ -289,12 +287,6 @@ object OrderDrafts:
       priority: String,
       description: String,
   ) derives CanEqual:
-
-    /** The number typed by the user: from now on it is no longer regenerated. */
-    def withNumber(text: String): HeaderState = copy(number = text, numberManuallyEdited = true)
-
-    /** A freshly generated number, applied only while the user has not typed one. */
-    def withGeneratedNumber(text: String): HeaderState = if numberManuallyEdited then this else copy(number = text)
 
     /** A new delivery date: the work deadline follows it ([[proposedDeadline]]) until the user edits the deadline by hand. */
     def withDelivery(day: String): HeaderState =
@@ -327,8 +319,8 @@ object OrderDrafts:
     if date.nonEmpty && date == deadline then core.copy(completionDate = suggested) else core
 
   object HeaderState:
-    /** A blank header with the generated `number`, created `today` (`yyyy-MM-dd`), normal priority. */
-    def initial(number: String, today: String): HeaderState = HeaderState(number, false, "", today, "", "", false, "normal", "")
+    /** A blank header, created `today` (`yyyy-MM-dd`), normal priority. */
+    def initial(today: String): HeaderState = HeaderState("", today, "", "", false, "normal", "")
 
   private def pad2(value: Int): String = if value < 10 then s"0$value" else value.toString
 
@@ -379,15 +371,15 @@ object OrderDrafts:
     val delivery = header.deliveryDate.trim.nn
     deadline.nonEmpty && delivery.nonEmpty && deadline > delivery
 
-  /** True while nothing was entered: the header is still the initial one (number not typed, created `today`) and no manufacturing was added. */
+  /** True while nothing was entered: the header is still the initial one (created `today`) and no manufacturing was added. */
   def isPristine(header: HeaderState, today: String, snapshots: List[MfgSnapshot]): Boolean =
-    snapshots.isEmpty && header == HeaderState.initial(header.number, today)
+    snapshots.isEmpty && header == HeaderState.initial(today)
 
   // ---- Validation --------------------------------------------------------------------------------
 
   /** Header fields that can carry an issue. */
   enum HeaderField derives CanEqual:
-    case Number, Customer, CreationDate, DeliveryDate, WorkDeadline
+    case Customer, CreationDate, DeliveryDate, WorkDeadline
 
   /** Manufacturing-level fields that can carry an issue. */
   enum MfgField derives CanEqual:
@@ -409,11 +401,10 @@ object OrderDrafts:
 
   private def isBlankText(value: String): Boolean = value.trim.nn.isEmpty
 
-  /** The header issues, in form order: number, customer, creation, delivery, work deadline. */
+  /** The header issues, in form order: customer, creation, delivery, work deadline. */
   def headerIssues(header: HeaderState): List[Issue] =
     def at(field: HeaderField, message: String): Issue = Issue(IssueTarget.Header(field), message)
     List(
-      Option.when(isBlankText(header.number))(at(HeaderField.Number, "Numero ordine obbligatorio")),
       if isBlankText(header.customerId) then Some(at(HeaderField.Customer, "Cliente obbligatorio"))
       else Option.when(parseUuid(header.customerId.trim.nn).isEmpty)(at(HeaderField.Customer, "Seleziona un cliente valido dall'elenco")),
       Option.when(isBlankText(header.creationDate))(at(HeaderField.CreationDate, "Data di creazione obbligatoria")),

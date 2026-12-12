@@ -103,6 +103,14 @@ object OrderHttpApi:
   val list: Secured.SecuredEndpoint[Unit, List[OrderResponse]] =
     Secured.base.get.in(collection).tag("Orders").summary("List orders").out(jsonBody[List[OrderResponse]])
 
+  val nextNumber: Secured.SecuredEndpoint[Unit, NextOrderNumberResponse] =
+    Secured.base.get
+      .in(collection / "next-number")
+      .tag("Orders")
+      .summary("Preview the number of the next order")
+      .description("The number the next created order would get; it is not reserved, so a concurrent creation can take it.")
+      .out(jsonBody[NextOrderNumberResponse].example(NextOrderNumberResponse("ORD-2026-001")))
+
   val read: Secured.SecuredEndpoint[UUID, OrderResponse] =
     Secured.base.get.in(collection / path[UUID]("id")).tag("Orders").summary("Read an order").out(jsonBody[OrderResponse])
 
@@ -237,6 +245,7 @@ object OrderHttpApi:
     List(
       create,
       list,
+      nextNumber,
       read,
       update,
       transition,
@@ -269,6 +278,8 @@ object OrderHttpApi:
     List(
       security.secure(create, Role.Operator)(createLogic(orders, customers, tasks, clock)),
       security.secure(list, Role.Viewer)(_ => listLogic(orders)),
+      // Before `read`, whose `{id}` segment would otherwise be tried on "next-number".
+      security.secure(nextNumber, Role.Operator)(_ => nextNumberLogic(orders, clock)),
       security.secure(read, Role.Viewer)(respondWith(orders, _)),
       security.secure(update, Role.Operator)(updateLogic(orders)),
       security.secure(transition, Role.Operator)(transitionLogic(orders)),
@@ -341,6 +352,13 @@ object OrderHttpApi:
       case Left(error) => IO.pure(ApiError.internal(error).asLeft)
       case Right(found) => body(MaterialCatalog(found))
     }
+
+  private def nextNumberLogic(orders: Orders, clock: PlanningClock): IO[Either[ApiFailure, NextOrderNumberResponse]] =
+    clock.today
+      .flatMap(today => OrderApp.nextNumber(orders.store, today.getYear))
+      .map(number => NextOrderNumberResponse(number))
+      .attempt
+      .map(_.leftMap(ApiError.internal))
 
   private def listLogic(orders: Orders): IO[Either[ApiFailure, List[OrderResponse]]] =
     val listed =

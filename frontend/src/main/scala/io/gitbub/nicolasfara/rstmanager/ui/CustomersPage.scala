@@ -16,7 +16,7 @@ import io.gitbub.nicolasfara.rstmanager.ui.Sorting.Column
 object CustomersPage:
 
   private def boatCell(c: CustomerResponse): HtmlElement =
-    val mooring = List(c.port, c.boatBerth.map(b => s"posto $b")).flatten.mkString(", ")
+    val mooring = CustomerForm.mooring(c)
     if c.boatName.isEmpty && c.boatModel.isEmpty && mooring.isEmpty then div(cls := "text-xs text-slate-400", "—")
     else
       div(
@@ -25,14 +25,9 @@ object CustomersPage:
         Option.when(mooring.nonEmpty)(div(cls := "text-xs text-slate-400", mooring)),
       )
 
-  private def locationLine(c: CustomerResponse): Option[String] =
-    Some(List(c.city, c.country).flatten.mkString(", ")).filter(_.nonEmpty)
-
   private def contactsCell(c: CustomerResponse): HtmlElement =
     if c.email.isEmpty && c.phone.isEmpty then div(cls := "text-xs text-slate-400", "—")
     else div(c.email.map(e => div(e)), c.phone.map(p => div(cls := "text-xs", p)))
-
-  private def displayName(c: CustomerResponse): String = c.businessName.getOrElse(s"${c.name} ${c.surname}")
 
   private val listErrorId = "cust-list-error"
 
@@ -50,7 +45,7 @@ object CustomersPage:
       ApiClient.deleteCustomer(c.id).foreach {
         case Right(_) =>
           listError.set(None)
-          Notifications.success(s"Cliente ${displayName(c)} eliminato")
+          Notifications.success(s"Cliente ${Names.customer(c)} eliminato")
           AppBus.mutatedCustomers()
         case Left(err) =>
           showBannerError(listError, "Eliminazione cliente")(err)
@@ -60,7 +55,7 @@ object CustomersPage:
     val confirmDeleteDialog =
       confirmDialog(
         isOpen = pendingDelete.signal.map(_.isDefined),
-        titleText = pendingDelete.signal.map(_.fold("")(c => s"Eliminare il cliente «${displayName(c)}»?")),
+        titleText = pendingDelete.signal.map(_.fold("")(c => s"Eliminare il cliente «${Names.customer(c)}»?")),
         message = Signal.fromValue("Il cliente viene rimosso dall'anagrafica. L'operazione non è reversibile."),
         confirmLabel = "Elimina",
         tone = DialogTone.Danger,
@@ -72,11 +67,14 @@ object CustomersPage:
     val query = Var("")
     val pager = Pagination(Paging.defaultPageSize)
     val sort = TableSort[CustomerResponse](pager)(
-      "customer" -> Column.text(displayName),
+      "customer" -> Column.text(Names.customer),
       "contacts" -> Column.optionalText(c => c.email.orElse(c.phone)),
       "boat" -> Column.optionalText(c => c.boatName.orElse(c.boatModel)),
       "type" -> Column.text(c => CustomerForm.typeLabel(c.customerType)),
     )
+
+    // The layout on screen: the table from `md` up, the cards below; only that one is built.
+    val desktop = isDesktopSignal
 
     def typeBadge(c: CustomerResponse): HtmlElement = badge(CustomerForm.typeLabel(c.customerType), "bg-slate-50 text-slate-600 border-slate-200")
 
@@ -91,9 +89,9 @@ object CustomersPage:
         cls := "border-b border-slate-100 align-top last:border-0",
         td(
           cls := "px-4 py-2",
-          div(cls := "font-medium text-slate-800", displayName(c)),
+          div(cls := "font-medium text-slate-800", Names.customer(c)),
           c.businessName.map(_ => div(cls := "text-xs text-slate-500", s"${c.name} ${c.surname}")),
-          locationLine(c).map(l => div(cls := "text-xs text-slate-400", l)),
+          CustomerForm.locationLine(c).map(l => div(cls := "text-xs text-slate-400", l)),
         ),
         td(cls := "px-4 py-2 text-slate-500", contactsCell(c)),
         td(cls := "px-4 py-2 text-slate-500", boatCell(c)),
@@ -111,9 +109,9 @@ object CustomersPage:
           cls := "flex items-start justify-between gap-3",
           div(
             cls := "min-w-0",
-            div(cls := "break-words font-medium text-slate-800", displayName(c)),
+            div(cls := "break-words font-medium text-slate-800", Names.customer(c)),
             c.businessName.map(_ => div(cls := "text-xs text-slate-500", s"${c.name} ${c.surname}")),
-            locationLine(c).map(l => div(cls := "text-xs text-slate-400", l)),
+            CustomerForm.locationLine(c).map(l => div(cls := "text-xs text-slate-400", l)),
           ),
           div(cls := "shrink-0", typeBadge(c)),
         ),
@@ -143,24 +141,27 @@ object CustomersPage:
               searchedPages(sort.sorted(customers), query.signal, ListSearch.customer, pager, "Nessun cliente corrisponde alla ricerca.") { shown =>
                 div(
                   // Mobile: stacked cards. Desktop (md+): the table.
-                  div(cls := "divide-y divide-slate-100 md:hidden", shown.map(renderCard)),
-                  div(
-                    cls := "hidden overflow-x-auto md:block",
-                    table(
-                      cls := "w-full text-sm",
-                      thead(
-                        cls := "border-b border-slate-200 bg-slate-50 text-left text-xs uppercase tracking-wide text-slate-500",
-                        tr(
-                          sort.header("customer", "Cliente", "px-4 py-2"),
-                          sort.header("contacts", "Contatti", "px-4 py-2"),
-                          sort.header("boat", "Barca", "px-4 py-2"),
-                          sort.header("type", "Tipo", "px-4 py-2"),
-                          th(cls := "px-4 py-2"),
+                  child <-- desktop.map { onDesktop =>
+                    if !onDesktop then div(cls := "divide-y divide-slate-100 md:hidden", shown.map(renderCard))
+                    else
+                      div(
+                        cls := "hidden overflow-x-auto md:block",
+                        table(
+                          cls := "w-full text-sm",
+                          thead(
+                            cls := "border-b border-slate-200 bg-slate-50 text-left text-xs uppercase tracking-wide text-slate-500",
+                            tr(
+                              sort.header("customer", "Cliente", "px-4 py-2"),
+                              sort.header("contacts", "Contatti", "px-4 py-2"),
+                              sort.header("boat", "Barca", "px-4 py-2"),
+                              sort.header("type", "Tipo", "px-4 py-2"),
+                              th(cls := "px-4 py-2"),
+                            ),
+                          ),
+                          tbody(shown.map(renderRow)),
                         ),
-                      ),
-                      tbody(shown.map(renderRow)),
-                    ),
-                  ),
+                      )
+                  },
                 )
               }
           },

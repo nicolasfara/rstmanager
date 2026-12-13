@@ -1,5 +1,7 @@
 package io.gitbub.nicolasfara.rstmanager.ui
 
+import java.util.UUID
+
 import scala.concurrent.ExecutionContext.Implicits.global
 
 import com.raquo.laminar.api.L.*
@@ -40,14 +42,11 @@ object ManufacturingsPage:
     // The codes in use, so a new template proposes the next free one.
     val manufacturingsSnapshot = Var(List.empty[ManufacturingCatalogResponse])
 
-    val employeeOptions: Signal[List[(String, String)]] = employeesData.map {
-      case Some(Right(list)) => ("" -> "— nessuno —") :: list.map(e => e.id.toString -> s"${e.name} ${e.surname}")
-      case _ => List("" -> "—")
-    }
-    val employeesById: Signal[Map[String, EmployeeResponse]] = employeesData.map {
-      case Some(Right(list)) => list.map(employee => employee.id.toString -> employee).toMap
-      case _ => Map.empty
-    }
+    val employeeOptions: Signal[List[(String, String)]] = employeesData.loadedOr(List("" -> "—"))(Names.employeeOptions(_, "— nessuno —"))
+    val employeeNames: Signal[Map[UUID, String]] = employeesData.loadedOr(Map.empty[UUID, String])(_.map(e => e.id -> Names.employee(e)).toMap)
+
+    // The layout on screen: the table from `md` up, the cards below; only that one is built.
+    val desktop = isDesktopSignal
 
     val formDeps = ManufacturingFormView.Deps(manufacturingsData, () => manufacturingsSnapshot.now().map(_.code), tasksData, employeeOptions)
 
@@ -78,23 +77,9 @@ object ManufacturingsPage:
 
     // Reactive "task (dipendente)" summary, shared by the desktop row and the mobile card.
     def tasksSummary(manufacturing: ManufacturingCatalogResponse): Signal[String] =
-      employeesById.map { employees =>
-        val defaults = manufacturing.defaultEmployees.map(d => d.taskId -> d.employeeId.toString).toMap
-        manufacturing.tasks.map { task =>
-          defaults.get(task.id).flatMap(employees.get) match
-            case Some(employee) => s"${task.name} (${employee.name} ${employee.surname})"
-            case None => task.name
-        }.mkString(", ")
-      }
+      employeeNames.map(ManufacturingCatalogForm.tasksSummary(manufacturing, _))
 
-    /** "CODE 2,5 m, …" of the per-unit materials (archived ones marked); empty without materials. */
-    def materialsSummary(manufacturing: ManufacturingCatalogResponse): String =
-      manufacturing.materials.map { line =>
-        val code = line.internalCode.getOrElse(Formats.shortId(line.materialId))
-        val quantity =
-          line.unit.fold(WarehouseFormats.formatDecimal(line.quantity, 0, MaterialDrafts.quantityScale))(WarehouseFormats.formatQty(line.quantity, _))
-        s"$code $quantity${if line.archived then " (archiviato)" else ""}"
-      }.mkString(", ")
+    def materialsSummary(manufacturing: ManufacturingCatalogResponse): String = ManufacturingCatalogForm.materialsSummary(manufacturing)
 
     def actionButtons(manufacturing: ManufacturingCatalogResponse): List[HtmlElement] =
       List(
@@ -180,24 +165,27 @@ object ManufacturingsPage:
                 manufacturings =>
                   div(
                     // Mobile: stacked cards. Desktop (md+): the table.
-                    div(cls := "divide-y divide-slate-100 md:hidden", manufacturings.map(renderCard)),
-                    div(
-                      cls := "hidden overflow-x-auto md:block",
-                      table(
-                        cls := "w-full text-sm",
-                        thead(
-                          cls := "border-b border-slate-200 bg-slate-50 text-left text-xs uppercase tracking-wide text-slate-500",
-                          tr(
-                            sort.header("code", "Codice", "px-4 py-2"),
-                            sort.header("name", "Nome", "px-4 py-2"),
-                            sort.header("tasks", "Task", "px-4 py-2"),
-                            sort.header("duration", "Durata", "px-4 py-2"),
-                            th(cls := "px-4 py-2"),
+                    child <-- desktop.map { onDesktop =>
+                      if !onDesktop then div(cls := "divide-y divide-slate-100 md:hidden", manufacturings.map(renderCard))
+                      else
+                        div(
+                          cls := "hidden overflow-x-auto md:block",
+                          table(
+                            cls := "w-full text-sm",
+                            thead(
+                              cls := "border-b border-slate-200 bg-slate-50 text-left text-xs uppercase tracking-wide text-slate-500",
+                              tr(
+                                sort.header("code", "Codice", "px-4 py-2"),
+                                sort.header("name", "Nome", "px-4 py-2"),
+                                sort.header("tasks", "Task", "px-4 py-2"),
+                                sort.header("duration", "Durata", "px-4 py-2"),
+                                th(cls := "px-4 py-2"),
+                              ),
+                            ),
+                            tbody(manufacturings.map(renderRow)),
                           ),
-                        ),
-                        tbody(manufacturings.map(renderRow)),
-                      ),
-                    ),
+                        )
+                    },
                   )
               }
           },

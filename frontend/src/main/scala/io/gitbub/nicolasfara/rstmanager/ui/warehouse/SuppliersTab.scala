@@ -6,7 +6,7 @@ import com.raquo.laminar.api.L.*
 import io.gitbub.nicolasfara.rstmanager.api.ApiClient
 import io.gitbub.nicolasfara.rstmanager.api.Dtos.*
 import io.gitbub.nicolasfara.rstmanager.auth.Role
-import io.gitbub.nicolasfara.rstmanager.ui.{ AppBus, ListSearch, Notifications, Pagination, Paging, SubView, TableSort }
+import io.gitbub.nicolasfara.rstmanager.ui.{ AppBus, DraftGuard, ListSearch, Notifications, Pagination, Paging, SubView, TableSort }
 import io.gitbub.nicolasfara.rstmanager.ui.Components.*
 import io.gitbub.nicolasfara.rstmanager.ui.Sorting.Column
 
@@ -51,10 +51,13 @@ object SuppliersTab:
       "address" -> Column.optionalText(_.address),
     )
 
+    // The layout on screen: the table from `md` up, the cards below; only that one is built.
+    val desktop = isDesktopSignal
+
     /** True once a successful reload of the registry no longer lists the supplier being edited (never for a new one). */
     def goneMeanwhile(target: SupplierFormView.Target): Signal[Boolean] = target match
       case SupplierFormView.Target.New => Signal.fromValue(false)
-      case SupplierFormView.Target.Edit(supplier) => data.map(_.exists(_.exists(SupplierForm.isGone(supplier.id, _)))).distinct
+      case SupplierFormView.Target.Edit(supplier) => data.map(DraftGuard.missingFrom(_, Some(supplier.id), _.id).contains(true)).distinct
 
     // ---- List: cards below md, table from md ---------------------------------------------------
 
@@ -137,23 +140,26 @@ object SuppliersTab:
               searchedPages(sort.sorted(all), query.signal, ListSearch.supplier, pager, "Nessun fornitore corrisponde alla ricerca.") { suppliers =>
                 div(
                   // Mobile: stacked cards. Desktop (md+): the table.
-                  div(cls := "divide-y divide-slate-100 md:hidden", suppliers.map(renderCard)),
-                  div(
-                    cls := "hidden overflow-x-auto md:block",
-                    table(
-                      cls := "w-full text-sm",
-                      thead(
-                        cls := "border-b border-slate-200 bg-slate-50 text-left text-xs uppercase tracking-wide text-slate-500",
-                        tr(
-                          sort.header("supplier", "Fornitore", "px-4 py-2"),
-                          sort.header("contacts", "Contatti", "px-4 py-2"),
-                          sort.header("address", "Indirizzo", "px-4 py-2"),
-                          th(cls := "px-4 py-2", span(cls := "sr-only", "Azioni")),
+                  child <-- desktop.map { onDesktop =>
+                    if !onDesktop then div(cls := "divide-y divide-slate-100 md:hidden", suppliers.map(renderCard))
+                    else
+                      div(
+                        cls := "hidden overflow-x-auto md:block",
+                        table(
+                          cls := "w-full text-sm",
+                          thead(
+                            cls := "border-b border-slate-200 bg-slate-50 text-left text-xs uppercase tracking-wide text-slate-500",
+                            tr(
+                              sort.header("supplier", "Fornitore", "px-4 py-2"),
+                              sort.header("contacts", "Contatti", "px-4 py-2"),
+                              sort.header("address", "Indirizzo", "px-4 py-2"),
+                              th(cls := "px-4 py-2", span(cls := "sr-only", "Azioni")),
+                            ),
+                          ),
+                          tbody(suppliers.map(renderRow)),
                         ),
-                      ),
-                      tbody(suppliers.map(renderRow)),
-                    ),
-                  ),
+                      )
+                  },
                 )
               }
           },

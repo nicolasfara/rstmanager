@@ -2,8 +2,6 @@ package io.gitbub.nicolasfara.rstmanager.ui
 
 import java.util.UUID
 
-import scala.util.Try
-
 import io.gitbub.nicolasfara.rstmanager.api.Dtos.{ TaskRequest, TaskResponse }
 import io.gitbub.nicolasfara.rstmanager.ui.FormValidation.{ messages, FieldIssue }
 
@@ -49,7 +47,7 @@ object TaskForm:
           name.trim.nn,
           Some(description.trim.nn).filter(_.nonEmpty),
           minutes,
-          Try(UUID.fromString(defaultEmployee).nn).toOption,
+          Uuids.parse(defaultEmployee),
         )
       }
   end State

@@ -153,4 +153,22 @@ final class ManufacturingCatalogFormSpec extends AnyFunSuite with Matchers:
       FieldIssue(Field.Materials, "Materiali — Riga 1: il materiale selezionato non è più disponibile"),
     )
     pending.request(Map.empty, MaterialDrafts.Context.empty).isLeft shouldBe true
+
+  // ---- list summaries ----------------------------------------------------------------------------
+
+  test("tasksSummary names the default employee of a task only when it is known"):
+    val other = uuid("00000000-0000-0000-0000-000000000702")
+    val response = ManufacturingCatalogResponse(uuid("00000000-0000-0000-0000-000000000801"), "MFG-7", "Capottina", None, Nil, Nil, Nil, 0).copy(
+      tasks = List(TaskResponse(uuid(cut), "Taglio", None, 90, None), TaskResponse(uuid(sew), "Cucitura", None, 120, None)),
+      defaultEmployees = List(TaskDefaultEmployeeDto(uuid(cut), uuid(employee)), TaskDefaultEmployeeDto(uuid(sew), other)),
+    )
+    ManufacturingCatalogForm.tasksSummary(response, Map(uuid(employee) -> "Mario Rossi")) shouldBe "Taglio (Mario Rossi), Cucitura"
+    ManufacturingCatalogForm.tasksSummary(response.copy(tasks = Nil), Map.empty) shouldBe ""
+
+  test("materialsSummary shows code and quantity per line, a short id for an unknown material and marks archived ones"):
+    val unknown = uuid("00000000-0000-0000-0000-000000000903")
+    val response = ManufacturingCatalogResponse(uuid("00000000-0000-0000-0000-000000000801"), "MFG-7", "Capottina", None, Nil, Nil, Nil, 0)
+      .copy(materials = storedLines :+ CatalogMaterialResponse(unknown, None, None, None, false, "1.250"))
+    ManufacturingCatalogForm.materialsSummary(response) shouldBe "TES-001 2,5 m, VIT-9 4 pz (archiviato), 00000000 1,25"
+    ManufacturingCatalogForm.materialsSummary(response.copy(materials = Nil)) shouldBe ""
 end ManufacturingCatalogFormSpec

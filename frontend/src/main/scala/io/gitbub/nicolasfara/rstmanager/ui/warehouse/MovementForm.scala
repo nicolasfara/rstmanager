@@ -2,13 +2,10 @@ package io.gitbub.nicolasfara.rstmanager.ui.warehouse
 
 import java.util.UUID
 
-import scala.math.BigDecimal.RoundingMode
-
 import io.gitbub.nicolasfara.rstmanager.Equality.given
 import io.gitbub.nicolasfara.rstmanager.api.Dtos.{ AdjustmentRequest, MaterialResponse, PurchaseRequest, UnloadRequest }
+import io.gitbub.nicolasfara.rstmanager.ui.{ FormText, IsoDay, WarehouseFormats }
 import io.gitbub.nicolasfara.rstmanager.ui.FormValidation.{ messageFor, messages, FieldIssue }
-import io.gitbub.nicolasfara.rstmanager.ui.WarehouseFormats
-import io.gitbub.nicolasfara.rstmanager.ui.WarehouseFormats.MeasureUnit
 
 /** The kinds of movement the material sheet records by hand, in the order of its "Carico | Scarico | Rettifica" switch. */
 enum MovementKind(val key: String, val label: String) derives CanEqual:
@@ -43,10 +40,10 @@ object MovementKind:
 object MovementForm:
 
   /** Decimals of a quantity on the API (thousandths of a unit). */
-  val quantityScale: Int = 3
+  val quantityScale: Int = WarehouseFormats.quantityScale
 
   /** Decimals of a unit cost on the API (ten-thousandths of a euro). */
-  val costScale: Int = 4
+  val costScale: Int = WarehouseFormats.priceScale
 
   /** What a validation problem is about: one input of the movement form (the adjustment's variation is its [[Field.Quantity]]). */
   enum Field derives CanEqual:
@@ -79,11 +76,6 @@ object MovementForm:
 
   // ---- Shared field rules ------------------------------------------------------------------------
 
-  private def isPieces(unit: String): Boolean = MeasureUnit.fromWire(unit).exists(!_.allowsFractions)
-
-  /** True when a canonical decimal string has no fractional part (`"3.000"`). */
-  def isIntegral(canonical: String): Boolean = canonical.dropWhile(_ != '.').drop(1).forall(_ == '0')
-
   private def signum(canonical: String): Int = BigDecimal(canonical).signum
 
   private val piecesError = "Il materiale è gestito a unità intere: la quantità deve essere un numero intero"
@@ -95,7 +87,7 @@ object MovementForm:
       WarehouseFormats.parseDecimal(text, quantityScale) match
         case None => Left("Quantità non valida (es. 2,5, al massimo 3 decimali)")
         case Some(quantity) if signum(quantity) <= 0 => Left("La quantità deve essere maggiore di zero")
-        case Some(quantity) if isPieces(unit) && !isIntegral(quantity) => Left(piecesError)
+        case Some(quantity) if WarehouseFormats.countsWhole(unit) && !WarehouseFormats.isIntegral(quantity) => Left(piecesError)
         case Some(quantity) => Right(quantity)
 
   /** A non-zero signed quantity in `unit` (`"-2"` → `"-2.000"`), or the message to show. */
@@ -105,7 +97,7 @@ object MovementForm:
       WarehouseFormats.parseDecimal(text, quantityScale, true) match
         case None => Left("Variazione non valida (es. -2,5 oppure 10, al massimo 3 decimali)")
         case Some(delta) if signum(delta) == 0 => Left("La variazione non può essere zero")
-        case Some(delta) if isPieces(unit) && !isIntegral(delta) => Left(piecesError)
+        case Some(delta) if WarehouseFormats.countsWhole(unit) && !WarehouseFormats.isIntegral(delta) => Left(piecesError)
         case Some(delta) => Right(delta)
 
   /** A unit cost (`"3,5"` → `"3.5000"`), or the message to show. */
@@ -123,9 +115,7 @@ object MovementForm:
         case (Some(day), _) => Right(IsoDay.format(day))
 
   private def parseReason(text: String): Either[String, String] =
-    Some(text.trim.nn).filter(_.nonEmpty).toRight("Motivo obbligatorio")
-
-  private def opt(text: String): Option[String] = Some(text.trim.nn).filter(_.nonEmpty)
+    FormText.optional(text).toRight("Motivo obbligatorio")
 
   private def issuesOf(checks: (Field, Either[String, ?])*): List[FieldIssue[Field]] =
     checks.toList.collect { case (field, Left(message)) => FieldIssue(field, message) }
@@ -148,7 +138,7 @@ object MovementForm:
 
   /** `quantity × unitCost` (both canonical) in euro, rounded HALF_UP to the cent like the server's valuation: `"2.500"`, `"3.3333"` → `"8.33"`. */
   def total(quantity: String, unitCost: String): String =
-    (BigDecimal(quantity) * BigDecimal(unitCost)).setScale(2, RoundingMode.HALF_UP).bigDecimal.toPlainString.nn
+    WarehouseFormats.cents(BigDecimal(quantity) * BigDecimal(unitCost))
 
   // ---- Purchase ----------------------------------------------------------------------------------
 
@@ -194,7 +184,7 @@ object MovementForm:
         q <- parseQuantity(quantity, unit)
         c <- parseCost(unitCost)
         day <- parseDay(on, today)
-      yield PurchaseRequest(mpn.code, mpn.supplierId, q, c, Some(day), opt(note))).toOption
+      yield PurchaseRequest(mpn.code, mpn.supplierId, q, c, Some(day), FormText.optional(note))).toOption
 
     def carry: Carry = Carry(quantity.trim.nn, false, unitCost, on, "")
 

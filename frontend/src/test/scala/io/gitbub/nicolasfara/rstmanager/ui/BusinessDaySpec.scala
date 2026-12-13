@@ -1,4 +1,4 @@
-package io.gitbub.nicolasfara.rstmanager.ui.warehouse
+package io.gitbub.nicolasfara.rstmanager.ui
 
 import scala.scalajs.js
 

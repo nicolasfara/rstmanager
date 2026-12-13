@@ -59,6 +59,25 @@ final class CustomerFormSpec extends AnyFunSuite with Matchers:
     company.fiscalCodeLabel shouldBe "Partita IVA"
     valid.fiscalCodeLabel shouldBe "Codice fiscale"
 
+  test("a fiscal code reassigned for homocody (letters LMNPQRSTUV in the digit positions) is valid, as on the server"):
+    // FiscalCodeRule: [A-Z]{6}[0-9LMNPQRSTUV]{2}[A-Z][0-9LMNPQRSTUV]{2}[A-Z][0-9LMNPQRSTUV]{3}[A-Z]
+    CustomerForm.isFiscalCode("RSSMRA80A01H501U") shouldBe true
+    CustomerForm.isFiscalCode("RSSMRAUMALMHRNMU") shouldBe true
+    CustomerForm.isFiscalCode("rssmra8na01h5m1u") shouldBe true
+    CustomerForm.isFiscalCode("RSSMRA80A01H50WU") shouldBe false // W is not a homocody letter
+    CustomerForm.isFiscalCode("RSSMRA80A01H501") shouldBe false
+    CustomerForm.isFiscalCode("00743110157") shouldBe false
+    valid.copy(fiscalCode = "RSSMRA8LA01H5M1U").errors shouldBe Nil
+    fieldsOf(valid.copy(fiscalCode = "RSSMRA8KA01H501U")) shouldBe List(Field.FiscalCode)
+
+  test("the stored fiscal identifier is a fiscal code (homocody included) or an 11-digit VAT number"):
+    // TaxCodeRule: [A-Z]{6}[0-9LMNPQRSTUV]{2}[A-Z][0-9LMNPQRSTUV]{2}[A-Z][0-9LMNPQRSTUV]{3}[A-Z]|[0-9]{11}
+    CustomerForm.isTaxCode("RSSMRA80A01H501U") shouldBe true
+    CustomerForm.isTaxCode("RSSMRAUMALMHRNMU") shouldBe true
+    CustomerForm.isTaxCode("00743110157") shouldBe true
+    CustomerForm.isTaxCode("0074311015") shouldBe false
+    CustomerForm.isTaxCode("RSSMRA80A01H50WU") shouldBe false
+
   test("issues come in form order"):
     val state = CustomerForm.empty.copy(email = "x", postalCode = "1", fiscalCode = "x", phone = "1", pec = "x")
     fieldsOf(state) shouldBe List(Field.Name, Field.Surname, Field.Email, Field.Phone, Field.Pec, Field.PostalCode, Field.FiscalCode)
@@ -128,4 +147,32 @@ final class CustomerFormSpec extends AnyFunSuite with Matchers:
       Some("A12"),
       Some("Marina di Ravenna"),
     )
+
+  test("the list shows the location and the mooring only from the parts that are known"):
+    val stored = CustomerResponse(
+      customerId,
+      "Anna",
+      "Bianchi",
+      None,
+      None,
+      None,
+      Some("Ravenna"),
+      None,
+      Some("IT"),
+      None,
+      "individual",
+      None,
+      None,
+      None,
+      None,
+      None,
+      Some("A12"),
+      Some("Marina di Ravenna"),
+    )
+    CustomerForm.locationLine(stored) shouldBe Some("Ravenna, IT")
+    CustomerForm.locationLine(stored.copy(city = None)) shouldBe Some("IT")
+    CustomerForm.locationLine(stored.copy(city = None, country = None)) shouldBe None
+    CustomerForm.mooring(stored) shouldBe "Marina di Ravenna, posto A12"
+    CustomerForm.mooring(stored.copy(port = None)) shouldBe "posto A12"
+    CustomerForm.mooring(stored.copy(port = None, boatBerth = None)) shouldBe ""
 end CustomerFormSpec

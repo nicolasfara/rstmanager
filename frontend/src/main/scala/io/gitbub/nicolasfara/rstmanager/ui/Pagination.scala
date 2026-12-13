@@ -14,9 +14,9 @@ final class Pagination(initialSize: Int):
   /** Back to the first page, e.g. when the filter of the list changes. */
   def reset(): Unit = page.set(0)
 
-  /** The current page of `items`. */
+  /** The current page of `items`; a new slice equal to the shown one (e.g. a keystroke that keeps the same matches) is not emitted again. */
   def slice[A](items: Signal[List[A]]): Signal[Paging.PageSlice[A]] =
-    items.combineWith(page.signal, size.signal).map(Paging.slice)
+    items.combineWith(page.signal, size.signal).map(Paging.slice).distinct
 
   /** Renders the current page of `items` with `render`, followed by the pager bar. */
   def view[A](items: Signal[List[A]])(render: List[A] => HtmlElement): HtmlElement =
@@ -28,50 +28,49 @@ final class Pagination(initialSize: Int):
 
   /**
    * The pager bar: shown rows, page size, previous/next. Hidden while the whole list fits in the smallest page, so short lists stay uncluttered. The
-   * arrows move from the page actually shown, which may differ from `page` after clamping.
+   * arrows move from the page actually shown, which may differ from `page` after clamping. The bar is built once and only its texts and states follow
+   * the slice, so the arrow or the page-size select just used keeps the keyboard focus.
    */
   def controls(current: Signal[Paging.PageSlice[?]]): HtmlElement =
+    // The wrapper hides the bar (`hidden` on the flex row itself would compete with `flex`).
     div(
-      child <-- current.map { shown =>
-        if shown.total <= Paging.pageSizes.min then emptyNode
-        else
-          div(
-            cls := "flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 px-4 py-2 text-xs text-slate-500",
-            span(s"Mostrati ${shown.from}–${shown.to} di ${shown.total}"),
-            div(
-              cls := "flex items-center gap-2",
-              label(
-                cls := "flex items-center gap-1.5",
-                "Righe per pagina",
-                select(
-                  cls := "rounded-md border border-slate-300 px-1.5 py-0.5 text-xs text-slate-700 focus:border-slate-500 focus:outline-none",
-                  controlled(
-                    value <-- size.signal.map(_.toString),
-                    onChange.mapToValue --> { picked => picked.toIntOption.foreach { n => size.set(n); reset() } },
-                  ),
-                  Paging.pageSizes.map(n => option(value := n.toString, n.toString)),
-                ),
+      cls <-- current.map(shown => if shown.total <= Paging.pageSizes.min then "hidden" else ""),
+      div(
+        cls := "flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 px-4 py-2 text-xs text-slate-500",
+        span(child.text <-- current.map(shown => s"Mostrati ${shown.from}–${shown.to} di ${shown.total}")),
+        div(
+          cls := "flex items-center gap-2",
+          label(
+            cls := "flex items-center gap-1.5",
+            "Righe per pagina",
+            select(
+              cls := "rounded-md border border-slate-300 px-1.5 py-0.5 text-xs text-slate-700 focus:border-slate-500 focus:outline-none",
+              controlled(
+                value <-- size.signal.map(_.toString),
+                onChange.mapToValue --> { picked => picked.toIntOption.foreach { n => size.set(n); reset() } },
               ),
-              button(
-                tpe := "button",
-                cls := s"$btnSmall disabled:opacity-40",
-                aria.label := "Pagina precedente",
-                "‹",
-                disabled := !shown.hasPrevious,
-                onClick --> (_ => page.set(shown.page - 1)),
-              ),
-              span(s"Pagina ${shown.page + 1} di ${shown.pageCount}"),
-              button(
-                tpe := "button",
-                cls := s"$btnSmall disabled:opacity-40",
-                aria.label := "Pagina successiva",
-                "›",
-                disabled := !shown.hasNext,
-                onClick --> (_ => page.set(shown.page + 1)),
-              ),
+              Paging.pageSizes.map(n => option(value := n.toString, n.toString)),
             ),
-          )
-      },
+          ),
+          button(
+            tpe := "button",
+            cls := s"$btnSmall disabled:opacity-40",
+            aria.label := "Pagina precedente",
+            "‹",
+            disabled <-- current.map(!_.hasPrevious),
+            onClick.compose(_.sample(current)) --> (shown => page.set(shown.page - 1)),
+          ),
+          span(child.text <-- current.map(shown => s"Pagina ${shown.page + 1} di ${shown.pageCount}")),
+          button(
+            tpe := "button",
+            cls := s"$btnSmall disabled:opacity-40",
+            aria.label := "Pagina successiva",
+            "›",
+            disabled <-- current.map(!_.hasNext),
+            onClick.compose(_.sample(current)) --> (shown => page.set(shown.page + 1)),
+          ),
+        ),
+      ),
     )
   end controls
 end Pagination

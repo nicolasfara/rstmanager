@@ -3,13 +3,24 @@ package io.gitbub.nicolasfara.rstmanager.ui.warehouse
 import java.util.UUID
 
 import scala.concurrent.ExecutionContext.Implicits.global
-import scala.util.Try
 
 import com.raquo.laminar.api.L.*
 import io.gitbub.nicolasfara.rstmanager.api.ApiClient
 import io.gitbub.nicolasfara.rstmanager.api.Dtos.*
 import io.gitbub.nicolasfara.rstmanager.auth.Role
-import io.gitbub.nicolasfara.rstmanager.ui.{ AppBus, Pagination, Paging, SubView, TableSort, WarehouseFormats }
+import io.gitbub.nicolasfara.rstmanager.ui.{
+  AppBus,
+  BusinessDay,
+  IsoDay,
+  ListSearch,
+  Pagination,
+  Paging,
+  SearchTerms,
+  SubView,
+  TableSort,
+  Uuids,
+  WarehouseFormats,
+}
 import io.gitbub.nicolasfara.rstmanager.ui.Components.*
 import io.gitbub.nicolasfara.rstmanager.ui.Sorting.Column
 import io.gitbub.nicolasfara.rstmanager.ui.warehouse.DeliveryNoteEditor.Target
@@ -26,7 +37,7 @@ object DeliveryNotesTab:
   private val pendingBadge = "bg-amber-50 text-amber-700 border-amber-200"
 
   def apply(): HtmlElement =
-    val today = WarehousePage.today()
+    val today = BusinessDay.today()
     val from = Var("")
     val to = Var("")
     val supplierFilter = Var("")
@@ -54,12 +65,10 @@ object DeliveryNotesTab:
     val cancelReason = Var("")
     val actionError = Var(Option.empty[ApiError])
 
-    val supplierFilterOptions: Signal[List[(String, String)]] = suppliers.map { loaded =>
-      val listed = loaded match
-        case Some(Right(list)) => DeliveryNoteForm.supplierOptions(list, None)
-        case _ => Nil
-      ("" -> "Tutti i fornitori") :: listed
-    }
+    val supplierFilterOptions: Signal[List[(String, String)]] =
+      suppliers.loadedOr(List.empty[(String, String)])(DeliveryNoteForm.supplierOptions(_, None)).map(("" -> "Tutti i fornitori") :: _)
+    // The layout on screen: the table from `md` up, the cards below; only that one is built.
+    val desktop = isDesktopSignal
 
     def toggle(id: UUID): Unit = expanded.update(open => if open.contains(id) then open - id else open + id)
 
@@ -74,7 +83,7 @@ object DeliveryNotesTab:
         actionError.set(None)
         ApiClient.cancelDeliveryNote(note.id, reason).foreach {
           case Right(_) => AppBus.mutatedWarehouse()
-          case Left(err) => showError(actionError, "Annullo DDT")(err)
+          case Left(err) => showBannerError(actionError, "Annullo DDT")(err)
         }
       }
 
@@ -166,44 +175,47 @@ object DeliveryNotesTab:
         pendingLineBadge(note, line),
       )
 
-    def linesTable(note: DeliveryNoteResponse): HtmlElement =
+    /** The lines of an expanded note, in the layout of the list around it (`onDesktop`: the table, else one mini-card per line). */
+    def linesTable(note: DeliveryNoteResponse, onDesktop: Boolean): HtmlElement =
       div(
         cls := "space-y-2 px-4 py-3",
         note.note.map(text => div(cls := "text-xs text-slate-500", span(cls := "font-medium text-slate-600", "Note: "), text)),
         // Mobile: one mini-card per line. Desktop (md+): the table.
-        div(cls := "divide-y divide-slate-100 rounded-md border border-slate-200 bg-white md:hidden", note.lines.map(lineCard(note, _))),
-        div(
-          cls := "hidden overflow-x-auto rounded-md border border-slate-200 bg-white md:block",
-          table(
-            cls := "w-full text-sm",
-            thead(
-              cls := "border-b border-slate-200 bg-slate-50 text-left text-xs uppercase tracking-wide text-slate-500",
-              tr(
-                th(cls := "px-3 py-2", "Codice"),
-                th(cls := "px-3 py-2", "Descrizione"),
-                th(cls := "px-3 py-2", "MPN"),
-                th(cls := "px-3 py-2 text-right", "Quantità"),
-                th(cls := "px-3 py-2 text-right", "Costo unit."),
-                th(cls := "px-3 py-2 text-right", "Totale"),
-                th(cls := "px-3 py-2"),
+        if !onDesktop then
+          div(cls := "divide-y divide-slate-100 rounded-md border border-slate-200 bg-white md:hidden", note.lines.map(lineCard(note, _)))
+        else
+          div(
+            cls := "hidden overflow-x-auto rounded-md border border-slate-200 bg-white md:block",
+            table(
+              cls := "w-full text-sm",
+              thead(
+                cls := "border-b border-slate-200 bg-slate-50 text-left text-xs uppercase tracking-wide text-slate-500",
+                tr(
+                  th(cls := "px-3 py-2", "Codice"),
+                  th(cls := "px-3 py-2", "Descrizione"),
+                  th(cls := "px-3 py-2", "MPN"),
+                  th(cls := "px-3 py-2 text-right", "Quantità"),
+                  th(cls := "px-3 py-2 text-right", "Costo unit."),
+                  th(cls := "px-3 py-2 text-right", "Totale"),
+                  th(cls := "px-3 py-2"),
+                ),
+              ),
+              tbody(
+                note.lines.map { line =>
+                  tr(
+                    cls := "border-b border-slate-100 last:border-0",
+                    td(cls := "px-3 py-2 wrap-anywhere font-medium text-slate-800", line.internalCode),
+                    td(cls := "px-3 py-2 wrap-anywhere text-slate-600", line.description),
+                    td(cls := "px-3 py-2 wrap-anywhere text-slate-600", line.mpnCode),
+                    td(cls := "px-3 py-2 whitespace-nowrap text-right tabular-nums", WarehouseFormats.formatQty(line.quantity, line.unit)),
+                    td(cls := "px-3 py-2 whitespace-nowrap text-right tabular-nums", WarehouseFormats.formatUnitPrice(line.unitCost)),
+                    td(cls := "px-3 py-2 whitespace-nowrap text-right font-medium tabular-nums", WarehouseFormats.formatEuro(line.total)),
+                    td(cls := "px-3 py-2 text-right", pendingLineBadge(note, line)),
+                  )
+                },
               ),
             ),
-            tbody(
-              note.lines.map { line =>
-                tr(
-                  cls := "border-b border-slate-100 last:border-0",
-                  td(cls := "px-3 py-2 wrap-anywhere font-medium text-slate-800", line.internalCode),
-                  td(cls := "px-3 py-2 wrap-anywhere text-slate-600", line.description),
-                  td(cls := "px-3 py-2 wrap-anywhere text-slate-600", line.mpnCode),
-                  td(cls := "px-3 py-2 whitespace-nowrap text-right tabular-nums", WarehouseFormats.formatQty(line.quantity, line.unit)),
-                  td(cls := "px-3 py-2 whitespace-nowrap text-right tabular-nums", WarehouseFormats.formatUnitPrice(line.unitCost)),
-                  td(cls := "px-3 py-2 whitespace-nowrap text-right font-medium tabular-nums", WarehouseFormats.formatEuro(line.total)),
-                  td(cls := "px-3 py-2 text-right", pendingLineBadge(note, line)),
-                )
-              },
-            ),
           ),
-        ),
       )
 
     def renderNote(note: DeliveryNoteResponse): List[HtmlElement] =
@@ -242,10 +254,11 @@ object DeliveryNotesTab:
           td(cls := "px-3 py-2", statusCell(note)),
           td(cls := "px-3 py-2 text-right", actionsCell(note)),
         ),
+        // The lines are built only while the note is expanded.
         tr(
           cls := "border-b border-slate-100 bg-slate-50/60",
           cls <-- isOpen.map(open => if open then "" else "hidden"),
-          td(colSpan := 8, linesTable(note)),
+          td(colSpan := 8, child.maybe <-- isOpen.map(open => Option.when(open)(linesTable(note, true)))),
         ),
       )
     end renderNote
@@ -274,7 +287,7 @@ object DeliveryNotesTab:
         ),
         div(
           cls := "flex items-baseline justify-between gap-3 text-sm",
-          span(cls := "text-slate-500", s"${note.lines.size} ${if note.lines.size == 1 then "riga" else "righe"}"),
+          span(cls := "text-slate-500", DeliveryNoteForm.linesText(note.lines.size)),
           span(
             cls := s"whitespace-nowrap font-medium tabular-nums ${if cancelled then "line-through" else "text-slate-800"}",
             WarehouseFormats.formatEuro(note.total),
@@ -291,70 +304,87 @@ object DeliveryNotesTab:
           ),
           actionButtons(note),
         ),
-        child.maybe <-- isOpen.map(open => Option.when(open)(div(cls := "-mx-4 -mb-4 bg-slate-50/60", linesTable(note)))),
+        child.maybe <-- isOpen.map(open => Option.when(open)(div(cls := "-mx-4 -mb-4 bg-slate-50/60", linesTable(note, false)))),
       )
     end renderNoteCard
 
+    /**
+     * The loaded notes of the period, searched by number on screen: the header (count and total of the notes shown) and the paginated list follow the
+     * search, which is matched against a text built once per load; only the empty states switch the content.
+     */
     def notesTable(list: List[DeliveryNoteResponse]): HtmlElement =
+      val texts = list.map(note => note.id -> SearchTerms.haystack(ListSearch.deliveryNote(note))).toMap
+      val shown: Signal[List[DeliveryNoteResponse]] = sort.sorted(list).combineWith(search.signal).map { (rows, typed) =>
+        val matches = SearchTerms.haystackMatcher(typed)
+        rows.filter(note => texts.get(note.id).exists(matches))
+      }
       card(
         cls := "overflow-hidden",
-        child <-- search.signal.map(WarehouseViews.filterDeliveryNotes(list, _)).map { shown =>
-          div(
-            div(
-              cls := "flex flex-wrap items-center justify-between gap-x-3 gap-y-1 border-b border-slate-100 px-4 py-2 text-xs text-slate-500",
-              span(if shown.size == list.size then s"${list.size} DDT" else s"${shown.size} di ${list.size} DDT"),
-              span(
-                "Totale (esclusi annullati): ",
-                span(cls := "font-semibold text-slate-700", WarehouseFormats.formatEuro(WarehouseViews.deliveryNotesTotal(shown))),
-              ),
+        div(
+          cls := "flex flex-wrap items-center justify-between gap-x-3 gap-y-1 border-b border-slate-100 px-4 py-2 text-xs text-slate-500",
+          span(child.text <-- shown.map(rows => if rows.size == list.size then s"${list.size} DDT" else s"${rows.size} di ${list.size} DDT")),
+          span(
+            "Totale (esclusi annullati): ",
+            span(
+              cls := "font-semibold text-slate-700",
+              child.text <-- shown.map(rows => WarehouseFormats.formatEuro(WarehouseViews.deliveryNotesTotal(rows))),
             ),
-            if list.isEmpty then div(cls := "p-4", emptyState("Nessun DDT nel periodo selezionato."))
-            else if shown.isEmpty then div(cls := "p-4", emptyState("Nessun DDT corrisponde alla ricerca."))
-            else
-              div(
+          ),
+        ),
+        if list.isEmpty then div(cls := "p-4", emptyState("Nessun DDT nel periodo selezionato."))
+        else
+          div(
+            child <-- shown.map(_.isEmpty).distinct.map { noMatch =>
+              if noMatch then div(cls := "p-4", emptyState("Nessun DDT corrisponde alla ricerca."))
+              else
                 div(
-                  cls := "border-b border-slate-100 px-4 py-2 md:hidden",
-                  sort.picker(
-                    List(
-                      "date" -> "Data",
-                      "number" -> "Numero",
-                      "supplier" -> "Fornitore",
-                      "lines" -> "Righe",
-                      "total" -> "Totale",
-                      "status" -> "Stato",
-                    ),
-                  ),
-                ),
-                pager.view(sort.sorted(shown)) { page =>
                   div(
-                    // Mobile: stacked cards. Desktop (md+): the table.
-                    div(cls := "divide-y divide-slate-100 md:hidden", page.map(renderNoteCard)),
-                    div(
-                      cls := "hidden overflow-x-auto md:block",
-                      table(
-                        cls := "w-full text-sm",
-                        thead(
-                          cls := "border-b border-slate-200 bg-slate-50 text-left text-xs uppercase tracking-wide text-slate-500",
-                          tr(
-                            th(cls := "w-8 px-2 py-2"),
-                            sort.header("date", "Data", "px-3 py-2"),
-                            sort.header("number", "Numero", "px-3 py-2"),
-                            sort.header("supplier", "Fornitore", "px-3 py-2"),
-                            sort.header("lines", "Righe", "px-3 py-2 text-right"),
-                            sort.header("total", "Totale", "px-3 py-2 text-right"),
-                            sort.header("status", "Stato", "px-3 py-2"),
-                            th(cls := "px-3 py-2"),
-                          ),
-                        ),
-                        tbody(page.flatMap(renderNote)),
+                    cls := "border-b border-slate-100 px-4 py-2 md:hidden",
+                    sort.picker(
+                      List(
+                        "date" -> "Data",
+                        "number" -> "Numero",
+                        "supplier" -> "Fornitore",
+                        "lines" -> "Righe",
+                        "total" -> "Totale",
+                        "status" -> "Stato",
                       ),
                     ),
-                  )
-                },
-              ),
-          )
-        },
+                  ),
+                  pager.view(shown) { page =>
+                    div(
+                      // Mobile: stacked cards. Desktop (md+): the table.
+                      child <-- desktop.map { onDesktop =>
+                        if !onDesktop then div(cls := "divide-y divide-slate-100 md:hidden", page.map(renderNoteCard))
+                        else
+                          div(
+                            cls := "hidden overflow-x-auto md:block",
+                            table(
+                              cls := "w-full text-sm",
+                              thead(
+                                cls := "border-b border-slate-200 bg-slate-50 text-left text-xs uppercase tracking-wide text-slate-500",
+                                tr(
+                                  th(cls := "w-8 px-2 py-2"),
+                                  sort.header("date", "Data", "px-3 py-2"),
+                                  sort.header("number", "Numero", "px-3 py-2"),
+                                  sort.header("supplier", "Fornitore", "px-3 py-2"),
+                                  sort.header("lines", "Righe", "px-3 py-2 text-right"),
+                                  sort.header("total", "Totale", "px-3 py-2 text-right"),
+                                  sort.header("status", "Stato", "px-3 py-2"),
+                                  th(cls := "px-3 py-2"),
+                                ),
+                              ),
+                              tbody(page.flatMap(renderNote)),
+                            ),
+                          )
+                      },
+                    )
+                  },
+                )
+            },
+          ),
       )
+    end notesTable
 
     /** True once a reload of the list shows the note being edited as cancelled (never for a new note). */
     def cancelledMeanwhile(target: Target): Signal[Boolean] = target match
@@ -378,7 +408,7 @@ object DeliveryNotesTab:
         view.listMods,
         range.combineWith(supplierFilter.signal) --> {
           case (Right((start, end)), supplier) =>
-            applied.set((start, end, Try(UUID.fromString(supplier).nn).toOption)); pager.reset()
+            applied.set((start, end, Uuids.parse(supplier))); pager.reset()
           case (Left(_), _) => ()
         },
         toolbar,

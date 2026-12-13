@@ -21,16 +21,19 @@ import org.scalajs.dom
  */
 object MaterialsEditor:
 
-  /** The active warehouse materials, loaded when the returned signal is first observed. */
-  def activeMaterials(): Signal[Option[ApiClient.Result[List[MaterialResponse]]]] =
+  /**
+   * The active warehouse materials, shared by every editor on screen: loaded while at least one of them is mounted and refreshed on
+   * [[AppBus.warehouseTicks]], so a page with several manufacturings fetches and decodes the (large) list once per tick, not once per editor.
+   */
+  private lazy val sharedActiveMaterials: Signal[Option[ApiClient.Result[List[MaterialResponse]]]] =
     loadable(AppBus.warehouseTicks)(() => ApiClient.listMaterials(false))
+
+  /** The active warehouse materials, loaded while the returned signal is observed (see [[sharedActiveMaterials]]). */
+  def activeMaterials(): Signal[Option[ApiClient.Result[List[MaterialResponse]]]] = sharedActiveMaterials
 
   /** The context of a new manufacturing: the loaded materials (none while loading or after a failure). */
   private def contextOf(materials: Signal[Option[ApiClient.Result[List[MaterialResponse]]]]): Signal[Context] =
-    materials.map {
-      case Some(Right(list)) => Context.of(list, Nil)
-      case _ => Context.empty
-    }
+    materials.loadedOr(Context.empty)(Context.of(_, Nil))
 
   /** A loading hint or the error of the material list; nothing once loaded. */
   def materialsStatus(materials: Signal[Option[ApiClient.Result[List[MaterialResponse]]]]): Modifier[HtmlElement] =
@@ -104,7 +107,7 @@ object MaterialsEditor:
       val preview = withContext.map(MaterialDrafts.pricePreview)
       val selected = withContext.map(MaterialDrafts.materialOf)
       val rowWarning =
-        rowSignal.map(_.materialId.trim.nn).combineWith(warnings).map((id, byMaterial) => byMaterial.find(_._1.toString == id).map(_._2))
+        rowSignal.map(row => Uuids.parse(row.materialId)).combineWith(warnings).map((id, byMaterial) => id.flatMap(byMaterial.get))
       div(
         cls := "grid grid-cols-1 gap-2 rounded-md border border-slate-200 bg-white p-2 sm:items-start",
         // Without price the editor sits in the narrow catalog form: the material gets a line of its own, quantity and "Rimuovi" go under it.
@@ -120,11 +123,7 @@ object MaterialsEditor:
             textInput(rowSignal.map(_.quantity), Observer[String](v => updateRow(key)(_.withQuantity(v))), "2,5").amend(inputMode := "decimal"),
             div(
               cls := "mt-1 text-xs text-slate-400",
-              child.text <-- withContext.map((row, ctx) =>
-                MaterialDrafts
-                  .materialOf(row, ctx)
-                  .fold("")(p => WarehouseFormats.unitLabel(p.unit) + (if MaterialDrafts.isPieces(p.unit) then " (interi)" else "")),
-              ),
+              child.text <-- selected.map(_.fold("")(p => WarehouseFormats.unitHint(p.unit))),
             ),
           ),
         ),
@@ -261,9 +260,6 @@ object MaterialsEditor:
 
   // ---- Existing manufacturing --------------------------------------------------------------------
 
-  private def quantityText(line: MaterialLineResponse): String =
-    line.unit.fold(WarehouseFormats.formatDecimal(line.quantity, 0, MaterialDrafts.quantityScale))(WarehouseFormats.formatQty(line.quantity, _))
-
   /** One read-only material line: code – description (with an "Archiviato" / "Non in magazzino" badge), quantity, frozen unit price, line cost. */
   def renderLine(line: MaterialLineResponse): HtmlElement =
     div(
@@ -278,7 +274,7 @@ object MaterialsEditor:
       ),
       div(
         cls := "flex shrink-0 items-baseline gap-3 tabular-nums",
-        span(cls := "text-slate-600", quantityText(line)),
+        span(cls := "text-slate-600", WarehouseFormats.formatQty(line.quantity, line.unit)),
         span(cls := "text-xs text-slate-400", s"× ${WarehouseFormats.formatUnitPrice(line.unitPrice)}"),
         span(cls := "font-medium text-slate-800", WarehouseFormats.formatEuro(line.lineCost)),
       ),

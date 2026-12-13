@@ -1,6 +1,7 @@
 package io.gitbub.nicolasfara.rstmanager.ui
 
 import scala.math.BigDecimal.RoundingMode
+import scala.util.Try
 
 /**
  * Pure (DOM-free) conversions between the warehouse decimal strings of the API and the Italian text shown and typed in the UI.
@@ -9,6 +10,12 @@ import scala.math.BigDecimal.RoundingMode
  * and decimals, no grouping. Arithmetic never goes through `Double`, so no value loses precision on the way.
  */
 object WarehouseFormats:
+
+  /** Decimals of a quantity on the API (thousandths of a unit). */
+  val quantityScale: Int = 3
+
+  /** Decimals of a unit price or cost on the API (ten-thousandths of a euro). */
+  val priceScale: Int = 4
 
   /** Unit of measure of a material, mirroring the backend wire names. `allowsFractions` is false for units counted whole (pieces, packs). */
   enum MeasureUnit(val wireName: String, val label: String, val shortLabel: String, val allowsFractions: Boolean) derives CanEqual:
@@ -29,6 +36,24 @@ object WarehouseFormats:
 
   /** Short Italian label of a unit wire name for tables (`"square_meters"` → `"m²"`); an unknown name is shown as is. */
   def unitShortLabel(wireName: String): String = MeasureUnit.fromWire(wireName).fold(wireName)(_.shortLabel)
+
+  /** True for a unit counted in whole pieces (pieces, packs); false for a fractional or unknown one. */
+  def countsWhole(wireName: String): Boolean = MeasureUnit.fromWire(wireName).exists(!_.allowsFractions)
+
+  /** The hint under a quantity input: the full unit label, with `" (interi)"` for a unit counted whole (`"Pezzi (interi)"`). */
+  def unitHint(wireName: String): String = unitLabel(wireName) + (if countsWhole(wireName) then " (interi)" else "")
+
+  /** True when a canonical decimal string has no fractional part (`"3.000"`). */
+  def isIntegral(canonical: String): Boolean = canonical.dropWhile(_ != '.').drop(1).forall(_ == '0')
+
+  /** A canonical decimal string read as a number, surrounding blanks ignored; `None` for any other text. */
+  def decimalOf(text: String): Option[BigDecimal] = Try(BigDecimal(text.trim.nn)).toOption
+
+  /** An amount rounded HALF_UP to the cent, as the canonical string the API uses (`8.333` → `"8.33"`). */
+  def cents(value: BigDecimal): String = value.setScale(2, RoundingMode.HALF_UP).bigDecimal.toPlainString.nn
+
+  /** A material or MPN code as the server stores and compares it: trimmed and upper case. */
+  def normalizedCode(code: String): String = code.trim.nn.toUpperCase.nn
 
   /** Longest text accepted by [[parseDecimal]], so a pasted blob is rejected instead of being turned into a huge number. */
   private val maxInputLength = 32
@@ -136,5 +161,9 @@ object WarehouseFormats:
   def formatUnitPrice(value: String): String = s"${formatDecimal(value, 2, 4)} €"
 
   /** A quantity with up to 3 decimals and the unit short label: `"2.500"`, `"linear_meters"` → `"2,5 m"`. */
-  def formatQty(value: String, unitWireName: String): String = s"${formatDecimal(value, 0, 3)} ${unitShortLabel(unitWireName)}"
+  def formatQty(value: String, unitWireName: String): String = s"${formatDecimal(value, 0, quantityScale)} ${unitShortLabel(unitWireName)}"
+
+  /** Variant of [[formatQty]] for a material whose unit may be unknown (e.g. no longer in the warehouse): then the bare number (`"2,5"`). */
+  def formatQty(value: String, unitWireName: Option[String]): String =
+    unitWireName.fold(formatDecimal(value, 0, quantityScale))(formatQty(value, _))
 end WarehouseFormats

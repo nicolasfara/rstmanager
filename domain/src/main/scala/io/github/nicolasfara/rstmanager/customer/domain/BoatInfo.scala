@@ -1,5 +1,7 @@
 package io.github.nicolasfara.rstmanager.customer.domain
 
+import io.github.nicolasfara.rstmanager.TextInput
+
 /**
  * Optional boat details attached to a customer record.
  *
@@ -25,6 +27,4 @@ object BoatInfo:
 
   /** Builds `BoatInfo` from raw optional values, discarding blank strings. */
   def createBoatInfo(model: Option[String], name: Option[String], berth: Option[String], port: Option[String]): BoatInfo =
-    BoatInfo(normalized(model), normalized(name), normalized(berth), normalized(port))
-
-  private def normalized(value: Option[String]): Option[String] = value.map(_.trim.nn).filter(_.nonEmpty)
+    BoatInfo(TextInput.normalized(model), TextInput.normalized(name), TextInput.normalized(berth), TextInput.normalized(port))

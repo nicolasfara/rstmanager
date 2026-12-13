@@ -2,6 +2,7 @@ package io.github.nicolasfara.rstmanager.warehouse.domain.material
 
 import java.util.Locale
 
+import io.github.nicolasfara.rstmanager.TextInput
 import io.github.nicolasfara.rstmanager.warehouse.domain.{ UnitOfMeasure, UnitPrice }
 import io.github.nicolasfara.rstmanager.warehouse.domain.supplier.SupplierId
 
@@ -43,7 +44,7 @@ object Mpn:
     (
       MaterialInfo.normalizedCode(code).refineValidatedNec[MpnCode],
       Validated.validNec(supplierId),
-      Validated.validNec(MaterialInfo.normalized(description)),
+      Validated.validNec(TextInput.normalized(description)),
       Validated.validNec(expectedUnitCost),
     ).mapN(Mpn.apply)
 
@@ -104,16 +105,15 @@ object MaterialInfo:
     (
       Validated.validNec(id),
       normalizedCode(internalCode).refineValidatedNec[MaterialCode],
-      description.trim.nn.refineValidatedNec[MaterialDescription],
-      Validated.validNec(normalized(materialType)),
-      Validated.validNec(normalized(notes)),
+      TextInput.trimmed(description).refineValidatedNec[MaterialDescription],
+      Validated.validNec(TextInput.normalized(materialType)),
+      Validated.validNec(TextInput.normalized(notes)),
       Validated.validNec(unit),
       Validated.validNec(customerPrice),
       Validated.validNec(mpns),
     ).mapN(MaterialInfo.apply)
 
   /** A code as stored: no surrounding blanks, upper case. */
-  def normalizedCode(raw: String): String = raw.trim.nn.toUpperCase(Locale.ROOT).nn
+  def normalizedCode(raw: String): String = TextInput.trimmed(raw).toUpperCase(Locale.ROOT).nn
 
-  private[material] def normalized(value: Option[String]): Option[String] = value.map(_.trim.nn).filter(_.nonEmpty)
 end MaterialInfo

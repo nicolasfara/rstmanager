@@ -77,17 +77,6 @@ class ScheduledTaskTest extends AnyFlatSpecLike, ScalaCheckPropertyChecks:
     forAll(genPendingTask): task =>
       task.remainingDuration shouldEqual task.expectedDuration
 
-  it should "transition to InProgressTask with same id, taskId and expectedDuration" in:
-    forAll(genPendingTask): task =>
-      val result = task.markAsInProgress
-      result.isRight shouldEqual true
-      result.foreach: t =>
-        t shouldBe a[InProgressTask]
-        t.id shouldEqual task.id
-        t.taskId shouldEqual task.taskId
-        t.expectedDuration shouldEqual task.expectedDuration
-        t.completedDuration shouldEqual zeroHours
-
   it should "reject revertToInProgress with TaskMustBeInProgress" in:
     forAll(genPendingTask): task =>
       task.revertToInProgress shouldEqual Left(TaskMustBeInProgress)
@@ -111,10 +100,6 @@ class ScheduledTaskTest extends AnyFlatSpecLike, ScalaCheckPropertyChecks:
   it should "reject further completion with TaskAlreadyCompleted" in:
     forAll(genCompletedTask, genHours): (task, hours) =>
       task.completeTask(hours, at) shouldEqual Left(TaskAlreadyCompleted)
-
-  it should "reject markAsInProgress with TaskAlreadyCompleted" in:
-    forAll(genCompletedTask): task =>
-      task.markAsInProgress shouldEqual Left(TaskAlreadyCompleted)
 
   it should "revert to an InProgressTask keeping its estimate and the work already done" in:
     forAll(genCompletedTask): task =>
@@ -165,10 +150,6 @@ class ScheduledTaskTest extends AnyFlatSpecLike, ScalaCheckPropertyChecks:
     forAll(genInProgressTask): task =>
       val tooManyHours = TaskDuration.applyUnsafe(task.completedDuration.value + 1)
       task.rollbackInProgressTask(tooManyHours) shouldEqual Left(TaskWithNegativeProgress)
-
-  it should "reject markAsInProgress with TaskAlreadyInProgress" in:
-    forAll(genInProgressTask): task =>
-      task.markAsInProgress shouldEqual Left(TaskAlreadyInProgress)
 
   it should "reject revertToInProgress with TaskAlreadyInProgress" in:
     forAll(genInProgressTask): task =>

@@ -6,13 +6,13 @@ import java.util.UUID
 import io.github.nicolasfara.rstmanager.customer.domain.CustomerId
 import io.github.nicolasfara.rstmanager.hr.domain.Employee
 import io.github.nicolasfara.rstmanager.hr.domain.calendar.CompanyCalendar
-import io.github.nicolasfara.rstmanager.work.domain.manufacturing.{ Manufacturing, ManufacturingCode, ManufacturingDependencies }
+import io.github.nicolasfara.rstmanager.work.domain.manufacturing.{ Manufacturing, ManufacturingDependencies }
 import io.github.nicolasfara.rstmanager.work.domain.manufacturing.scheduled.{
   ScheduledManufacturing,
   ScheduledManufacturingId,
   ScheduledManufacturingInfo,
 }
-import io.github.nicolasfara.rstmanager.work.domain.order.{ Order, OrderData, OrderId, OrderNumber, OrderPriority }
+import io.github.nicolasfara.rstmanager.work.domain.order.{ Order, OrderData, OrderId, OrderPriority }
 import io.github.nicolasfara.rstmanager.work.domain.order.Order.InProgressOrder
 import io.github.nicolasfara.rstmanager.work.domain.task.{ Task, TaskDuration, TaskId }
 import io.github.nicolasfara.rstmanager.work.domain.task.scheduled.{ ScheduledTask, ScheduledTaskId }
@@ -90,11 +90,11 @@ object OrderSimulationService:
       PlanningRequest(PlanningRequestId(syntheticId("request")), now, PlanningTrigger.DailyPlanning, now, openOrderIds :+ simulatedOrderId)
 
     val outcome = SchedulingService.computeSchedule(request, openOrders :+ simulatedOrder, employees, calendar)
-    outcome.unplannedOrders.find(_.orderId.equals(simulatedOrderId)) match
+    outcome.unplannedOrders.find(_.orderId == simulatedOrderId) match
       case Some(unplanned) =>
         SimulationResult(totalMinutes, None, None, unplanned.blockedTasks.toList.map(_.reason))
       case None =>
-        val days = outcome.slices.filter(_.orderId.equals(simulatedOrderId)).map(_.day)
+        val days = outcome.slices.filter(_.orderId == simulatedOrderId).map(_.day)
         val completion = days.maxByOption(_.getMillis)
         SimulationResult(
           totalMinutes,
@@ -121,7 +121,7 @@ object OrderSimulationService:
     InProgressOrder(
       OrderData(
         OrderId(syntheticId("order")),
-        "SIMULAZIONE".refineUnsafe[OrderNumber],
+        "SIMULAZIONE",
         CustomerId(syntheticId("customer")),
         now,
         deadline,
@@ -135,7 +135,7 @@ object OrderSimulationService:
     ScheduledManufacturing.NotStartedManufacturing(
       ScheduledManufacturingInfo(
         ScheduledManufacturingId(syntheticId("manufacturing/0")),
-        "SIM".refineUnsafe[ManufacturingCode],
+        "SIM",
         deadline,
         NonEmptyList.one(PendingTask(ScheduledTaskId(syntheticId("task/0/0")), TaskId(syntheticId("task-template")), duration)),
         ManufacturingDependencies(),

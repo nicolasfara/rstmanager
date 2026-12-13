@@ -145,6 +145,8 @@ object WarehouseReports:
   /** The flows from `from` to `to` (inclusive), in the weeks or months covering the period; empty when `from` is after `to`. */
   def flows(materials: List[ReportedMaterial], from: LocalDate, to: LocalDate, granularity: FlowGranularity): FlowReport =
     val items = flowItems(materials, from, to)
+    // Every item is within the report, so the items of a bucket are the ones whose day falls in the week or month it starts.
+    val itemsByBucket = items.groupBy(item => granularity.start(item.on))
     val buckets =
       if from.isAfter(to) then Nil
       else
@@ -160,7 +162,7 @@ object WarehouseReports:
               granularity.label(start),
               bucketFrom,
               bucketTo,
-              totalsOf(items.filter(item => !item.on.isBefore(bucketFrom) && !item.on.isAfter(bucketTo))),
+              totalsOf(itemsByBucket.getOrElse(start, Nil)),
             )
           }
           .toList

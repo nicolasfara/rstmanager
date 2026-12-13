@@ -98,11 +98,11 @@ object PlanningApiDtos:
             None,
             Some(
               InProgressPlanningDto(
-                slices.map(ScheduledTaskSliceDto.fromDomain),
-                delayedOrders.map(DelayedOrderDto.fromDomain),
-                delayedManufacturings.map(DelayedManufacturingDto.fromDomain),
-                unplannedOrders.map(UnplannedOrderDto.fromDomain),
-                warnings.map(PlanningWarningDto.fromDomain),
+                slices.toList.map(ScheduledTaskSliceDto.fromDomain),
+                delayedOrders.toList.map(DelayedOrderDto.fromDomain),
+                delayedManufacturings.toList.map(DelayedManufacturingDto.fromDomain),
+                unplannedOrders.toList.map(UnplannedOrderDto.fromDomain),
+                warnings.toList.map(PlanningWarningDto.fromDomain),
               ),
             ),
             Nil,

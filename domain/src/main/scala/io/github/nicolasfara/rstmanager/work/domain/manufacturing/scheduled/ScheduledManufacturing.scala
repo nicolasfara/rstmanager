@@ -290,9 +290,11 @@ enum ScheduledManufacturing(val info: ScheduledManufacturingInfo) derives CanEqu
     case InProgressManufacturing(info, startedAt) => InProgressManufacturing(info.copy(tasks = tasks, dependencies = deps), startedAt)
     case PausedManufacturing(info, reason, startedAt, pausedAt) =>
       PausedManufacturing(info.copy(tasks = tasks, dependencies = deps), reason, startedAt, pausedAt)
-    case CompletedManufacturing(info, startedAt, _) =>
-      // Allow updates when reverting tasks - transition back to InProgressManufacturing
-      InProgressManufacturing(info.copy(tasks = tasks, dependencies = deps), startedAt)
+    case CompletedManufacturing(info, startedAt, completedAt) =>
+      // A completed manufacturing stays completed, with its original completion instant, while every task is still completed (an estimate corrected
+      // after the fact, a task removed); an open task (a reverted or added one) reopens it.
+      val updated = info.copy(tasks = tasks, dependencies = deps)
+      if tasks.forall(_.isCompleted) then CompletedManufacturing(updated, startedAt, completedAt) else InProgressManufacturing(updated, startedAt)
 end ScheduledManufacturing
 
 object ScheduledManufacturing:

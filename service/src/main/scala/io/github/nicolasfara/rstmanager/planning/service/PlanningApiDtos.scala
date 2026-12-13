@@ -1,10 +1,16 @@
 package io.github.nicolasfara.rstmanager.planning.service
 
-import java.util.{ Locale, UUID }
+import java.util.UUID
 
 import io.github.nicolasfara.rstmanager.planning.*
 import io.github.nicolasfara.rstmanager.planning.events.PlanningEvent
 import io.github.nicolasfara.rstmanager.service.http.ApiError
+import io.github.nicolasfara.rstmanager.service.http.RequestParsing.{
+  formatDateTime as formatDate,
+  normalizeKind,
+  parseDateTime as parseDate,
+  required,
+}
 import io.github.nicolasfara.rstmanager.work.domain.manufacturing.scheduled.ScheduledManufacturingId
 import io.github.nicolasfara.rstmanager.work.domain.order.OrderId
 import io.github.nicolasfara.rstmanager.work.domain.task.scheduled.ScheduledTaskId
@@ -441,20 +447,6 @@ object PlanningApiDtos:
         case PlanningError.PlanningMustBeConcluded =>
           PlanningDomainErrorDto("planning_must_be_concluded", "The planning attempt was not concluded.")
   end PlanningDomainErrorDto
-
-  private def parseDate(value: String, path: String): ValidatedNec[String, DateTime] =
-    Either
-      .catchNonFatal(DateTime.parse(value))
-      .leftMap(_ => s"$path must be an ISO-8601 date-time.")
-      .toValidatedNec
-
-  private def required[A](value: Option[A], path: String): ValidatedNec[String, A] =
-    value.toValidNec(s"$path is required.")
-
-  private def normalizeKind(value: String): String =
-    value.trim.nn.toLowerCase(Locale.ROOT).nn.replace('-', '_').nn
-
-  private def formatDate(value: DateTime): String = value.toString
 
   /** Formats a duration given in total minutes as `H:MM` (e.g. 95 -> "1:35"). */
   private def formatDuration(minutes: Int): String =

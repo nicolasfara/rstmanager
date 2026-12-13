@@ -7,29 +7,33 @@ import io.github.nicolasfara.rstmanager.hr.domain.EmployeeService
 import io.github.nicolasfara.rstmanager.hr.domain.calendar.CompanyCalendarService
 import io.github.nicolasfara.rstmanager.hr.service.{ CompanyCalendarApp, EmployeeApp }
 import io.github.nicolasfara.rstmanager.planning.PlanningTrigger
+import io.github.nicolasfara.rstmanager.service.outbox.OutboxRelay
 import io.github.nicolasfara.rstmanager.warehouse.service.WarehouseConsumptionReconciler
-import io.github.nicolasfara.rstmanager.work.domain.order.OrderService
+import io.github.nicolasfara.rstmanager.work.domain.order.{ OrderId, OrderService }
 import io.github.nicolasfara.rstmanager.work.service.OrderApp
 
+import cats.data.NonEmptyList
 import cats.effect.{ IO, Resource }
 import cats.syntax.all.*
-import edomata.backend.{ OutboxConsumer, OutboxItem }
+import edomata.backend.OutboxItem
+import fs2.Stream
 import org.typelevel.log4cats.slf4j.Slf4jLogger
 
 /**
  * Bridges edomata outbox notifications from planning dependencies into planning recalculation commands, and order notifications into the warehouse
  * consumption reconciliation.
  *
- * An edomata `OutboxConsumer` reads the outbox of a backend and then marks every item it read as sent, so a backend can have one consumer only: a
- * second consumer on the orders would steal notifications from the first. The order notifications are therefore fanned out here to every reaction
- * (planning, then warehouse). Each reaction is isolated: a failure is logged and neither stops the other reactions nor ends the consumer fiber (the
- * item is still marked as sent; the daily consolidations recover what a failed reaction missed).
+ * Each outbox is relayed by an [[OutboxRelay]], a batch of pending notifications at a time, so the reactions coalesce: a batch of order notifications
+ * (a request sending several commands, changes piling up while a recalculation runs) recalculates the planning once and reconciles each order it
+ * names once. A relay reads its outbox and then marks what it read as sent, so a backend can have one relay only: the order notifications therefore
+ * go to every reaction from here (planning, then warehouse). Each reaction is isolated: a failure is logged and stops neither the other reactions nor
+ * the relay (the batch is still marked as sent; the daily consolidations recover what a failed reaction missed).
  */
 object PlanningDependencyConsumer:
   private val logger = Slf4jLogger.getLogger[IO]
 
-  /** A named reaction to an outbox item. */
-  type Handler[N] = (String, OutboxItem[N] => IO[Unit])
+  /** The pending notifications a relay hands over at once, in outbox order. */
+  type Batch[N] = NonEmptyList[OutboxItem[N]]
 
   def resource(
       orders: OrderApp.Store,
@@ -38,31 +42,47 @@ object PlanningDependencyConsumer:
       recalculator: PlanningRecalculator,
       warehouse: WarehouseConsumptionReconciler,
   ): Resource[IO, Unit] =
-    val orderStream = OutboxConsumer(orders.entity)(fanOut(orderHandlers(recalculator, warehouse)))
-    val employeeStream = OutboxConsumer(employees.entity)(fanOut(List(("planning", item => handleEmployeeNotification(recalculator, item)))))
-    val calendarStream = OutboxConsumer(calendar.entity)(fanOut(List(("planning", item => handleCalendarNotification(recalculator, item)))))
+    val backoff = OutboxRelay.defaultBackoff
+    val relays = List(
+      OutboxRelay("orders", orders.entity.outbox, orders.entity.updates.outbox, backoff)(orderReactions(recalculator, warehouse)),
+      OutboxRelay("employees", employees.entity.outbox, employees.entity.updates.outbox, backoff)(employeeReactions(recalculator)),
+      OutboxRelay("company-calendar", calendar.entity.outbox, calendar.entity.updates.outbox, backoff)(calendarReactions(recalculator)),
+    )
+    Stream.emits(relays).parJoinUnbounded.compile.drain.background.void
 
-    orderStream.merge(employeeStream).merge(calendarStream).compile.drain.background.void
-
-  /** The reactions to an order notification: the planning recalculation, then the warehouse consumption reconciliation of the order. */
-  private[service] def orderHandlers(
+  /**
+   * The reactions to a batch of order notifications: one planning recalculation for the whole batch, then the warehouse reconciliation of its orders.
+   */
+  private[service] def orderReactions(
       recalculator: PlanningRecalculator,
       warehouse: WarehouseConsumptionReconciler,
-  ): List[Handler[OrderService.Notification]] =
-    List(
-      ("planning", item => handleOrderNotification(recalculator, item)),
-      ("warehouse", item => handleWarehouseNotification(warehouse, item)),
-    )
+  ): Batch[OrderService.Notification] => IO[Unit] =
+    batch =>
+      isolated("planning", batch)(recalculator.recalculate(orderCause(batch.last)).void) >>
+        isolated("warehouse", batch)(warehouse.reconcileOrders(orderIds(batch)).void)
 
-  /** Runs every handler on the item, one after the other; a failing handler is logged and the next ones still run. Never fails. */
-  private[service] def fanOut[N](handlers: List[Handler[N]]): OutboxItem[N] => IO[Unit] =
-    item =>
-      handlers.traverse_ { (name, handler) =>
-        handler(item).attempt.flatMap {
-          case Right(()) => IO.unit
-          case Left(error) => logger.error(error)(s"The $name reaction to outbox item ${item.streamId}#${item.seqNr} failed; the consumer goes on.")
-        }
-      }
+  /** The reaction to a batch of employee notifications: one workforce recalculation. */
+  private[service] def employeeReactions(recalculator: PlanningRecalculator): Batch[EmployeeService.Notification] => IO[Unit] =
+    batch => isolated("planning", batch)(recalculator.recalculate(employeeCause(batch.last)).void)
+
+  /** The reaction to a batch of company calendar notifications: one workforce recalculation. */
+  private[service] def calendarReactions(recalculator: PlanningRecalculator): Batch[CompanyCalendarService.Notification] => IO[Unit] =
+    batch => isolated("planning", batch)(recalculator.recalculate(calendarCause(batch.last)).void)
+
+  /** The orders a batch of order notifications names, each once, in the order of their first notification. */
+  private[service] def orderIds(batch: Batch[OrderService.Notification]): List[OrderId] =
+    batch.toList
+      .map(_.data match
+        case OrderService.Notification.SchedulingRecalculationRequested(orderId) => orderId)
+      .distinct
+
+  /** Runs one reaction to `batch`; a failure is logged and never fails the relay. */
+  private[service] def isolated[N](name: String, batch: Batch[N])(reaction: IO[Unit]): IO[Unit] =
+    reaction.handleErrorWith { error =>
+      val items =
+        s"${batch.head.streamId}#${batch.head.seqNr}" + (if batch.tail.isEmpty then "" else s" … ${batch.last.streamId}#${batch.last.seqNr}")
+      logger.error(error)(s"The $name reaction to outbox items $items failed; the consumer goes on.")
+    }
 
   private[service] def orderCause(item: OutboxItem[OrderService.Notification]): PlanningRecalculationCause =
     item.data match
@@ -80,19 +100,7 @@ object PlanningDependencyConsumer:
       case CompanyCalendarService.Notification.CompanyCalendarChanged =>
         outboxCause("company-calendar", item, PlanningTrigger.WorkforceCapacityChanged)
 
-  private def handleOrderNotification(recalculator: PlanningRecalculator, item: OutboxItem[OrderService.Notification]): IO[Unit] =
-    recalculator.recalculate(orderCause(item)).void
-
-  private def handleWarehouseNotification(warehouse: WarehouseConsumptionReconciler, item: OutboxItem[OrderService.Notification]): IO[Unit] =
-    item.data match
-      case OrderService.Notification.SchedulingRecalculationRequested(orderId) => warehouse.reconcileOrder(orderId).void
-
-  private def handleEmployeeNotification(recalculator: PlanningRecalculator, item: OutboxItem[EmployeeService.Notification]): IO[Unit] =
-    recalculator.recalculate(employeeCause(item)).void
-
-  private def handleCalendarNotification(recalculator: PlanningRecalculator, item: OutboxItem[CompanyCalendarService.Notification]): IO[Unit] =
-    recalculator.recalculate(calendarCause(item)).void
-
+  /** The cause of the recalculation reacting to `item`, under a command id stable for the item: a retried batch is recalculated once. */
   private def outboxCause[N](namespace: String, item: OutboxItem[N], trigger: PlanningTrigger): PlanningRecalculationCause =
     val stableId = s"$namespace-${item.streamId}-${item.seqNr}"
     val requestId = UUID.nameUUIDFromBytes(stableId.getBytes(StandardCharsets.UTF_8)).nn

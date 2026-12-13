@@ -6,15 +6,16 @@ import java.util.UUID
 import io.github.nicolasfara.rstmanager.hr.domain.{ EmployeeId, EmployeeService }
 import io.github.nicolasfara.rstmanager.hr.domain.calendar.CompanyCalendarService
 import io.github.nicolasfara.rstmanager.planning.PlanningTrigger
+import io.github.nicolasfara.rstmanager.service.outbox.OutboxRelay
 import io.github.nicolasfara.rstmanager.warehouse.domain.material.{ MaterialError, MaterialId, MaterialRecord, MaterialService }
 import io.github.nicolasfara.rstmanager.warehouse.service.{ WarehouseConsumptionGateway, WarehouseConsumptionReconciler }
 import io.github.nicolasfara.rstmanager.work.domain.order.{ Order, OrderId, OrderService }
 
-import cats.data.NonEmptyChain
+import cats.data.{ NonEmptyChain, NonEmptyList }
 import cats.effect.{ IO, Ref }
 import cats.effect.unsafe.implicits.global
 import cats.syntax.all.*
-import edomata.backend.{ OutboxConsumer, OutboxItem, OutboxReader }
+import edomata.backend.{ OutboxItem, OutboxReader }
 import edomata.core.MessageMetadata
 import fs2.Stream
 import org.scalatest.flatspec.AnyFlatSpecLike
@@ -22,6 +23,7 @@ import org.scalatest.matchers.should.Matchers.*
 
 class PlanningDependencyConsumerTest extends AnyFlatSpecLike:
   private val orderId: OrderId = OrderId(UUID.fromString("00000000-0000-0000-0000-000000000021").nn)
+  private val otherOrderId: OrderId = OrderId(UUID.fromString("00000000-0000-0000-0000-000000000023").nn)
   private val employeeId: EmployeeId = EmployeeId(UUID.fromString("00000000-0000-0000-0000-000000000022").nn)
   private val time: OffsetDateTime = OffsetDateTime.parse("2026-06-15T10:15:30Z").nn
 
@@ -73,23 +75,24 @@ class PlanningDependencyConsumerTest extends AnyFlatSpecLike:
     cause.commandId shouldEqual Some("planning-recalc-company-calendar-company-calendar-3")
     cause.requestId should not be empty
 
-  private def orderItem(seqNr: Long): OutboxItem[OrderService.Notification] =
-    OutboxItem(seqNr, orderId.toString, time, OrderService.Notification.SchedulingRecalculationRequested(orderId), MessageMetadata("order-command"))
+  private def orderItem(seqNr: Long, id: OrderId): OutboxItem[OrderService.Notification] =
+    OutboxItem(seqNr, id.toString, time, OrderService.Notification.SchedulingRecalculationRequested(id), MessageMetadata("order-command"))
 
-  /** An outbox holding `items` once, recording what the consumer marks as sent. */
+  /** An outbox holding `items` once, recording what the relay marks as sent. */
   private final class FakeOutbox(items: List[OutboxItem[OrderService.Notification]], sent: Ref[IO, List[Long]])
       extends OutboxReader[IO, OrderService.Notification]:
     override def read: Stream[IO, OutboxItem[OrderService.Notification]] = Stream.emits(items)
     override def markAllAsSent(marked: NonEmptyChain[OutboxItem[OrderService.Notification]]): IO[Unit] =
       sent.update(_ ++ marked.toChain.toList.map(_.seqNr))
 
-  /** A recalculator recording the triggers it receives, failing on every one when `failing`. */
-  private final class RecordingRecalculator(seen: Ref[IO, List[PlanningTrigger]], failing: Boolean) extends PlanningRecalculator:
+  /** A recalculator recording the causes it receives, failing on every one when `failing`. */
+  private final class RecordingRecalculator(seen: Ref[IO, List[PlanningRecalculationCause]], failing: Boolean) extends PlanningRecalculator:
     override def recalculate(trigger: PlanningTrigger): IO[PlanningRecalculationResult] =
       recalculate(PlanningRecalculationCause.manual(trigger))
     override def recalculate(cause: PlanningRecalculationCause): IO[PlanningRecalculationResult] =
-      seen.update(_ :+ cause.trigger) >>
+      seen.update(_ :+ cause) >>
         (if failing then IO.raiseError(new RuntimeException("planning down")) else IO.pure(PlanningRecalculationResult.skipped))
+    override def serialized[A](attempt: IO[A]): IO[A] = attempt
 
   /** A warehouse gateway without orders or materials, recording the orders the reconciliation loads. */
   private final class RecordingGateway(loaded: Ref[IO, List[OrderId]]) extends WarehouseConsumptionGateway:
@@ -103,46 +106,52 @@ class PlanningDependencyConsumerTest extends AnyFlatSpecLike:
     ): IO[Either[MaterialError, Unit]] =
       IO.pure(Right(()))
 
-  it should "send an order notification both to the planning recalculation and to the warehouse reconciliation" in:
+  it should "react to a batch of order notifications with one recalculation, under the last item's cause, and one reconciliation of each order" in:
+    val items = List(orderItem(1L, orderId), orderItem(2L, otherOrderId), orderItem(3L, orderId))
     List(false, true).foreach { planningFails =>
-      val (triggers, loaded, sent) =
-        (Ref.of[IO, List[PlanningTrigger]](Nil), Ref.of[IO, List[OrderId]](Nil), Ref.of[IO, List[Long]](Nil)).tupled.unsafeRunSync()
+      val (causes, loaded, sent) =
+        (Ref.of[IO, List[PlanningRecalculationCause]](Nil), Ref.of[IO, List[OrderId]](Nil), Ref.of[IO, List[Long]](Nil)).tupled.unsafeRunSync()
       val reconciler = WarehouseConsumptionReconciler.make(RecordingGateway(loaded), IO.realTimeInstant).unsafeRunSync()
-      val handler =
-        PlanningDependencyConsumer.fanOut(PlanningDependencyConsumer.orderHandlers(RecordingRecalculator(triggers, planningFails), reconciler))
-      OutboxConsumer.from(FakeOutbox(List(orderItem(4L)), sent), Stream.empty)(handler).compile.drain.unsafeRunSync()
+      val reactions = PlanningDependencyConsumer.orderReactions(RecordingRecalculator(causes, planningFails), reconciler)
+      OutboxRelay("orders", FakeOutbox(items, sent), Stream.empty, OutboxRelay.defaultBackoff)(reactions).compile.drain.unsafeRunSync()
       withClue(s"planning fails: $planningFails") {
-        triggers.get.unsafeRunSync() shouldEqual List(PlanningTrigger.OrderChanged(orderId))
-        loaded.get.unsafeRunSync() shouldEqual List(orderId)
-        sent.get.unsafeRunSync() shouldEqual List(4L)
+        // A failing planning reaction stops neither the warehouse one nor the relay: the batch is still marked as sent.
+        causes.get.unsafeRunSync() shouldEqual List(PlanningDependencyConsumer.orderCause(orderItem(3L, orderId)))
+        loaded.get.unsafeRunSync() shouldEqual List(orderId, otherOrderId)
+        sent.get.unsafeRunSync() shouldEqual List(1L, 2L, 3L)
       }
     }
 
-  it should "fan every order notification out to planning and warehouse, a failing reaction stopping neither the other nor the consumer" in:
-    val items = List(orderItem(1L), orderItem(2L), orderItem(3L))
-    val (planning, warehouse, sent) =
-      (Ref.of[IO, List[Long]](Nil), Ref.of[IO, List[Long]](Nil), Ref.of[IO, List[Long]](Nil)).tupled.unsafeRunSync()
-    val handlers: List[PlanningDependencyConsumer.Handler[OrderService.Notification]] = List(
-      // Planning fails on the second item: the warehouse still sees it, and the third item is still consumed.
-      ("planning", item => if item.seqNr == 2L then IO.raiseError(new RuntimeException("planning down")) else planning.update(_ :+ item.seqNr)),
-      ("warehouse", item => warehouse.update(_ :+ item.seqNr)),
-    )
-    OutboxConsumer.from(FakeOutbox(items, sent), Stream.empty)(PlanningDependencyConsumer.fanOut(handlers)).compile.drain.unsafeRunSync()
-    planning.get.unsafeRunSync() shouldEqual List(1L, 3L)
-    warehouse.get.unsafeRunSync() shouldEqual List(1L, 2L, 3L)
-    sent.get.unsafeRunSync() shouldEqual List(1L, 2L, 3L)
+  it should "name each order of a batch once, in the order of its first notification" in:
+    val batch = NonEmptyList.of(orderItem(1L, otherOrderId), orderItem(2L, orderId), orderItem(3L, otherOrderId))
 
-  it should "keep running the warehouse reaction when it is the one that fails first" in:
-    val (planning, sent) = (Ref.of[IO, List[Long]](Nil), Ref.of[IO, List[Long]](Nil)).tupled.unsafeRunSync()
-    val handlers: List[PlanningDependencyConsumer.Handler[OrderService.Notification]] = List(
-      ("warehouse", _ => IO.raiseError(new RuntimeException("warehouse down"))),
-      ("planning", item => planning.update(_ :+ item.seqNr)),
-    )
-    OutboxConsumer
-      .from(FakeOutbox(List(orderItem(7L)), sent), Stream.empty)(PlanningDependencyConsumer.fanOut(handlers))
-      .compile
-      .drain
+    PlanningDependencyConsumer.orderIds(batch) shouldEqual List(otherOrderId, orderId)
+
+  it should "isolate a failing reaction" in:
+    val batch = NonEmptyList.one(orderItem(7L, orderId))
+
+    noException should be thrownBy
+      PlanningDependencyConsumer.isolated("warehouse", batch)(IO.raiseError(new RuntimeException("warehouse down"))).unsafeRunSync()
+
+  it should "recalculate once per batch of employee or calendar notifications, under the last item's cause" in:
+    val employees = NonEmptyList
+      .of(1L, 2L)
+      .map(seqNr =>
+        OutboxItem(seqNr, employeeId.toString, time, EmployeeService.Notification.EmployeeChanged(employeeId), MessageMetadata("employee-command")),
+      )
+    val calendar = NonEmptyList
+      .of(4L, 5L)
+      .map(seqNr =>
+        OutboxItem(seqNr, "company-calendar", time, CompanyCalendarService.Notification.CompanyCalendarChanged, MessageMetadata("calendar-command")),
+      )
+    val causes = Ref.of[IO, List[PlanningRecalculationCause]](Nil).unsafeRunSync()
+    val recalculator = RecordingRecalculator(causes, failing = false)
+
+    (PlanningDependencyConsumer.employeeReactions(recalculator)(employees) >> PlanningDependencyConsumer.calendarReactions(recalculator)(calendar))
       .unsafeRunSync()
-    planning.get.unsafeRunSync() shouldEqual List(7L)
-    sent.get.unsafeRunSync() shouldEqual List(7L)
+
+    causes.get.unsafeRunSync() shouldEqual List(
+      PlanningDependencyConsumer.employeeCause(employees.last),
+      PlanningDependencyConsumer.calendarCause(calendar.last),
+    )
 end PlanningDependencyConsumerTest

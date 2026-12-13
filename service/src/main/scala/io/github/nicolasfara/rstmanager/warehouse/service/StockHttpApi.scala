@@ -286,11 +286,11 @@ object StockHttpApi:
 
   def routes(store: MaterialApp.Store, suppliers: SupplierApp.Store, orders: OrderApp.Store, security: ApiSecurity): List[ServerEndpoint[Any, IO]] =
     List(
-      security.secure(recordPurchase, Role.Operator)((id, request) => recordLogic(store, suppliers)(id, request.toDomain)),
-      security.secure(recordUnload, Role.Operator)((id, request) => recordLogic(store, suppliers)(id, request.toDomain)),
-      security.secure(recordAdjustment, Role.Operator)((id, request) => recordLogic(store, suppliers)(id, request.toDomain)),
-      security.secure(voidMovement, Role.Admin)(voidLogic(store)),
-      security.secure(listMovements, Role.Viewer)(listLogic(store, suppliers, orders)),
+      security.secure(recordPurchase, Role.Operator, internal)((id, request) => recordLogic(store, suppliers)(id, request.toDomain)),
+      security.secure(recordUnload, Role.Operator, internal)((id, request) => recordLogic(store, suppliers)(id, request.toDomain)),
+      security.secure(recordAdjustment, Role.Operator, internal)((id, request) => recordLogic(store, suppliers)(id, request.toDomain)),
+      security.secure(voidMovement, Role.Admin, internal)(voidLogic(store)),
+      security.secure(listMovements, Role.Viewer, internal)(listLogic(store, suppliers, orders)),
     )
 
   private def recordLogic(store: MaterialApp.Store, suppliers: SupplierApp.Store)(
@@ -359,17 +359,14 @@ object StockHttpApi:
       listed.map(MovementResponse.fromDomain(_, ledger, suppliers, orders)),
     )
 
-  /** Runs `logic` on the material `id` (active or archived), or answers 404; unexpected failures become a 500. */
+  /** Runs `logic` on the material `id` (active or archived), or answers 404; unexpected failures are answered by the safety net (a 500). */
   private def withMaterial[R](store: MaterialApp.Store, id: UUID)(
       logic: MaterialApp.StoredMaterial => IO[Either[ApiFailure, R]],
   ): IO[Either[ApiFailure, R]] =
-    MaterialApp
-      .find(store, MaterialId(id))
-      .flatMap {
-        case Some(stored) => logic(stored)
-        case None => IO.pure(materialNotFound(id).asLeft)
-      }
-      .handleError(error => internal(error).asLeft)
+    MaterialApp.find(store, MaterialId(id)).flatMap {
+      case Some(stored) => logic(stored)
+      case None => IO.pure(materialNotFound(id).asLeft)
+    }
 
   private def parseReason(raw: String, name: String): ValidatedNec[String, String :| MovementReason] =
     field(name, raw.trim.nn.refineValidatedNec[MovementReason])

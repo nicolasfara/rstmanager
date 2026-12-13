@@ -143,7 +143,7 @@ object MaterialRequirementsHttpApi:
   def endpoints: List[AnyEndpoint] = List(requirements)
 
   def routes(orders: OrderApp.Store, materials: MaterialApp.Store, security: ApiSecurity): List[ServerEndpoint[Any, IO]] =
-    List(security.secure(requirements, Role.Viewer)(requirementsLogic(WarehouseConsumptionGateway.fromStores(orders, materials), today)))
+    List(security.secure(requirements, Role.Viewer, internal)(requirementsLogic(WarehouseConsumptionGateway.fromStores(orders, materials), today)))
 
   /**
    * The requirements of every order of the registry against every material, with the stock at the end of `today`.

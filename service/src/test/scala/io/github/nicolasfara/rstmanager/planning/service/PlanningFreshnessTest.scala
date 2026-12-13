@@ -72,4 +72,5 @@ class PlanningFreshnessTest extends AnyFlatSpecLike:
       recalculate(PlanningRecalculationCause.manual(trigger))
     override def recalculate(cause: PlanningRecalculationCause): IO[PlanningRecalculationResult] =
       seen.update(_ :+ cause).as(PlanningRecalculationResult.skipped)
+    override def serialized[A](attempt: IO[A]): IO[A] = attempt
 end PlanningFreshnessTest

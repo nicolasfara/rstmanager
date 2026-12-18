@@ -6,9 +6,14 @@ import io.github.iltotore.iron.cats.*
 import io.github.iltotore.iron.constraint.all.*
 import io.github.iltotore.iron.constraint.any.DescribedAs
 
-/** Validation rule for Italian fiscal codes. */
-type FiscalCodeRule =
-  DescribedAs[Match["[A-Z]{6}[0-9]{2}[A-Z][0-9]{2}[A-Z][0-9]{3}[A-Z]"], "The fiscal code must match the expected Italian format"]
+/**
+ * Validation rule for Italian fiscal codes. The digit positions also accept the letters `LMNPQRSTUV` that replace them in the codes reassigned for
+ * homocody ("omocodia"); widening the rule only accepts more, so every stored code still reads back.
+ */
+type FiscalCodeRule = DescribedAs[
+  Match["[A-Z]{6}[0-9LMNPQRSTUV]{2}[A-Z][0-9LMNPQRSTUV]{2}[A-Z][0-9LMNPQRSTUV]{3}[A-Z]"],
+  "The fiscal code must match the expected Italian format",
+]
 
 /** Fiscal code normalized as an uppercase refined string. */
 type FiscalCode = String :| FiscalCodeRule
@@ -21,7 +26,7 @@ type VatNumber = String :| VatNumberRule
 
 /** Validation rule for the fiscal identifier stored on a customer: fiscal code or VAT number. */
 type TaxCodeRule = DescribedAs[
-  Match["[A-Z]{6}[0-9]{2}[A-Z][0-9]{2}[A-Z][0-9]{3}[A-Z]|[0-9]{11}"],
+  Match["[A-Z]{6}[0-9LMNPQRSTUV]{2}[A-Z][0-9LMNPQRSTUV]{2}[A-Z][0-9LMNPQRSTUV]{3}[A-Z]|[0-9]{11}"],
   "The tax code must be an Italian fiscal code or an 11-digit VAT number",
 ]
 

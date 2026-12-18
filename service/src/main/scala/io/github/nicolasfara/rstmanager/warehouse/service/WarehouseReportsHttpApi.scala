@@ -252,10 +252,10 @@ object WarehouseReportsHttpApi:
       security: ApiSecurity,
   ): List[ServerEndpoint[Any, IO]] =
     List(
-      security.secure(state, Role.Viewer)(stateLogic(materials, suppliers)),
-      security.secure(exportXlsx, Role.Viewer)(exportLogic(materials, suppliers, orders)),
-      security.secure(flows, Role.Viewer)(flowsLogic(materials)),
-      security.secure(supplierSpend, Role.Viewer)(supplierSpendLogic(materials, suppliers)),
+      security.secure(state, Role.Viewer, internal)(stateLogic(materials, suppliers)),
+      security.secure(exportXlsx, Role.Viewer, internal)(exportLogic(materials, suppliers, orders)),
+      security.secure(flows, Role.Viewer, internal)(flowsLogic(materials)),
+      security.secure(supplierSpend, Role.Viewer, internal)(supplierSpendLogic(materials, suppliers)),
     )
 
   /** The day of a state or of an export: `at`, or `today` when absent; never after `today`. */
@@ -338,7 +338,7 @@ object WarehouseReportsHttpApi:
             .map(SupplierSpendReportResponse.fromDomain(spend, reported.map(material => material.record.info.id -> material).toMap, _))
         }
 
-  /** Runs `build` on every material, archived ones included; unexpected failures become a 500. */
+  /** Runs `build` on every material, archived ones included; unexpected failures are answered by the safety net (a 500). */
   private def report[R](materials: MaterialApp.Store)(build: List[ReportedMaterial] => IO[R]): IO[Either[ApiFailure, R]] =
-    MaterialApp.listAll(materials).flatMap(stored => build(stored.map(_.reported))).attempt.map(_.leftMap(internal))
+    MaterialApp.listAll(materials).flatMap(stored => build(stored.map(_.reported))).map(_.asRight)
 end WarehouseReportsHttpApi

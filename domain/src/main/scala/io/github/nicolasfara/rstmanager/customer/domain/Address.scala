@@ -1,5 +1,7 @@
 package io.github.nicolasfara.rstmanager.customer.domain
 
+import io.github.nicolasfara.rstmanager.TextInput
+
 import cats.data.ValidatedNec
 import cats.syntax.all.*
 import io.github.iltotore.iron.*
@@ -38,17 +40,9 @@ final case class Address(
     postalCode: Option[String :| PostalCode],
     country: Option[String :| Country],
 ) derives CanEqual:
-  /** Returns a copy with a different street value. */
-  def updateStreet(street: Option[String :| Street]): Address = this.focus(_.street).replace(street)
-
-  /** Returns a copy with a different city value. */
-  def updateCity(city: Option[String :| City]): Address = this.focus(_.city).replace(city)
 
   /** Returns a copy with a different postal code. */
   def updatePostalCode(postalCode: Option[String :| PostalCode]): Address = this.focus(_.postalCode).replace(postalCode)
-
-  /** Returns a copy with a different country value. */
-  def updateCountry(country: Option[String :| Country]): Address = this.focus(_.country).replace(country)
 
 object Address:
   /** Address with every field unset. */
@@ -73,11 +67,10 @@ object Address:
       country: Option[String],
   ): ValidatedNec[String, Address] =
     (
-      normalized(street).traverse(_.refineValidatedNec[Street]),
-      normalized(city).traverse(_.refineValidatedNec[City]),
-      normalized(postalCode).traverse(_.refineValidatedNec[PostalCode]),
-      normalized(country).traverse(_.refineValidatedNec[Country]),
+      TextInput.normalized(street).traverse(_.refineValidatedNec[Street]),
+      TextInput.normalized(city).traverse(_.refineValidatedNec[City]),
+      TextInput.normalized(postalCode).traverse(_.refineValidatedNec[PostalCode]),
+      TextInput.normalized(country).traverse(_.refineValidatedNec[Country]),
     ).mapN(Address.apply)
 
-  private def normalized(value: Option[String]): Option[String] = value.map(_.trim.nn).filter(_.nonEmpty)
 end Address

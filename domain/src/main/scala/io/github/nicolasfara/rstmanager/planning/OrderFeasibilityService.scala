@@ -27,7 +27,7 @@ object OrderFeasibilityService:
   val candidateId: OrderId = OrderId(OrderSimulationService.syntheticId("feasibility/order"))
 
   /** Number of the candidate order, which gets its real one only when it is created. */
-  val candidateNumber: String :| OrderNumber = "NUOVO".assume[OrderNumber]
+  val candidateNumber: String :| OrderNumber = "NUOVO"
 
   /**
    * An existing order that would be late only because the candidate is inserted.
@@ -92,7 +92,7 @@ object OrderFeasibilityService:
       candidate: InProgressOrder,
       maxSearchSteps: Int,
   ): FeasibilityResult =
-    val open = openOrders.collect { case order: InProgressOrder if !order.data.id.equals(candidate.data.id) => order }
+    val open = openOrders.collect { case order: InProgressOrder if order.data.id != candidate.data.id => order }
     val runner = Runner(now, open, employees, calendar)
     val evaluation = runner.evaluate(candidate)
     val result = evaluation.toResult(None)
@@ -201,8 +201,8 @@ object OrderFeasibilityService:
     def evaluate(candidate: InProgressOrder): Evaluation =
       val candidateId = candidate.data.id
       val outcome = run(Some(candidate))
-      val completion = outcome.slices.filter(_.orderId.equals(candidateId)).map(_.day).maxByOption(_.getMillis)
-      outcome.unplannedOrders.find(_.orderId.equals(candidateId)) match
+      val completion = outcome.slices.filter(_.orderId == candidateId).map(_.day).maxByOption(_.getMillis)
+      outcome.unplannedOrders.find(_.orderId == candidateId) match
         case Some(unplanned) => Evaluation(None, false, Nil, inducedDelays(outcome, candidateId), unplanned.blockedTasks.toList.map(_.reason))
         case None =>
           // Work already fully done plans no slice: deliverable right away.
@@ -229,7 +229,7 @@ object OrderFeasibilityService:
 
     private def lateManufacturings(outcome: SchedulingOutcome, candidate: InProgressOrder): List[LateManufacturing] =
       val byId = candidate.data.setOfManufacturing.toList.map(manufacturing => manufacturing.info.id -> manufacturing.info).toMap
-      outcome.delayedManufacturings.filter(_.orderId.equals(candidate.data.id)).flatMap { delay =>
+      outcome.delayedManufacturings.filter(_.orderId == candidate.data.id).flatMap { delay =>
         byId.get(delay.manufacturingId).map { info =>
           LateManufacturing(info.id, info.code, delay.expectedCompletionDate, delay.computedCompletionDate)
         }
@@ -241,7 +241,7 @@ object OrderFeasibilityService:
       val affected = late ++ unplanned
       open.flatMap { order =>
         val id = order.data.id
-        if id.equals(candidateId) || baselineLate.contains(id) then None
+        if id == candidateId || baselineLate.contains(id) then None
         else affected.get(id).map(InducedDelay(id, order.data.number, order.promisedDeliveryDate, _))
       }
   end Runner

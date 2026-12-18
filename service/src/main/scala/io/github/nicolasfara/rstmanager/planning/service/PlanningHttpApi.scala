@@ -19,6 +19,7 @@ import io.github.nicolasfara.rstmanager.work.service.OrderDtos.{ MaterialCatalog
 import cats.data.{ NonEmptyChain, NonEmptyList }
 import cats.effect.IO
 import cats.syntax.all.*
+import com.github.nscala_time.time.Imports.DateTime
 import sttp.model.StatusCode
 import sttp.tapir.*
 import sttp.tapir.json.circe.*
@@ -72,6 +73,7 @@ object PlanningRoutes:
   def serverEndpoints(
       backend: PlanningApp.PlanningBackend,
       gateway: PlanningEntityGateway,
+      recalculator: PlanningRecalculator,
       freshness: PlanningFreshnessGuard,
       clock: PlanningClock,
       manufacturings: ManufacturingApp.Store,
@@ -80,7 +82,7 @@ object PlanningRoutes:
       security: ApiSecurity,
   ): List[ServerEndpoint[Any, IO]] = List(
     PlanningEndpoints.health.serverLogicSuccess[IO](_ => IO.pure(HealthResponse("ok", "rstmanager-planning", "/docs"))),
-    security.secure(PlanningEndpoints.createPlanningAttempt, Role.Operator)(createPlanningAttempt(backend, gateway, clock)),
+    security.secure(PlanningEndpoints.createPlanningAttempt, Role.Operator)(createPlanningAttempt(backend, gateway, recalculator, clock)),
     // A plan computed on a previous day is re-anchored to today before it is shown (at most one daily attempt per day).
     security.secure(PlanningEndpoints.currentPlanningAttempt, Role.Viewer)(_ =>
       freshness.ensureFresh("board read") >> currentPlanningAttempt(backend),
@@ -92,31 +94,36 @@ object PlanningRoutes:
   private def createPlanningAttempt(
       backend: PlanningApp.PlanningBackend,
       gateway: PlanningEntityGateway,
+      recalculator: PlanningRecalculator,
       clock: PlanningClock,
   )(request: PlanningAttemptRequest): IO[Either[ApiFailure, PlanningAttemptResponse]] =
     for
       now <- clock.now
-      requestId <- IO(UUID.randomUUID().nn)
+      requestId <- IO.randomUUID
       response <- request.toDomain(now, requestId).toEither match
         case Left(errors) => IO.pure(validationFailure(errors).asLeft)
-        case Right(input) => dispatchPlanningCommand(backend, gateway, input)
+        case Right(input) => dispatchPlanningCommand(backend, gateway, recalculator, now, input)
     yield response
 
+  /** Computes the attempt in the turn of the recalculations (see [[PlanningRecalculator.serialized]]), so it never races one of them. */
   private def dispatchPlanningCommand(
       backend: PlanningApp.PlanningBackend,
       gateway: PlanningEntityGateway,
+      recalculator: PlanningRecalculator,
+      now: DateTime,
       input: PlanningAttemptInput,
   ): IO[Either[ApiFailure, PlanningAttemptResponse]] =
-    gateway.snapshot(input.orderIds, input.employeeIds).flatMap {
-      case Left(error) => IO.pure(entityLoadFailure(error).asLeft)
-      case Right(snapshot) =>
-        val planningRequest = input.toPlanningRequest(snapshot.orders.map(_.data.id))
-        PlanningApp.computePlan(backend, planningRequest, snapshot.orders, snapshot.employees, snapshot.calendar).attempt.flatMap {
-          case Left(error) => IO.pure(unexpectedFailure(error).asLeft)
-          case Right(Left(errors)) => IO.pure(commandRejected(errors).asLeft)
-          case Right(Right(commandId)) => currentPlanningAttempt(backend).map(_.map(PlanningAttemptResponse(commandId, _)))
-        }
-    }
+    recalculator.serialized(
+      gateway.snapshot(input.orderIds, input.employeeIds).flatMap {
+        case Left(error) => IO.pure(entityLoadFailure(error).asLeft)
+        case Right(snapshot) =>
+          val planningRequest = input.toPlanningRequest(snapshot.orders.map(_.data.id))
+          PlanningApp.computePlan(backend, now, planningRequest, snapshot.orders, snapshot.employees, snapshot.calendar).flatMap {
+            case Left(errors) => IO.pure(commandRejected(errors).asLeft)
+            case Right(commandId) => currentPlanningAttempt(backend).map(_.map(PlanningAttemptResponse(commandId, _)))
+          }
+      },
+    )
 
   private def simulateOrder(
       gateway: PlanningEntityGateway,
@@ -138,26 +145,42 @@ object PlanningRoutes:
         }
     }
 
-  /** Plans the order of the request with the open ones, as if it were created now; the material catalog is only needed to read the request. */
+  /**
+   * Plans the order of the request with the open ones, as if it were created now; the material catalog is only needed to read the request. The
+   * candidate's manufacturing ids are drawn here, as the reading of the request needs them.
+   */
   private def checkOrder(
       gateway: PlanningEntityGateway,
       clock: PlanningClock,
       materials: MaterialApp.Store,
   )(request: OrderRequest): IO[Either[ApiFailure, OrderFeasibilityResponse]] =
-    MaterialApp.findMany(materials, request.materialIds).flatMap { found =>
-      request.toDomain(OrderFeasibilityService.candidateId.value, OrderFeasibilityService.candidateNumber, MaterialCatalog(found)).toEither match
-        case Left(errors) => IO.pure(ApiError.validation(errors).asLeft)
-        case Right((data, deadline)) =>
-          gateway.snapshot(None, None).flatMap {
-            case Left(error) => IO.pure(entityLoadFailure(error).asLeft)
-            case Right(snapshot) =>
-              clock.now.map { now =>
-                val candidate: InProgressOrder = InProgressOrder(data, deadline)
-                val result = OrderFeasibilityService.check(now, snapshot.orders, snapshot.employees, snapshot.calendar, candidate)
-                OrderFeasibilityResponse.fromDomain(deadline, result).asRight
-              }
-          }
-    }
+    MaterialApp
+      .findMany(materials, request.materialIds)
+      .flatMap(found =>
+        IO(
+          request
+            .toDomain(
+              OrderFeasibilityService.candidateId.value,
+              OrderFeasibilityService.candidateNumber,
+              () => UUID.randomUUID().nn,
+              MaterialCatalog(found),
+            ),
+        ),
+      )
+      .flatMap { checked =>
+        checked.toEither match
+          case Left(errors) => IO.pure(ApiError.validation(errors).asLeft)
+          case Right((data, deadline)) =>
+            gateway.snapshot(None, None).flatMap {
+              case Left(error) => IO.pure(entityLoadFailure(error).asLeft)
+              case Right(snapshot) =>
+                clock.now.map { now =>
+                  val candidate: InProgressOrder = InProgressOrder(data, deadline)
+                  val result = OrderFeasibilityService.check(now, snapshot.orders, snapshot.employees, snapshot.calendar, candidate)
+                  OrderFeasibilityResponse.fromDomain(deadline, result).asRight
+                }
+            }
+      }
 
   /** Turns the request into a simulation demand, enforcing that exactly one of the two input modes is used. */
   private def resolveDemand(
@@ -168,8 +191,11 @@ object PlanningRoutes:
     (request.totalMinutes, request.manufacturingIds) match
       case (Some(minutes), None) =>
         IO.pure(
-          if minutes < 1 then validationFailure(NonEmptyChain.one("totalMinutes must be at least 1.")).asLeft
-          else SimulationDemand.TotalDuration(TaskDuration.applyUnsafe(minutes)).asRight,
+          TaskDuration
+            .option(minutes)
+            .filter(_ => minutes >= 1)
+            .toRight(validationFailure(NonEmptyChain.one("totalMinutes must be at least 1.")))
+            .map(SimulationDemand.TotalDuration(_)),
         )
       case (None, Some(ids)) =>
         NonEmptyList.fromList(ids) match
@@ -184,48 +210,31 @@ object PlanningRoutes:
       tasks: TaskApp.Store,
       ids: NonEmptyList[UUID],
   ): IO[Either[ApiFailure, SimulationDemand]] =
-    ManufacturingApp
-      .getMany(manufacturings, ids.toList.map(ManufacturingId(_)))
-      .map(found => ids.map(id => id -> found.get(ManufacturingId(id))))
-      .flatMap { loaded =>
-        val missing = loaded.toList.collect { case (id, None) => id }.distinct
-        if missing.nonEmpty then
+    ManufacturingApp.getMany(manufacturings, ids.toList.map(ManufacturingId(_))).flatMap { found =>
+      ids.traverse(id => found.get(ManufacturingId(id))) match
+        case None =>
+          val missing = ids.toList.filterNot(id => found.contains(ManufacturingId(id))).distinct
           IO.pure(
             (StatusCode.UnprocessableEntity ->
               ApiError("unknown-manufacturings", "Some referenced catalog manufacturings do not exist.", missing.map(_.toString))).asLeft,
           )
-        else
-          val templates = loaded.map { case (_, template) => template }.toList.flatten
-          TaskApp
-            .getMany(tasks, templates.flatMap(_.taskIds.toList))
-            .map(found => templates.map(template => template -> template.taskIds.map(taskId => taskId -> found.get(taskId))))
-            .map { resolved =>
-              val missingTasks = resolved.flatMap { case (_, taskList) => taskList.toList }.collect { case (id, None) => id }.distinct
-              if missingTasks.nonEmpty then
+        case Some(templates) =>
+          TaskApp.getMany(tasks, templates.toList.flatMap(_.taskIds.toList)).map { catalog =>
+            templates.traverse(template => template.taskIds.traverse(catalog.get).map(template -> _)) match
+              case Some(selection) => SimulationDemand.FromManufacturings(selection).asRight
+              case None =>
+                val missingTasks = templates.toList.flatMap(_.taskIds.toList).filterNot(catalog.contains).distinct
                 (StatusCode.UnprocessableEntity ->
                   ApiError(
                     "unknown-tasks",
                     "Some catalog tasks referenced by the selected manufacturings do not exist.",
                     missingTasks.map(_.toString),
                   )).asLeft
-              else
-                val selection = resolved.map { case (template, taskList) =>
-                  template -> taskList.map { case (_, task) => task.getOrElse(sys.error("unreachable: missing tasks already rejected")) }
-                }
-                // `templates` mirrors the non-empty `ids`, so the selection is provably non-empty.
-                SimulationDemand.FromManufacturings(NonEmptyList.fromListUnsafe(selection)).asRight
-            }
-        end if
-      }
+          }
+    }
 
   private def currentPlanningAttempt(backend: PlanningApp.PlanningBackend): IO[Either[ApiFailure, PlanningStateDto]] =
-    backend.current.attempt.map {
-      case Left(error) => unexpectedFailure(error).asLeft
-      case Right(aggregate) =>
-        PlanningStateDto
-          .fromAggregateState(aggregate)
-          .leftMap(error => StatusCode.InternalServerError -> error)
-    }
+    backend.current.map(aggregate => PlanningStateDto.fromAggregateState(aggregate).leftMap(error => StatusCode.InternalServerError -> error))
 
   private def validationFailure(errors: NonEmptyChain[String]): ApiFailure =
     StatusCode.UnprocessableEntity -> ApiError("invalid-planning-request", "The planning request is not valid.", errors.toChain.toList)
@@ -243,7 +252,4 @@ object PlanningRoutes:
       "The planning command was rejected by the domain model.",
       errors.toChain.toList.map(PlanningDomainErrorDto.fromDomain(_).message),
     )
-
-  private def unexpectedFailure(error: Throwable): ApiFailure =
-    StatusCode.InternalServerError -> ApiError("internal-error", "Unexpected service error.", List(error.toString))
 end PlanningRoutes

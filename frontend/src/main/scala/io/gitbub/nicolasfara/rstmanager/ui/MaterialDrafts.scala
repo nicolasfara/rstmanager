@@ -3,7 +3,6 @@ package io.gitbub.nicolasfara.rstmanager.ui
 import java.util.UUID
 
 import scala.math.BigDecimal.RoundingMode
-import scala.util.Try
 
 import io.gitbub.nicolasfara.rstmanager.api.Dtos.{
   CatalogMaterialDto,
@@ -12,8 +11,6 @@ import io.gitbub.nicolasfara.rstmanager.api.Dtos.{
   MaterialLineResponse,
   MaterialResponse,
 }
-import io.gitbub.nicolasfara.rstmanager.ui.WarehouseFormats.MeasureUnit
-import io.gitbub.nicolasfara.rstmanager.ui.warehouse.MovementForm
 
 /**
  * Pure (DOM-free) state of the material lines of an order manufacturing ("Materiali"): draft rows ↔ request DTOs, Italian decimal parsing, validation
@@ -26,10 +23,10 @@ import io.gitbub.nicolasfara.rstmanager.ui.warehouse.MovementForm
 object MaterialDrafts:
 
   /** Decimals of a quantity on the API (thousandths of a unit). */
-  val quantityScale: Int = MovementForm.quantityScale
+  val quantityScale: Int = WarehouseFormats.quantityScale
 
   /** Decimals of a unit price on the API (ten-thousandths of a euro). */
-  val priceScale: Int = MovementForm.costScale
+  val priceScale: Int = WarehouseFormats.priceScale
 
   /**
    * One editable material line: `key` keeps the row identity across edits, `materialId` the selected material (`""` = none yet), `quantity` and
@@ -120,7 +117,7 @@ object MaterialDrafts:
 
   /** `perUnit × times` as a canonical quantity (3 decimals); `None` when `perUnit` is not a canonical decimal. */
   def scaled(perUnit: String, times: Int): Option[String] =
-    Try(BigDecimal(perUnit.trim.nn)).toOption.map(value => (value * times).setScale(quantityScale, RoundingMode.HALF_UP).bigDecimal.toPlainString.nn)
+    WarehouseFormats.decimalOf(perUnit).map(value => (value * times).setScale(quantityScale, RoundingMode.HALF_UP).bigDecimal.toPlainString.nn)
 
   /**
    * The row of a catalog line with per-unit quantity `perUnit`, its quantity being `perUnit × times` (no price: the current customer price applies).
@@ -136,7 +133,7 @@ object MaterialDrafts:
     rows.map(row => row.perUnit.fold(row)(base => row.copy(quantity = scaledRow(row.key, row.materialId, base, times).quantity)))
 
   /** The material selected in `row`, when the context knows it. */
-  def materialOf(row: Row, context: Context): Option[Material] = parseUuid(row.materialId).flatMap(context.material)
+  def materialOf(row: Row, context: Context): Option[Material] = Uuids.parse(row.materialId).flatMap(context.material)
 
   /** A row nothing was entered in: it is ignored (neither validated nor sent). */
   def isBlank(row: Row): Boolean = row.materialId.trim.nn.isEmpty && row.quantity.trim.nn.isEmpty && row.unitPrice.trim.nn.isEmpty
@@ -163,7 +160,7 @@ object MaterialDrafts:
   def pricePreview(row: Row, context: Context): Option[PricePreview] =
     if row.unitPrice.trim.nn.nonEmpty then WarehouseFormats.parseDecimal(row.unitPrice, priceScale).map(PricePreview(_, PriceSource.Manual))
     else
-      parseUuid(row.materialId).flatMap { id =>
+      Uuids.parse(row.materialId).flatMap { id =>
         context.frozen
           .get(id)
           .map(PricePreview(_, PriceSource.Frozen))
@@ -178,31 +175,20 @@ object MaterialDrafts:
 
   // ---- Costs -------------------------------------------------------------------------------------
 
-  private def cents(value: BigDecimal): String = value.setScale(2, RoundingMode.HALF_UP).bigDecimal.toPlainString.nn
-
   /** The cost of a line, `quantity × unit price` rounded HALF_UP to the cent (2 decimals), when both are readable. */
   def lineCost(row: Row, context: Context): Option[String] =
     for
       quantity <- WarehouseFormats.parseDecimal(row.quantity, quantityScale)
       price <- pricePreview(row, context)
-    yield cents(BigDecimal(quantity) * BigDecimal(price.unitPrice))
+    yield WarehouseFormats.cents(BigDecimal(quantity) * BigDecimal(price.unitPrice))
 
   /** The materials cost of the readable lines: the sum of their rounded line costs (2 decimals), like the server. */
   def totalCost(rows: List[Row], context: Context): String =
-    cents(rows.flatMap(lineCost(_, context)).map(BigDecimal(_)).sum)
+    WarehouseFormats.cents(rows.flatMap(lineCost(_, context)).map(BigDecimal(_)).sum)
 
   // ---- Validation and request --------------------------------------------------------------------
 
-  private def parseUuid(value: String): Option[UUID] =
-    Try {
-      val id: UUID = UUID.fromString(value.trim).nn
-      id
-    }.toOption
-
   private def materialKeyOf(row: Row): String = row.materialId.trim.nn
-
-  /** True for a unit counted in whole pieces. */
-  def isPieces(unit: String): Boolean = MeasureUnit.fromWire(unit).exists(!_.allowsFractions)
 
   private def quantityOf(text: String, material: Option[Material]): Either[String, String] =
     if text.trim.nn.isEmpty then Left("indica la quantità")
@@ -210,7 +196,7 @@ object MaterialDrafts:
       WarehouseFormats.parseDecimal(text, quantityScale) match
         case None => Left("quantità non valida (es. 2,5, al massimo 3 decimali)")
         case Some(quantity) if BigDecimal(quantity).signum <= 0 => Left("la quantità deve essere maggiore di zero")
-        case Some(quantity) if material.exists(p => isPieces(p.unit)) && !MovementForm.isIntegral(quantity) =>
+        case Some(quantity) if material.exists(p => WarehouseFormats.countsWhole(p.unit)) && !WarehouseFormats.isIntegral(quantity) =>
           Left(s"${material.fold("il materiale")(_.internalCode)} è gestito a unità intere: la quantità deve essere un numero intero")
         case Some(quantity) => Right(quantity)
 
@@ -222,7 +208,7 @@ object MaterialDrafts:
   private def resolve(row: Row, context: Context, priced: Boolean): Either[List[String], MaterialLineDto] =
     val material: Either[String, Material] =
       if row.materialId.trim.nn.isEmpty then Left("seleziona un materiale")
-      else parseUuid(row.materialId).flatMap(context.material).toRight("il materiale selezionato non è più disponibile")
+      else Uuids.parse(row.materialId).flatMap(context.material).toRight("il materiale selezionato non è più disponibile")
     val quantity = quantityOf(row.quantity, material.toOption)
     val price = if priced then priceOf(row.unitPrice) else Right(None)
     (material, quantity, price) match
@@ -241,7 +227,7 @@ object MaterialDrafts:
       val materialKey = materialKeyOf(row)
       val repeated = materialKey.nonEmpty && rows.take(index).exists(earlier => materialKeyOf(earlier) == materialKey)
       val duplicate = Option.when(repeated) {
-        val code = parseUuid(row.materialId).flatMap(context.material).fold("il materiale")(_.internalCode)
+        val code = Uuids.parse(row.materialId).flatMap(context.material).fold("il materiale")(_.internalCode)
         s"$code è già in un'altra riga: indica la quantità totale in una sola riga"
       }
       resolve(row, context, priced) match

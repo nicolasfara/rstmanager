@@ -1,9 +1,8 @@
 package io.gitbub.nicolasfara.rstmanager.ui.employees
 
 import io.gitbub.nicolasfara.rstmanager.api.Dtos.ClosureResponse
-import io.gitbub.nicolasfara.rstmanager.ui.Formats
-import io.gitbub.nicolasfara.rstmanager.ui.warehouse.IsoDay
-import io.gitbub.nicolasfara.rstmanager.ui.warehouse.IsoDay.Ymd
+import io.gitbub.nicolasfara.rstmanager.ui.{ Formats, IsoDay }
+import io.gitbub.nicolasfara.rstmanager.ui.IsoDay.Ymd
 
 /**
  * Pure (DOM-free) reading of the company calendar: which closure covers a day, which ones a vacation overlaps, and the order the calendar tab lists

@@ -1,5 +1,7 @@
 package io.github.nicolasfara.rstmanager.hr.domain
 
+import io.github.nicolasfara.rstmanager.TextInput
+
 import cats.data.{ Validated, ValidatedNec }
 import cats.syntax.all.*
 import com.github.nscala_time.time.Imports.LocalDate
@@ -7,7 +9,6 @@ import io.github.iltotore.iron.*
 import io.github.iltotore.iron.cats.*
 import io.github.iltotore.iron.constraint.all.*
 import io.github.iltotore.iron.constraint.any.DescribedAs
-import monocle.syntax.all.*
 
 /** Daily working hours constrained to the inclusive range `0` to `24`. */
 type DailyHours = DailyHours.T
@@ -31,19 +32,11 @@ sealed trait HoursOverride
  * @param day
  *   Day affected by the override.
  */
-final case class WorkingDayOverride(hours: DailyHours, reason: Option[String :| OverrideReason], day: LocalDate) extends HoursOverride:
-  /** Returns a copy with updated hours. */
-  def updateHours(hours: DailyHours): WorkingDayOverride = this.focus(_.hours).replace(hours)
-
-  /** Returns a copy with an updated reason. */
-  def updateReason(reason: Option[String :| OverrideReason]): WorkingDayOverride = this.focus(_.reason).replace(reason)
-
-  /** Returns a copy with an updated day. */
-  def updateDay(day: LocalDate): WorkingDayOverride = this.focus(_.day).replace(day)
+final case class WorkingDayOverride(hours: DailyHours, reason: Option[String :| OverrideReason], day: LocalDate) extends HoursOverride
 
 object WorkingDayOverride:
   /**
-   * Creates a one-day override from raw values.
+   * Creates a one-day override from raw values; a blank reason becomes absent.
    *
    * @param hours
    *   Working hours for the day.
@@ -53,13 +46,9 @@ object WorkingDayOverride:
    *   Day affected by the override.
    */
   def createWorkingDayOverride(hours: Int, reason: Option[String], day: LocalDate): ValidatedNec[String, WorkingDayOverride] =
-    val validatedReason = reason match
-      case Some(value) => value.refineValidatedNec[OverrideReason].map(Some(_))
-      case None => Validated.validNec(Option.empty[String :| OverrideReason])
-
     (
       DailyHours.validatedNec(hours),
-      validatedReason,
+      TextInput.normalized(reason).traverse(_.refineValidatedNec[OverrideReason]),
       Validated.validNec(day),
     ).mapN(WorkingDayOverride.apply)
 end WorkingDayOverride

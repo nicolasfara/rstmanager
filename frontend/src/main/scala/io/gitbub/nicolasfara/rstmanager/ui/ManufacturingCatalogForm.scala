@@ -2,8 +2,6 @@ package io.gitbub.nicolasfara.rstmanager.ui
 
 import java.util.UUID
 
-import scala.util.Try
-
 import io.gitbub.nicolasfara.rstmanager.api.Dtos.*
 import io.gitbub.nicolasfara.rstmanager.ui.FormValidation.{ messages, FieldIssue }
 
@@ -46,8 +44,6 @@ object ManufacturingCatalogForm:
     case Field.RowTask(key) => rowTaskId(key)
     case Field.RowDuration(key) => rowDurationId(key)
     case Field.Materials => materialsId
-
-  private def parseUuid(value: String): Option[UUID] = Try(UUID.fromString(value).nn).toOption
 
   final case class State(
       editingId: Option[UUID],
@@ -111,23 +107,23 @@ object ManufacturingCatalogForm:
      * list when every line was removed: an absent list keeps the stored ones on update); invalid lines give their messages instead of a request.
      */
     def request(catalogMinutes: Map[String, Int], context: MaterialDrafts.Context): Either[List[String], ManufacturingCatalogRequest] =
-      val selectedIds = taskRows.flatMap(row => parseUuid(row.taskId))
+      val selectedIds = taskRows.flatMap(row => Uuids.parse(row.taskId))
       val selectedStrings = selectedIds.map(_.toString).toSet
       val dependencies = taskRows.flatMap { row =>
-        parseUuid(row.taskId).map { taskId =>
-          val dependsOn = row.dependsOn.toList.filter(id => selectedStrings.contains(id) && id != taskId.toString).flatMap(parseUuid)
+        Uuids.parse(row.taskId).map { taskId =>
+          val dependsOn = row.dependsOn.toList.filter(id => selectedStrings.contains(id) && id != taskId.toString).flatMap(Uuids.parse)
           ManufacturingCatalogDependencyDto(taskId, dependsOn)
         }
       }
       val defaultEmployees = taskRows.flatMap { row =>
         for
-          taskId <- parseUuid(row.taskId)
-          employeeId <- parseUuid(row.employeeId)
+          taskId <- Uuids.parse(row.taskId)
+          employeeId <- Uuids.parse(row.employeeId)
         yield TaskDefaultEmployeeDto(taskId, employeeId)
       }
       val taskDurations = taskRows.flatMap { row =>
         for
-          taskId <- parseUuid(row.taskId)
+          taskId <- Uuids.parse(row.taskId)
           minutes <- Formats.parseDuration(row.hours)
           if catalogMinutes.get(row.taskId).forall(_ != minutes)
         yield TaskDurationOverrideDto(taskId, minutes)
@@ -136,7 +132,7 @@ object ManufacturingCatalogForm:
         ManufacturingCatalogRequest(
           code.trim.nn,
           name.trim.nn,
-          Some(description.trim.nn).filter(_.nonEmpty),
+          FormText.optional(description),
           selectedIds,
           dependencies,
           Some(defaultEmployees),
@@ -174,4 +170,21 @@ object ManufacturingCatalogForm:
       MaterialDrafts.rowsOfCatalog(manufacturing.materials, newKey),
     )
   end fromResponse
+
+  /**
+   * The tasks of `manufacturing` in the list, each with its default employee named from `employeeNames` (by id) when known: "Taglio (Mario Rossi),
+   * Cucitura".
+   */
+  def tasksSummary(manufacturing: ManufacturingCatalogResponse, employeeNames: Map[UUID, String]): String =
+    val defaults = manufacturing.defaultEmployees.map(d => d.taskId -> d.employeeId).toMap
+    manufacturing.tasks.map { task =>
+      defaults.get(task.id).flatMap(employeeNames.get).fold(task.name)(employee => s"${task.name} ($employee)")
+    }.mkString(", ")
+
+  /** The per-unit materials of `manufacturing` in the list: "TES-001 2,5 m, VIT-6 4 pz (archiviato)"; empty without materials. */
+  def materialsSummary(manufacturing: ManufacturingCatalogResponse): String =
+    manufacturing.materials.map { line =>
+      val code = line.internalCode.getOrElse(Formats.shortId(line.materialId))
+      s"$code ${WarehouseFormats.formatQty(line.quantity, line.unit)}${if line.archived then " (archiviato)" else ""}"
+    }.mkString(", ")
 end ManufacturingCatalogForm

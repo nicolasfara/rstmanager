@@ -53,6 +53,7 @@ class PlanningDailySchedulerTest extends AnyFlatSpecLike:
         recalculate(PlanningRecalculationCause.manual(trigger))
       override def recalculate(cause: PlanningRecalculationCause): IO[PlanningRecalculationResult] =
         seen.update(_ :+ cause).as(PlanningRecalculationResult(None, List("boom")))
+      override def serialized[A](attempt: IO[A]): IO[A] = attempt
 
     PlanningDailyScheduler.runDaily(failing, day, List(1.milli, 1.milli)).unsafeRunSync()
 
@@ -66,6 +67,7 @@ class PlanningDailySchedulerTest extends AnyFlatSpecLike:
         recalculate(PlanningRecalculationCause.manual(trigger))
       override def recalculate(cause: PlanningRecalculationCause): IO[PlanningRecalculationResult] =
         seen.update(_ + 1).as(PlanningRecalculationResult(cause.commandId, Nil))
+      override def serialized[A](attempt: IO[A]): IO[A] = attempt
 
     PlanningDailyScheduler.runDaily(ok, day, List(1.milli)).unsafeRunSync()
 

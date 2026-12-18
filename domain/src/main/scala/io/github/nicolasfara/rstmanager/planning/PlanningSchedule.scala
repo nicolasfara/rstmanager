@@ -231,7 +231,7 @@ object PlanningResult:
   ): ValidatedNec[PlanningError, PlanningResult] =
     PlanningResult(schedules, delayedOrders, delayedManufacturings, unplannedOrders, warnings).validNec
 
-  /** Builds the final planning result from accepted task-slice, delay, unplanned-order, and warning events. */
+  /** Builds the final planning result from the outcome of a scheduling run: its task slices grouped by day, in day order, and its side facts. */
   def fromSlices(
       slices: List[ScheduledTaskSlice],
       delayedOrders: List[DelayedOrder],
@@ -240,13 +240,10 @@ object PlanningResult:
       warnings: List[PlanningWarning],
   ): ValidatedNec[PlanningError, PlanningResult] =
     val scheduleInputs = slices
-      .groupBy(_.day.withTimeAtStartOfDay().nn.getMillis)
+      .groupByNel(_.day.withTimeAtStartOfDay().nn.getMillis)
+      .values
       .toList
-      .sortBy(_._1)
-      .map { case (_, daySlices) =>
-        val scheduleDay = daySlices.head.day.withTimeAtStartOfDay().nn
-        DailySchedule.create(scheduleDay, daySlices)
-      }
+      .map(daySlices => DailySchedule.create(daySlices.head.day.withTimeAtStartOfDay().nn, daySlices.toList))
 
     scheduleInputs.sequence.andThen(create(_, delayedOrders, delayedManufacturings, unplannedOrders, warnings))
 end PlanningResult

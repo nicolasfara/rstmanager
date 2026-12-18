@@ -36,16 +36,16 @@ enum Planning derives CanEqual:
   /**
    * Active planning attempt.
    *
-   * The lists are filled only when replaying older journals, which recorded one event per fact before concluding; current runs conclude directly from
-   * the request.
+   * The facts are filled only when replaying older journals, which recorded one event per fact before concluding; current runs conclude directly from
+   * the request. They are vectors because the replay appends one fact per event.
    */
   case InProgressPlanning(
       request: PlanningRequest,
-      slices: List[ScheduledTaskSlice],
-      delayedOrders: List[DelayedOrder],
-      delayedManufacturings: List[DelayedManufacturing],
-      unplannedOrders: List[UnplannedOrder],
-      warnings: List[PlanningWarning],
+      slices: Vector[ScheduledTaskSlice],
+      delayedOrders: Vector[DelayedOrder],
+      delayedManufacturings: Vector[DelayedManufacturing],
+      unplannedOrders: Vector[UnplannedOrder],
+      warnings: Vector[PlanningWarning],
   )
 
   /** Feasible planning attempt with its final day-by-day result. */
@@ -97,7 +97,7 @@ object Planning extends DomainModel[Planning, PlanningEvent, PlanningError]:
   override def initial: Planning = NewPlanning
 
   override def transition: PlanningEvent => Planning => ValidatedNec[PlanningError, Planning] = {
-    case PlanningRequested(request) => _ => InProgressPlanning(request, Nil, Nil, Nil, Nil, Nil).validNec
+    case PlanningRequested(request) => _ => InProgressPlanning(request, Vector.empty, Vector.empty, Vector.empty, Vector.empty, Vector.empty).validNec
     case TaskSliceAssigned(slice, _) =>
       _.mustBeInProgress.map { planning => planning.copy(slices = planning.slices :+ slice) }
     case OrderDelayedByPlanning(delay, _) =>

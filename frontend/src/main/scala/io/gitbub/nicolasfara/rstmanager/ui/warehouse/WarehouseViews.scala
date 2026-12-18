@@ -1,8 +1,5 @@
 package io.gitbub.nicolasfara.rstmanager.ui.warehouse
 
-import scala.math.BigDecimal.RoundingMode
-import scala.util.Try
-
 import io.gitbub.nicolasfara.rstmanager.api.Dtos.{
   DeliveryNoteResponse,
   FlowBucketResponse,
@@ -12,12 +9,12 @@ import io.gitbub.nicolasfara.rstmanager.api.Dtos.{
   StateRowResponse,
   StockDto,
 }
-import io.gitbub.nicolasfara.rstmanager.ui.{ Formats, SearchTerms, WarehouseFormats }
+import io.gitbub.nicolasfara.rstmanager.ui.{ Formats, IsoDay, WarehouseFormats }
 
 /**
  * Pure (DOM-free) derivations behind the warehouse materials ("Materiali"), history ("Storico"), flows ("Entrate/Uscite"), and delivery notes ("DDT")
- * tabs and the movements list: material summaries, report periods, day navigation, bucket labels, bar scaling, and row filtering. The pages only
- * render what these return.
+ * tabs and the movements list: material summaries, report periods, day navigation, bucket labels, and bar scaling. The pages only render what these
+ * return.
  */
 object WarehouseViews:
 
@@ -29,20 +26,9 @@ object WarehouseViews:
   /** True for a registered delivery note with a line whose stock load the server has not applied yet. */
   def hasPendingLines(note: DeliveryNoteResponse): Boolean = !isCancelled(note) && note.lines.exists(!_.applied)
 
-  /** The delivery notes whose number matches `query` (every blank-separated term, case-insensitive); a blank query keeps all of them. */
-  def filterDeliveryNotes(notes: List[DeliveryNoteResponse], query: String): List[DeliveryNoteResponse] =
-    notes.filter(note => SearchTerms.matches(query, note.number))
-
   /** The total of the delivery notes that are not cancelled (2 decimals). */
   def deliveryNotesTotal(notes: List[DeliveryNoteResponse]): String =
-    notes
-      .filterNot(isCancelled)
-      .flatMap(note => Try(BigDecimal(note.total.trim.nn)).toOption)
-      .sum
-      .setScale(2, RoundingMode.HALF_UP)
-      .bigDecimal
-      .toPlainString
-      .nn
+    WarehouseFormats.cents(notes.filterNot(isCancelled).flatMap(note => WarehouseFormats.decimalOf(note.total)).sum)
 
   // ---- Report periods ----------------------------------------------------------------------------
 
@@ -161,7 +147,7 @@ object WarehouseViews:
   val minVisiblePercent: Double = 1.0
 
   /** The length a value is drawn with: a negative value (e.g. a bucket whose consumption reversals exceed its outflows) draws no bar. */
-  private def magnitude(value: String): BigDecimal = Try(BigDecimal(value.trim.nn)).toOption.fold(BigDecimal(0))(_.max(BigDecimal(0)))
+  private def magnitude(value: String): BigDecimal = WarehouseFormats.decimalOf(value).fold(BigDecimal(0))(_.max(BigDecimal(0)))
 
   /**
    * Scales `(inValue, outValue)` amounts to bar lengths relative to the largest of all of them (100%). A zero or negative value gets no bar (the
@@ -233,16 +219,6 @@ object WarehouseViews:
   def typeAndUnit(materialType: Option[String], unit: String): String =
     (materialType.map(_.trim.nn).filter(_.nonEmpty).toList :+ WarehouseFormats.unitShortLabel(unit)).mkString(" · ")
 
-  // ---- Storico rows ------------------------------------------------------------------------------
-
-  /**
-   * The rows matching a free-text search: every blank-separated term must appear (case-insensitive) in the internal code, the description, or the
-   * material type. A blank query keeps every row.
-   */
-  def filterRows(rows: List[StateRowResponse], query: String): List[StateRowResponse] =
-    if SearchTerms.terms(query).isEmpty then rows
-    else rows.filter(row => SearchTerms.matchesAny(query, List(row.internalCode, row.description, row.materialType.getOrElse(""))))
-
   // ---- Movements ---------------------------------------------------------------------------------
 
   /** Italian label of a movement kind wire name; an unknown kind is shown as is. */
@@ -283,7 +259,7 @@ object WarehouseViews:
   def isVoidable(movement: MovementResponse): Boolean = !movement.voided && !isConsumption(movement) && !isFromDeliveryNote(movement)
 
   /** Sign of a canonical decimal (0 for text that is not one). */
-  def signOf(value: String): Int = Try(BigDecimal(value.trim.nn).signum).getOrElse(0)
+  def signOf(value: String): Int = WarehouseFormats.decimalOf(value).fold(0)(_.signum)
 
   /** A signed quantity with an explicit `+` when positive: `"2.500"`, `"linear_meters"` → `"+2,5 m"`, `"-1.000"`, `"pieces"` → `"-1 pz"`. */
   def signedQty(value: String, unit: String): String =

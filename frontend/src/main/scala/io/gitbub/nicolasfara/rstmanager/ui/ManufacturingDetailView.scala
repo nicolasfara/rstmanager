@@ -49,18 +49,11 @@ object ManufacturingDetailView:
   /** The page of `target`; `onExit` goes back to the board. */
   def apply(target: ManufacturingTarget, onExit: () => Unit): HtmlElement =
     val orderData = loadable(AppBus.ordersTicks)(() => ApiClient.getOrder(target.orderId))
-    val catalogNames: Signal[Map[UUID, String]] = loadable(AppBus.tasksTicks)(() => ApiClient.listTasks()).map {
-      case Some(Right(list)) => list.map(t => t.id -> t.name).toMap
-      case _ => Map.empty
-    }
-    val employeeNames: Signal[Map[UUID, String]] = loadable(AppBus.employeesTicks)(() => ApiClient.listEmployees()).map {
-      case Some(Right(list)) => list.map(e => e.id -> s"${e.name} ${e.surname}").toMap
-      case _ => Map.empty
-    }
-    val loadedOrder: Signal[Option[OrderResponse]] = orderData.map {
-      case Some(Right(order)) => Some(order)
-      case _ => None
-    }
+    val catalogNames: Signal[Map[UUID, String]] =
+      loadable(AppBus.tasksTicks)(() => ApiClient.listTasks()).loadedOr(Map.empty[UUID, String])(_.map(t => t.id -> t.name).toMap)
+    val employeeNames: Signal[Map[UUID, String]] =
+      loadable(AppBus.employeesTicks)(() => ApiClient.listEmployees()).loadedOr(Map.empty[UUID, String])(_.map(e => e.id -> Names.employee(e)).toMap)
+    val loadedOrder: Signal[Option[OrderResponse]] = orderData.loadedOr(Option.empty[OrderResponse])(Some(_))
     val manufacturing: Signal[Option[ManufacturingResponse]] = loadedOrder.map(_.flatMap(_.manufacturings.find(_.id == target.manufacturingId)))
     // Only an editable order accepts task changes; a completed manufacturing has nothing left to complete.
     val canComplete: Signal[Boolean] = loadedOrder.combineWith(manufacturing).map { (order, found) =>

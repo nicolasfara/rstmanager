@@ -27,4 +27,26 @@ final class SearchTermsSpec extends AnyFunSuite with Matchers:
     matchesAny("tes blu", List("TES-001", "Tessuto blu")) shouldBe true
     matchesAny("tes rosso", List("TES-001", "Tessuto blu")) shouldBe false
     matchesAny("tes", Nil) shouldBe false
+  test("the compiled matchers agree with the field-by-field match, on the fields and on the joined text"):
+    // The plain definition: every term in at least one lower-cased field.
+    def reference(query: String, fields: List[String]): Boolean =
+      val lowered = fields.map(_.toLowerCase.nn)
+      terms(query).forall(term => lowered.exists(_.contains(term)))
+    val queries = List("", "  ", "tes", "TES blu", "blu tes", "001 navy", "s-0", "u\nn", "rosso", "è", "ac-152 x9", "blunavy")
+    val rows = List(
+      Nil,
+      List(""),
+      List("TES-001", "Tessuto blu"),
+      List("Tessuto", "blu navy", "AC-152 X9"),
+      List("blu", "navy"),
+      List("Caffè", "TES-0"),
+    )
+    for
+      query <- queries
+      fields <- rows
+    do
+      withClue(s"query «$query», fields $fields: "):
+        matcher(query)(fields) shouldBe reference(query, fields)
+        haystackMatcher(query)(haystack(fields)) shouldBe reference(query, fields)
+        matchesAny(query, fields) shouldBe reference(query, fields)
 end SearchTermsSpec

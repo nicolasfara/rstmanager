@@ -2,6 +2,7 @@ package io.github.nicolasfara.rstmanager.work.domain.manufacturing
 
 import java.util.UUID
 
+import io.github.nicolasfara.rstmanager.TextInput
 import io.github.nicolasfara.rstmanager.hr.domain.EmployeeId
 import io.github.nicolasfara.rstmanager.warehouse.domain.Quantity
 import io.github.nicolasfara.rstmanager.warehouse.domain.material.MaterialId
@@ -85,7 +86,10 @@ final case class Manufacturing(
   def durationForTask(taskId: TaskId, catalogDuration: TaskDuration): TaskDuration = taskDurations.getOrElse(taskId, catalogDuration)
 
 object Manufacturing:
-  /** Creates a catalog manufacturing from raw values and validated task dependency edges. */
+  /**
+   * Creates a catalog manufacturing from raw values and validated task dependency edges. Surrounding blanks are dropped: a blank code or name is
+   * rejected, a blank description becomes absent.
+   */
   def createManufacturing(
       id: ManufacturingId,
       code: String,
@@ -99,9 +103,9 @@ object Manufacturing:
   ): ValidatedNec[String, Manufacturing] =
     (
       Validated.validNec(id),
-      code.refineValidatedNec[ManufacturingCode],
-      name.refineValidatedNec[ManufacturingName],
-      description.traverse(_.refineValidatedNec[ManufacturingDescription]),
+      TextInput.trimmed(code).refineValidatedNec[ManufacturingCode],
+      TextInput.trimmed(name).refineValidatedNec[ManufacturingName],
+      TextInput.normalized(description).traverse(_.refineValidatedNec[ManufacturingDescription]),
       validateTaskIds(taskIds),
       validateDependencies(taskIds, dependencies),
       validateDefaultEmployees(taskIds, defaultEmployees),

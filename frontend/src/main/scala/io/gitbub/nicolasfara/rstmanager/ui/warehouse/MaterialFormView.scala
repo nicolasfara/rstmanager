@@ -6,7 +6,7 @@ import com.raquo.laminar.api.L.*
 import io.gitbub.nicolasfara.rstmanager.Equality.given
 import io.gitbub.nicolasfara.rstmanager.api.ApiClient
 import io.gitbub.nicolasfara.rstmanager.api.Dtos.*
-import io.gitbub.nicolasfara.rstmanager.ui.{ AppBus, DraftGuard, FormFocus, FormTouch, Notifications, WarehouseFormats }
+import io.gitbub.nicolasfara.rstmanager.ui.{ AppBus, DraftGuard, FormFocus, FormTouch, Notifications, RegistryPage, WarehouseFormats }
 import io.gitbub.nicolasfara.rstmanager.ui.Components.*
 import io.gitbub.nicolasfara.rstmanager.ui.WarehouseFormats.MeasureUnit
 import io.gitbub.nicolasfara.rstmanager.ui.warehouse.MaterialForm.{ Field, MpnField, MpnRow }
@@ -48,22 +48,16 @@ object MaterialFormView:
 
     // The suppliers of the MPN rows: the active ones, plus those of the edited material deleted meanwhile (marked), so its rows keep a name.
     val supplierOptions: Signal[List[(String, String)]] =
-      suppliers.map { loaded =>
-        val active = loaded match
-          case Some(Right(list)) => list.map(s => s.id.toString -> s.name)
-          case _ => Nil
+      suppliers.loadedOr(List.empty[(String, String)])(_.map(s => s.id.toString -> s.name)).map { active =>
         val activeIds = active.map(_._1).toSet
         val deleted = editing.fold(Nil)(_.suppliers).filterNot(s => activeIds.contains(s.id.toString))
         active ++ deleted.map(s => s.id.toString -> s"${s.name} (eliminato)")
       }
 
-    val materialTypes: Signal[List[String]] = materials.map {
-      case Some(Right(list)) => MaterialForm.materialTypes(list)
-      case _ => Nil
-    }
+    val materialTypes: Signal[List[String]] = materials.loadedOr(List.empty[String])(MaterialForm.materialTypes)
 
     def submit(): Unit =
-      if !submitting.now() then
+      if !submitting.now() && !gone.now() then
         val current = form.now()
         current.request match
           case None =>
@@ -101,8 +95,11 @@ object MaterialFormView:
           FormFocus.focus(submitErrorId)
       }
 
+    // The whole form is validated once per change; every field's error derives from it.
+    val checked = form.signal.map(_.checked).distinct
+
     /** The raw (ungated) inline error of `field`. */
-    def rawError(field: Field): Signal[Option[String]] = form.signal.map(_.inlineError(field)).distinct
+    def rawError(field: Field): Signal[Option[String]] = checked.map(_.inline.get(field)).distinct
 
     /** The [[FieldSpec]] of `field`, its error shown once the field was left or a submit was attempted. */
     def spec(labelText: String, field: Field, required: Boolean): FieldSpec =
@@ -110,11 +107,10 @@ object MaterialFormView:
 
     // ---- MPN rows editor -------------------------------------------------------------------------
 
-    def rowSignal(row: MpnRow): Signal[MpnRow] = form.signal.map(_.mpns.find(_.key == row.key).getOrElse(row))
-
     def updateRow(key: Int)(patch: MpnRow => MpnRow): Unit = form.update(_.updateRow(key)(patch))
 
-    def renderMpnRow(row: MpnRow): HtmlElement =
+    /** The card of the MPN row `row` (its first value), following the row's current value `rowSignal`. */
+    def renderMpnRow(row: MpnRow, rowSignal: Signal[MpnRow]): HtmlElement =
       def rowSpec(labelText: String, mpnField: MpnField, required: Boolean): FieldSpec = spec(labelText, Field.Mpn(row.key, mpnField), required)
       div(
         cls := "rounded-md border border-slate-200 p-3",
@@ -124,7 +120,7 @@ object MaterialFormView:
             cls := "min-w-0 flex-1",
             field(rowSpec("Fornitore", MpnField.Supplier, true))(bind =>
               searchableSelect(
-                rowSignal(row).map(_.supplierId),
+                rowSignal.map(_.supplierId),
                 Observer[String](next => updateRow(row.key)(_.copy(supplierId = next))),
                 supplierOptions,
                 "Cerca un fornitore…",
@@ -144,17 +140,17 @@ object MaterialFormView:
         div(
           cls := "mt-3 grid grid-cols-1 gap-x-6 gap-y-4 sm:grid-cols-2",
           field(rowSpec("Codice MPN", MpnField.Code, true))(bind =>
-            textInput(rowSignal(row).map(_.code), Observer[String](v => updateRow(row.key)(_.copy(code = v))), "AC-152-NAVY").amend(bind),
+            textInput(rowSignal.map(_.code), Observer[String](v => updateRow(row.key)(_.copy(code = v))), "AC-152-NAVY").amend(bind),
           ),
           field(FieldSpec("Descrizione fornitore", s"material-mpn-${row.key}-description"))(bind =>
-            textInput(rowSignal(row).map(_.description), Observer[String](v => updateRow(row.key)(_.copy(description = v))), "Opzionale")
+            textInput(rowSignal.map(_.description), Observer[String](v => updateRow(row.key)(_.copy(description = v))), "Opzionale")
               .amend(bind),
           ),
           field(
             rowSpec("Prezzo acquisto previsto (€)", MpnField.ExpectedCost, false)
               .copy(hintText = Some("Proposto come costo unitario nelle righe DDT")),
           )(bind =>
-            textInput(rowSignal(row).map(_.expectedUnitCost), Observer[String](v => updateRow(row.key)(_.copy(expectedUnitCost = v))), "Opzionale")
+            textInput(rowSignal.map(_.expectedUnitCost), Observer[String](v => updateRow(row.key)(_.copy(expectedUnitCost = v))), "Opzionale")
               .amend(inputMode := "decimal", bind),
           ),
         ),
@@ -219,7 +215,10 @@ object MaterialFormView:
           .map(_.mpns.isEmpty)
           .distinct
           .map(empty => Option.when(empty)(emptyState("Nessun MPN."))),
-        div(cls := "space-y-3 empty:hidden", children <-- form.signal.map(_.mpns).split(_.key)((_, initial, _) => renderMpnRow(initial))),
+        div(
+          cls := "space-y-3 empty:hidden",
+          children <-- form.signal.map(_.mpns).split(_.key)((_, initial, rowSignal) => renderMpnRow(initial, rowSignal)),
+        ),
         button(
           tpe := "button",
           idAttr := MaterialForm.addMpnId,
@@ -234,7 +233,7 @@ object MaterialFormView:
         field(FieldSpec("Note", "material-notes"))(bind =>
           textAreaInput(form.signal.map(_.notes), Observer[String](v => form.update(_.copy(notes = v))), "Note generiche (opzionale)").amend(bind),
         ),
-        child.maybe <-- formError.signal.map(_.map(err => errorBanner(err).amend(idAttr := submitErrorId))),
+        RegistryPage.submitError(formError.signal, submitErrorId),
       )
 
     val blocked: Signal[Option[String]] = gone.signal.map(isGone => Option.when(isGone)("Materiale non più disponibile"))
@@ -261,13 +260,11 @@ object MaterialFormView:
         initialFocus = if editing.isDefined then PageFocus.Title else PageFocus.FirstField,
       ),
     )(
-      draft.bind,
+      // Once the material is gone the draft cannot be saved: leaving the page (top navigation, a tab switch) no longer asks, like the back link.
+      draft.bind("Abbandonare le modifiche?", "Le modifiche non salvate nel modulo andranno perse.", () => gone.now()),
       editing.map(material =>
         DraftGuard.trackGone(
-          materials.map {
-            case Some(Right(list)) => !list.exists(m => m.id == material.id && !m.archived)
-            case _ => false
-          },
+          materials.loadedOr(false)(list => !list.exists(m => m.id == material.id && !m.archived)),
           gone,
         )(() => ()),
       ),

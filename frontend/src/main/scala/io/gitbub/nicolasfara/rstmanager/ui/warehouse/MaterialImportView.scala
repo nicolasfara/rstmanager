@@ -78,7 +78,7 @@ object MaterialImportView:
           div(aria.live := "polite", child <-- state.signal.map(_.phase).distinct.map(renderPhase)),
         ),
         stickyActionBar(
-          p(aria.live := "polite", cls := "text-xs", child.text <-- state.signal.map(s => statusText(s.phase))),
+          p(aria.live := "polite", cls := "text-xs", child.text <-- state.signal.map(s => MaterialImport.statusText(s.phase))),
           importActions(state.signal, leave, () => upload()),
         ),
       ),
@@ -88,19 +88,6 @@ object MaterialImportView:
   /** A refused file is expected feedback, shown on the page; anything else (network, permissions, a failed write) also goes to the error center. */
   private def reportUnexpected(context: String)(err: ApiError): Unit =
     if err.code != MaterialImport.rejectedCode then ErrorCenter.report(context, err)
-
-  /**
-   * The one-line state of the page next to the buttons, which explains a disabled "Carica" (the phase panel above has the details).
-   */
-  private[warehouse] def statusText(phase: Phase): String = phase match
-    case Phase.Idle => "Scegli un file .xlsx da verificare."
-    case Phase.Checking => "Verifica del file in corso…"
-    case Phase.Checked(summary) if summary.created.isEmpty => "Nessun materiale nuovo da caricare."
-    case Phase.Checked(summary) =>
-      if summary.created.size == 1 then "Pronto: 1 materiale da caricare." else s"Pronto: ${summary.created.size} materiali da caricare."
-    case Phase.Importing(_) => "Caricamento in corso…"
-    case Phase.Imported(_) => "Caricamento completato."
-    case Phase.Rejected(_) => "File non caricabile: correggilo e sceglilo di nuovo."
 
   /**
    * "Annulla" (disabled during the upload) and "Carica" (enabled only once a check found materials to load), 40px tall below `md`. A local variant of

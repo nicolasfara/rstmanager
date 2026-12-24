@@ -1,5 +1,6 @@
 package io.github.nicolasfara.rstmanager.warehouse.domain.deliverynote
 
+import io.github.nicolasfara.rstmanager.TextInput
 import io.github.nicolasfara.rstmanager.warehouse.domain.{ Amount, Quantity, UnitOfMeasure, UnitPrice, Valuation }
 import io.github.nicolasfara.rstmanager.warehouse.domain.material.{ DeliveryNoteRef, MaterialId, MpnCode }
 import io.github.nicolasfara.rstmanager.warehouse.domain.supplier.SupplierId
@@ -84,10 +85,10 @@ object DeliveryNoteInfo:
   ): ValidatedNec[String, DeliveryNoteInfo] =
     (
       Validated.validNec(id),
-      number.trim.nn.refineValidatedNec[DeliveryNoteNumber],
+      TextInput.trimmed(number).refineValidatedNec[DeliveryNoteNumber],
       Validated.validNec(date),
       Validated.validNec(supplierId),
-      Validated.validNec(note.map(_.trim.nn).filter(_.nonEmpty)),
+      Validated.validNec(TextInput.normalized(note)),
       Validated.validNec(lines),
     ).mapN(DeliveryNoteInfo.apply)
 end DeliveryNoteInfo

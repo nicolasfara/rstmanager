@@ -278,6 +278,42 @@ class ScheduledManufacturingTest extends AnyFlatSpecLike, ScalaCheckPropertyChec
       result.isRight shouldEqual true
       result.foreach(_ shouldBe a[InProgressManufacturing])
 
+  "A completed manufacturing" should "keep its completion instant when a completed task's estimate or progress is corrected later" in:
+    val started = at.minusDays(10).nn
+    val completedOn = at.minusDays(5).nn
+    val later = at.plusDays(30).nn
+    val first = CompletedTask(ScheduledTaskId(UUID.randomUUID().nn), TaskId(UUID.randomUUID().nn), TaskDuration(60), TaskDuration(60), completedOn)
+    val second = CompletedTask(ScheduledTaskId(UUID.randomUUID().nn), TaskId(UUID.randomUUID().nn), TaskDuration(30), TaskDuration(40), completedOn)
+    val info = ScheduledManufacturingInfo(
+      ScheduledManufacturingId(UUID.randomUUID().nn),
+      fixedCode,
+      at,
+      NonEmptyList.of(first, second),
+      ManufacturingDependencies(),
+    )
+    val completed = CompletedManufacturing(info, started, completedOn)
+    val corrections = List(
+      completed.changeTaskExpectedDuration(second.id, TaskDuration(35), later),
+      completed.setTaskProgress(first.id, TaskDuration(70), later),
+      completed.removeTask(second.id),
+    )
+    corrections.foreach {
+      case Right(CompletedManufacturing(_, startedAt, completedAt)) =>
+        startedAt shouldEqual started
+        completedAt shouldEqual completedOn
+      case other => fail(s"Expected a completed manufacturing, got $other")
+    }
+
+  it should "reopen when a correction leaves a task open, and when an open task is added" in:
+    val completedOn = at.minusDays(5).nn
+    val done = CompletedTask(ScheduledTaskId(UUID.randomUUID().nn), TaskId(UUID.randomUUID().nn), TaskDuration(60), TaskDuration(60), completedOn)
+    val info =
+      ScheduledManufacturingInfo(ScheduledManufacturingId(UUID.randomUUID().nn), fixedCode, at, NonEmptyList.one(done), ManufacturingDependencies())
+    val completed = CompletedManufacturing(info, at.minusDays(10).nn, completedOn)
+    completed.changeTaskExpectedDuration(done.id, TaskDuration(90), at).map(_.status) shouldEqual Right(ManufacturingStatus.InProgress)
+    val pending = PendingTask(ScheduledTaskId(UUID.randomUUID().nn), TaskId(UUID.randomUUID().nn), TaskDuration(15))
+    completed.addTask(pending, Set.empty, None).status shouldEqual ManufacturingStatus.InProgress
+
   "withMaterials" should "keep a completed manufacturing completed, with its timestamps" in:
     forAll(genNotStartedSingleAndHours, Gen.listOf(genMaterialLine)): (t, materials) =>
       val (mfg, taskId, hours) = t

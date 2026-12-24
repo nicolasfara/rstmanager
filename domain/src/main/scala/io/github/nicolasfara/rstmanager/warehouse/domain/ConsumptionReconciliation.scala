@@ -36,7 +36,7 @@ object ConsumptionReconciliation:
         completed.info.materials
           .groupMapReduce(_.materialId)(material => material.quantity.value: Long)(_ + _)
           .toList
-          .collect { case (materialId, total) if total > 0L => (materialId, ref) -> DesiredConsumption(clamped(total), on) }
+          .collect { case (materialId, total) if total > 0L => (materialId, ref) -> DesiredConsumption(Quantity.saturating(total), on) }
       }.toMap
     }
 
@@ -65,7 +65,4 @@ object ConsumptionReconciliation:
         val target = desired.getOrElse(key, DesiredConsumption(Quantity.zero, today))
         Option.when(target.quantity != current)(materialId -> MaterialService.Command.SetConsumption(ref, target.quantity, target.on))
       }
-
-  /** A sum of quantities clamped into the [[Quantity]] range. */
-  private def clamped(total: Long): Quantity = Quantity.option(total).getOrElse(Quantity.applyUnsafe(1000000000000L))
 end ConsumptionReconciliation

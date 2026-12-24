@@ -4,6 +4,14 @@ import java.security.KeyPairGenerator
 import java.security.interfaces.RSAPublicKey
 import java.util.Base64
 
+import scala.concurrent.duration.*
+
+import cats.effect.{ IO, Ref }
+import cats.effect.unsafe.implicits.global
+import cats.syntax.all.*
+import org.http4s.{ HttpApp, Response, Status }
+import org.http4s.client.Client
+import org.http4s.implicits.*
 import org.scalatest.EitherValues
 import org.scalatest.flatspec.AnyFlatSpecLike
 import org.scalatest.matchers.should.Matchers
@@ -52,5 +60,32 @@ final class JwksClientTest extends AnyFlatSpecLike with Matchers with EitherValu
 
   it should "fail on a document without a keys array" in {
     JwksClient.parseJwks(io.circe.parser.parse("""{"foo":1}""").value).isLeft shouldBe true
+  }
+
+  /** A JWKS client over a Keycloak answering `response`, and the number of fetches it served after `requests` ran. */
+  private def fetching[A](response: IO[Response[IO]])(requests: JwksClient => IO[A]): (A, Int) =
+    (for
+      fetches <- Ref.of[IO, Int](0)
+      client = Client.fromHttpApp(HttpApp[IO](_ => fetches.update(_ + 1) >> response))
+      jwks <- JwksClient.build(client, uri"http://keycloak/realms/rstmanager/protocol/openid-connect/certs", 1.hour)
+      result <- requests(jwks)
+      count <- fetches.get
+    yield (result, count)).unsafeRunSync()
+
+  "JwksClient.keyFor" should "fetch the keys once for concurrent requests of an unknown kid, and not again within the window" in {
+    val (entry, key) = rsaJwkEntry("kid-1")
+    val ok = IO.pure(Response[IO](Status.Ok).withEntity(s"""{"keys":[$entry]}"""))
+    val ((found, unknown), fetches) = fetching(ok)(jwks => (List.fill(10)(jwks.keyFor("kid-1")).parSequence, jwks.keyFor("rotated")).tupled)
+
+    found.flatten.map(_.getModulus.nn) shouldBe List.fill(10)(key.getModulus.nn)
+    unknown shouldBe None
+    fetches shouldBe 1
+  }
+
+  it should "ask a failing Keycloak once per window, however many requests wait for it" in {
+    val (found, fetches) = fetching(IO.pure(Response[IO](Status.InternalServerError)))(jwks => List.fill(10)(jwks.keyFor("kid-1")).parSequence)
+
+    found.flatten shouldBe empty
+    fetches shouldBe 1
   }
 end JwksClientTest

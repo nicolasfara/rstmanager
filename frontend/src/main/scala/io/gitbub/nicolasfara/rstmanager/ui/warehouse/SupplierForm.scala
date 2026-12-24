@@ -2,8 +2,8 @@ package io.gitbub.nicolasfara.rstmanager.ui.warehouse
 
 import java.util.UUID
 
-import io.gitbub.nicolasfara.rstmanager.Equality.given
 import io.gitbub.nicolasfara.rstmanager.api.Dtos.{ SupplierRequest, SupplierResponse }
+import io.gitbub.nicolasfara.rstmanager.ui.FormText.optional
 import io.gitbub.nicolasfara.rstmanager.ui.FormValidation.{ messages, FieldIssue }
 
 /** Pure (DOM-free) state of the supplier create/edit form: request building and validation problems, each tied to a [[Field]]. */
@@ -33,13 +33,13 @@ object SupplierForm:
   ) derives CanEqual:
     /** The payload to send: text trimmed, blank optional values absent. */
     def request: SupplierRequest =
-      SupplierRequest(name.trim.nn, opt(vatNumber), opt(email), opt(phone), opt(address), opt(notes))
+      SupplierRequest(name.trim.nn, optional(vatNumber), optional(email), optional(phone), optional(address), optional(notes))
 
     /** Every validation problem, each tied to its field. */
     def issues: List[FieldIssue[Field]] =
       List(
         Option.when(name.trim.nn.isEmpty)(FieldIssue(Field.Name, "Nome obbligatorio")),
-        opt(email).filterNot(emailPattern.matches).map(_ => FieldIssue(Field.Email, "Email non valida")),
+        optional(email).filterNot(emailPattern.matches).map(_ => FieldIssue(Field.Email, "Email non valida")),
       ).flatten
 
     def errors: List[String] = issues.messages
@@ -57,10 +57,4 @@ object SupplierForm:
       s.address.getOrElse(""),
       s.notes.getOrElse(""),
     )
-
-  /** True when a successful reload of the registry (`loaded`) no longer lists the supplier `id` (e.g. deleted by another user). */
-  def isGone(id: UUID, loaded: List[SupplierResponse]): Boolean = !loaded.exists(_.id == id)
-
-  /** Trims free text and collapses blank strings to `None`. */
-  private[warehouse] def opt(value: String): Option[String] = Some(value.trim.nn).filter(_.nonEmpty)
 end SupplierForm

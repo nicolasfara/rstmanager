@@ -1,20 +1,14 @@
 package io.github.nicolasfara.rstmanager.warehouse.service
 
-import java.time.Instant
-import java.util.UUID
-
-import scala.concurrent.duration.*
-
 import io.github.nicolasfara.rstmanager.service.codecs.WarehouseCodecs.given
-import io.github.nicolasfara.rstmanager.service.registry.{ RegistryBackend, StreamReader }
+import io.github.nicolasfara.rstmanager.service.registry.{ EntityCommands, RegistryBackend, StreamReader }
 import io.github.nicolasfara.rstmanager.warehouse.domain.deliverynote.*
 import io.github.nicolasfara.rstmanager.warehouse.domain.deliverynote.events.DeliveryNoteEvent
 
 import cats.effect.{ IO, Resource }
-import cats.syntax.all.*
 import edomata.backend.Backend
 import edomata.backend.eventsourcing.Backend as EventSourcedBackend
-import edomata.core.CommandMessage
+import edomata.core.{ CommandMessage, DomainService }
 import edomata.skunk.{ BackendCodec, CirceCodec, SkunkDriver }
 import io.github.iltotore.iron.:|
 import skunk.Session
@@ -35,7 +29,10 @@ object DeliveryNoteApp:
       entity: EntityBackend,
       registry: RegistryBackend.Backend,
       reader: StreamReader[DeliveryNoteAggregate, DeliveryNoteEvent, DeliveryNoteError],
-  )
+  ):
+    /** The delivery note service, compiled once. */
+    lazy val service: DomainService[IO, CommandMessage[DeliveryNoteService.Command], DeliveryNoteError] =
+      entity.compile(DeliveryNoteService[IO])
 
   def build(pool: Resource[IO, Session[IO]]): Resource[IO, Store] =
     for
@@ -43,7 +40,7 @@ object DeliveryNoteApp:
         .builder(DeliveryNoteService)
         .use(SkunkDriver("delivery_notes", pool))
         .inMemSnapshot(500)
-        .withRetryConfig(retryInitialDelay = 2.seconds)
+        .withRetryConfig(retryInitialDelay = EntityCommands.retryInitialDelay)
         .build
       registry <- RegistryBackend.build("delivery_note_index", pool)
       reader <- Resource.eval(
@@ -51,11 +48,9 @@ object DeliveryNoteApp:
       )
     yield Store(entity, registry, reader)
 
+  /** Registers the note, its id registered in the index first (see [[RegistryBackend.createListed]]). */
   def register(store: Store, info: DeliveryNoteInfo): IO[Either[DeliveryNoteError, Unit]] =
-    dispatch(store, info.id, DeliveryNoteService.Command.Register(info)).flatTap {
-      case Right(_) => RegistryBackend.register(store.registry, info.id.value)
-      case Left(_) => IO.unit
-    }
+    RegistryBackend.createListed(store.registry, info.id.value)(dispatch(store, info.id, DeliveryNoteService.Command.Register(info)))
 
   def change(store: Store, info: DeliveryNoteInfo): IO[Either[DeliveryNoteError, Unit]] =
     dispatch(store, info.id, DeliveryNoteService.Command.Change(info))
@@ -82,10 +77,5 @@ object DeliveryNoteApp:
   def listAll(store: Store): IO[List[DeliveryNoteAggregate]] = ids(store).flatMap(ids => findMany(store, ids).map(found => ids.flatMap(found.get)))
 
   private def dispatch(store: Store, id: DeliveryNoteId, command: DeliveryNoteService.Command): IO[Either[DeliveryNoteError, Unit]] =
-    val service = store.entity.compile(DeliveryNoteService[IO])
-    for
-      commandId <- IO(UUID.randomUUID().nn.toString)
-      now <- IO(Instant.now().nn)
-      result <- service(CommandMessage(commandId, now, id.toString, command))
-    yield result.bimap(_.head, _ => ())
+    EntityCommands.dispatch(store.service, id.toString, command)
 end DeliveryNoteApp

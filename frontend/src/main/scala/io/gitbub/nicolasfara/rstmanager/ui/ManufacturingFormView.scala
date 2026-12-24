@@ -61,14 +61,9 @@ object ManufacturingFormView:
       case ManufacturingTarget.New => Nil
       case ManufacturingTarget.Edit(manufacturing) => manufacturing.materials
     val warehouseMaterials = MaterialsEditor.activeMaterials()
-    val materialsContext: Signal[MaterialDrafts.Context] = warehouseMaterials.map {
-      case Some(Right(list)) => MaterialDrafts.Context.ofCatalog(list, storedMaterials)
-      case _ => MaterialDrafts.Context.ofCatalog(Nil, storedMaterials)
-    }
-    val materialsLoadedSignal: Signal[Boolean] = warehouseMaterials.map {
-      case Some(Right(_)) => true
-      case _ => false
-    }
+    val materialsContext: Signal[MaterialDrafts.Context] =
+      warehouseMaterials.loadedOr(MaterialDrafts.Context.ofCatalog(Nil, storedMaterials))(MaterialDrafts.Context.ofCatalog(_, storedMaterials))
+    val materialsLoadedSignal: Signal[Boolean] = warehouseMaterials.loadedOr(false)(_ => true)
     // Synchronous mirrors of the context and of whether the warehouse materials are loaded, read on submit.
     val currentMaterialsContext = Var(MaterialDrafts.Context.ofCatalog(Nil, storedMaterials))
     val materialsLoaded = Var(false)
@@ -76,8 +71,13 @@ object ManufacturingFormView:
     val submitting = Var(false)
     val formError = Var(Option.empty[ApiError])
     val gone = Var(false)
-    // Synchronous view of catalog tasks by id, used to propose a task's default employee and duration when it is picked in a row.
-    val tasksSnapshot = Var(Map.empty[String, TaskResponse])
+    // Synchronous view of catalog tasks by id, used to propose a task's default employee and duration when it is picked in a row, and to tell the
+    // durations that differ from the catalog on submit. An edited template starts from the catalog tasks it embeds, so a submit while the catalog is
+    // still loading (or failed to load) does not turn every duration into an override.
+    val embeddedTasks: Map[String, TaskResponse] = target match
+      case ManufacturingTarget.New => Map.empty
+      case ManufacturingTarget.Edit(manufacturing) => manufacturing.tasks.map(task => task.id.toString -> task).toMap
+    val tasksSnapshot = Var(embeddedTasks)
     // Once the record is gone the draft cannot be saved, so it no longer counts as unsaved work (`None`): leaving does not ask.
     val draft = DraftGuard[Option[ManufacturingCatalogForm.State]](
       () => Option.unless(gone.now())(form.now()),
@@ -86,14 +86,10 @@ object ManufacturingFormView:
     val leave = () => draft.discardThen(onExit)
     val isDirty = form.signal.combineWith(gone.signal).map(_ => draft.isDirtyNow)
 
-    val taskOptions: Signal[List[(String, String)]] = deps.tasks.map {
-      case Some(Right(list)) => list.map(t => t.id.toString -> s"${t.name} (${Formats.duration(t.requiredMinutes)}h)")
-      case _ => Nil
-    }
-    val tasksById: Signal[Map[String, TaskResponse]] = deps.tasks.map {
-      case Some(Right(list)) => list.map(task => task.id.toString -> task).toMap
-      case _ => Map.empty
-    }
+    val taskOptions: Signal[List[(String, String)]] =
+      deps.tasks.loadedOr(List.empty[(String, String)])(_.map(t => t.id.toString -> s"${t.name} (${Formats.duration(t.requiredMinutes)}h)"))
+    val tasksById: Signal[Map[String, TaskResponse]] =
+      deps.tasks.loadedOr(Map.empty[String, TaskResponse])(_.map(task => task.id.toString -> task).toMap)
 
     /** Where to move the focus for `field`: the "no task" issue points at the first row's task select. */
     def focusTarget(field: Field): String = field match
@@ -139,25 +135,24 @@ object ManufacturingFormView:
       end if
     end submit
 
-    def rowSignal(row: TaskRowState): Signal[TaskRowState] =
-      form.signal.map(_.taskRows.find(_.key == row.key).getOrElse(row))
-
     def updateTaskRow(key: Int)(patch: TaskRowState => TaskRowState): Unit =
       form.update(state => state.copy(taskRows = state.taskRows.map(row => if row.key == key then patch(row) else row)))
 
     val issues: Signal[List[FieldIssue[Field]]] = form.signal.map(_.issues)
     def errorOf(field: Field): Signal[Option[String]] = issues.map(_.messageFor(field)).distinct
 
-    def taskSelect(row: TaskRowState, bind: Modifier[HtmlElement]): HtmlElement =
+    def taskSelect(row: TaskRowState, rowSignal: Signal[TaskRowState], bind: Modifier[HtmlElement]): HtmlElement =
       searchableSelect(
-        rowSignal(row).map(_.taskId),
+        rowSignal.map(_.taskId),
         Observer[String] { next =>
-          // Propose the newly picked task's default employee and its catalog duration; both fields stay overridable.
+          // Propose the newly picked task's default employee and its catalog duration; both fields stay overridable. Picking the task already in the
+          // row again keeps what the row has.
           val picked = tasksSnapshot.now().get(next)
           val proposedEmployee = picked.flatMap(_.defaultEmployeeId).map(_.toString).getOrElse("")
           val proposedHours = picked.map(task => Formats.duration(task.requiredMinutes)).getOrElse("")
           updateTaskRow(row.key)(current =>
-            current.copy(taskId = next, dependsOn = current.dependsOn.filter(_ != next), employeeId = proposedEmployee, hours = proposedHours),
+            if next == current.taskId then current
+            else current.copy(taskId = next, dependsOn = current.dependsOn.filter(_ != next), employeeId = proposedEmployee, hours = proposedHours),
           )
         },
         taskOptions,
@@ -175,21 +170,22 @@ object ManufacturingFormView:
         }
       }
 
-    def employeeSelect(row: TaskRowState, bind: Modifier[HtmlElement]): HtmlElement =
+    def employeeSelect(row: TaskRowState, rowSignal: Signal[TaskRowState], bind: Modifier[HtmlElement]): HtmlElement =
       selectInput(
-        rowSignal(row).map(_.employeeId),
+        rowSignal.map(_.employeeId),
         Observer[String](next => updateTaskRow(row.key)(_.copy(employeeId = next))),
         deps.employeeOptions,
       ).amend(bind)
 
-    def hoursInput(row: TaskRowState, bind: Modifier[HtmlElement]): HtmlElement =
+    def hoursInput(row: TaskRowState, rowSignal: Signal[TaskRowState], bind: Modifier[HtmlElement]): HtmlElement =
       textInput(
-        rowSignal(row).map(_.hours),
+        rowSignal.map(_.hours),
         Observer[String](next => updateTaskRow(row.key)(_.copy(hours = next))),
         "1:35",
       ).amend(bind)
 
-    def renderTaskRow(row: TaskRowState): HtmlElement =
+    /** The card of the task row `row` (its first value), following the row's current value `rowSignal`. */
+    def renderTaskRow(row: TaskRowState, rowSignal: Signal[TaskRowState]): HtmlElement =
       val position: Signal[Int] = form.signal.map(_.taskRows.indexWhere(_.key == row.key) + 1).distinct
       div(
         cls := "space-y-3 rounded-lg border border-slate-200 p-3",
@@ -198,7 +194,7 @@ object ManufacturingFormView:
           div(
             cls := "min-w-0 flex-1",
             Components.field(touch.spec("Task", ManufacturingCatalogForm.rowTaskId(row.key), true, errorOf(Field.RowTask(row.key))))(bind =>
-              taskSelect(row, bind),
+              taskSelect(row, rowSignal, bind),
             ),
           ),
           button(
@@ -214,15 +210,15 @@ object ManufacturingFormView:
         ),
         div(
           cls := "grid grid-cols-1 gap-x-6 gap-y-4 sm:grid-cols-2",
-          Components.field(FieldSpec("Dipendente predefinito", s"mfg-row-${row.key}-employee"))(bind => employeeSelect(row, bind)),
+          Components.field(FieldSpec("Dipendente predefinito", s"mfg-row-${row.key}-employee"))(bind => employeeSelect(row, rowSignal, bind)),
           Components.field(
             touch.spec("Durata (h:mm)", ManufacturingCatalogForm.rowDurationId(row.key), true, errorOf(Field.RowDuration(row.key))),
-          )(bind => hoursInput(row, bind)),
+          )(bind => hoursInput(row, rowSignal, bind)),
         ),
         checkboxChips(
           "Dipende da",
           dependencyChoices(row),
-          rowSignal(row).map(_.dependsOn),
+          rowSignal.map(_.dependsOn),
           (depId, isChecked) =>
             updateTaskRow(row.key)(current =>
               if isChecked then current.copy(dependsOn = current.dependsOn + depId) else current.copy(dependsOn = current.dependsOn - depId),
@@ -261,7 +257,7 @@ object ManufacturingFormView:
           aria.live := "polite",
           child.maybe <-- tasksError.map(_.map(message => div(cls := "text-xs font-medium text-rose-600", message))),
         ),
-        children <-- form.signal.map(_.taskRows).split(_.key)((_, initialRow, _) => renderTaskRow(initialRow)),
+        children <-- form.signal.map(_.taskRows).split(_.key)((_, initialRow, rowSignal) => renderTaskRow(initialRow, rowSignal)),
         button(
           tpe := "button",
           cls := s"$btnSmall min-h-10 md:min-h-0",
@@ -286,12 +282,14 @@ object ManufacturingFormView:
         materialsContext --> currentMaterialsContext.writer,
         materialsLoadedSignal --> materialsLoaded.writer,
         // The "not loaded" issue has no line to sit under: shown here once a submit was attempted.
-        child.maybe <-- touch.submittedSignal.combineWith(form.signal, materialsContext, materialsLoadedSignal).map {
-          (attempted, state, ctx, loaded) =>
-            Option.when(attempted && !loaded)(state.materialIssues(ctx, loaded).headOption).flatten.map { issue =>
-              div(cls := "text-xs font-medium text-rose-600", role := "alert", issue.message)
-            }
-        },
+        // `distinct` on the message: the alert is rebuilt (and announced) only when it changes, not on every keystroke.
+        child.maybe <-- touch.submittedSignal
+          .combineWith(form.signal, materialsContext, materialsLoadedSignal)
+          .map((attempted, state, ctx, loaded) =>
+            Option.when(attempted && !loaded)(state.materialIssues(ctx, loaded).headOption).flatten.map(_.message),
+          )
+          .distinct
+          .map(_.map(message => div(cls := "text-xs font-medium text-rose-600", role := "alert", message))),
         child <-- materialRows.signal.map(_.isEmpty).distinct.map { empty =>
           if empty then
             div(

@@ -40,8 +40,6 @@ object OrderDrafts:
    */
   final case class MfgSnapshot(key: Int, core: MfgCoreState, tasks: List[TaskState], materials: List[MaterialDrafts.Row] = Nil)
 
-  private def parseUuid(value: String): Option[UUID] = Try(UUID.fromString(value).nn).toOption
-
   /** Trims free text and collapses blank strings to `None` (an empty value clears the field). */
   private def normalizeStr(value: String): Option[String] = Some(value.trim.nn).filter(_.nonEmpty)
 
@@ -143,7 +141,7 @@ object OrderDrafts:
           minutes * times,
           Some(0),
           None,
-          taskEmployees.get(task.id.toString).flatMap(parseUuid),
+          taskEmployees.get(task.id.toString).flatMap(Uuids.parse),
         )
       },
       template.dependencies.map(dependency => TaskDependencyDto(dependency.taskId, dependency.dependsOn)),
@@ -152,7 +150,7 @@ object OrderDrafts:
       None,
       None,
       template.description,
-      parseUuid(employeeId),
+      Uuids.parse(employeeId),
       None,
       Some(times),
     )
@@ -164,14 +162,14 @@ object OrderDrafts:
    */
   def fromCustom(core: MfgCoreState, tasks: List[TaskState], completionDate: String, newId: () => UUID): ManufacturingDto =
     val scheduled = tasks.flatMap { ts =>
-      parseUuid(ts.taskId).map { taskId =>
-        ScheduledTaskDto(newId(), taskId, "pending", Formats.parseDuration(ts.hours).getOrElse(0), Some(0), None, parseUuid(ts.employeeId))
+      Uuids.parse(ts.taskId).map { taskId =>
+        ScheduledTaskDto(newId(), taskId, "pending", Formats.parseDuration(ts.hours).getOrElse(0), Some(0), None, Uuids.parse(ts.employeeId))
       }
     }
     val selectedIds = scheduled.map(_.taskId.toString).toSet
     val dependencies = tasks.flatMap { ts =>
-      parseUuid(ts.taskId).flatMap { taskId =>
-        val dependsOn = ts.dependsOn.toList.filter(dep => selectedIds.contains(dep) && dep != taskId.toString).flatMap(parseUuid)
+      Uuids.parse(ts.taskId).flatMap { taskId =>
+        val dependsOn = ts.dependsOn.toList.filter(dep => selectedIds.contains(dep) && dep != taskId.toString).flatMap(Uuids.parse)
         if dependsOn.isEmpty then None else Some(TaskDependencyDto(taskId, dependsOn))
       }
     }
@@ -186,7 +184,7 @@ object OrderDrafts:
       None,
       None,
       normalizeStr(core.description),
-      parseUuid(core.employeeId),
+      Uuids.parse(core.employeeId),
       None,
       Some(quantityOf(core)),
     )
@@ -406,7 +404,7 @@ object OrderDrafts:
     def at(field: HeaderField, message: String): Issue = Issue(IssueTarget.Header(field), message)
     List(
       if isBlankText(header.customerId) then Some(at(HeaderField.Customer, "Cliente obbligatorio"))
-      else Option.when(parseUuid(header.customerId.trim.nn).isEmpty)(at(HeaderField.Customer, "Seleziona un cliente valido dall'elenco")),
+      else Option.when(Uuids.parse(header.customerId.trim.nn).isEmpty)(at(HeaderField.Customer, "Seleziona un cliente valido dall'elenco")),
       Option.when(isBlankText(header.creationDate))(at(HeaderField.CreationDate, "Data di creazione obbligatoria")),
       Option.when(isBlankText(header.deliveryDate))(at(HeaderField.DeliveryDate, "Data di consegna cliente obbligatoria")),
       Option.when(isBlankText(header.workDeadline))(at(HeaderField.WorkDeadline, "Deadline fine lavorazione obbligatoria")),
@@ -437,11 +435,11 @@ object OrderDrafts:
         val noTasks = Option.when(snapshot.tasks.isEmpty)(at(MfgField.Tasks, "aggiungi almeno un task")).toList
         val rows = snapshot.tasks.zipWithIndex.flatMap { (task, row) =>
           def atRow(field: TaskField, message: String): Issue = Issue(IssueTarget.Task(key, row, field), s"$prefix, task ${row + 1}: $message")
-          val taskId = parseUuid(task.taskId.trim.nn)
+          val taskId = Uuids.parse(task.taskId.trim.nn)
           val taskIssue =
             if taskId.isEmpty then Some(atRow(TaskField.Task, "seleziona un task"))
             else
-              val repeated = snapshot.tasks.take(row).exists(earlier => parseUuid(earlier.taskId.trim.nn).map(_.toString) == taskId.map(_.toString))
+              val repeated = snapshot.tasks.take(row).exists(earlier => Uuids.parse(earlier.taskId.trim.nn).map(_.toString) == taskId.map(_.toString))
               Option.when(repeated)(atRow(TaskField.Task, "task già presente in questa lavorazione"))
           val durationIssue =
             if isBlankText(task.hours) then Some(atRow(TaskField.Duration, "durata obbligatoria"))
@@ -494,7 +492,7 @@ object OrderDrafts:
           (durations.size, durations.sum * quantityOf(snapshot.core))
         }
       else
-        val selected = snapshot.tasks.filter(task => parseUuid(task.taskId.trim.nn).isDefined)
+        val selected = snapshot.tasks.filter(task => Uuids.parse(task.taskId.trim.nn).isDefined)
         (selected.size, selected.flatMap(task => Formats.parseDuration(task.hours)).sum)
     MfgTotals(tasks, minutes, MaterialDrafts.totalCost(snapshot.materials, materials))
 
@@ -532,7 +530,7 @@ object OrderDrafts:
   def stockWarnings(rows: List[MaterialDrafts.Row], requirements: List[MaterialRequirementResponse]): Map[UUID, StockWarning] =
     val demand = rows
       .filterNot(MaterialDrafts.isBlank)
-      .flatMap(row => parseUuid(row.materialId.trim.nn).zip(WarehouseFormats.parseDecimal(row.quantity, MaterialDrafts.quantityScale)))
+      .flatMap(row => Uuids.parse(row.materialId.trim.nn).zip(WarehouseFormats.parseDecimal(row.quantity, MaterialDrafts.quantityScale)))
       .groupMapReduce(_._1)((_, quantity) => BigDecimal(quantity))(_ + _)
     requirements.flatMap { requirement =>
       for

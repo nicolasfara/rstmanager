@@ -1,20 +1,14 @@
 package io.github.nicolasfara.rstmanager.hr.service
 
-import java.time.Instant
-import java.util.UUID
-
-import scala.concurrent.duration.*
-
 import io.github.nicolasfara.rstmanager.hr.domain.calendar.*
 import io.github.nicolasfara.rstmanager.hr.domain.calendar.events.CompanyCalendarEvent
 import io.github.nicolasfara.rstmanager.service.codecs.HrCodecs.given
-import io.github.nicolasfara.rstmanager.service.registry.StreamReader
+import io.github.nicolasfara.rstmanager.service.registry.{ EntityCommands, StreamReader }
 
 import cats.effect.{ IO, Resource }
-import cats.syntax.all.*
 import edomata.backend.Backend
 import edomata.backend.eventsourcing.{ AggregateState, Backend as EventSourcedBackend }
-import edomata.core.CommandMessage
+import edomata.core.{ CommandMessage, DomainService }
 import edomata.skunk.{ BackendCodec, CirceCodec, SkunkDriver }
 import skunk.Session
 
@@ -32,7 +26,10 @@ object CompanyCalendarApp:
 
   type EntityBackend = EventSourcedBackend[IO, CompanyCalendar, CompanyCalendarEvent, CompanyCalendarError, CompanyCalendarService.Notification]
 
-  final case class Store(entity: EntityBackend, reader: StreamReader[CompanyCalendar, CompanyCalendarEvent, CompanyCalendarError])
+  final case class Store(entity: EntityBackend, reader: StreamReader[CompanyCalendar, CompanyCalendarEvent, CompanyCalendarError]):
+    /** The calendar service, compiled once. */
+    lazy val service: DomainService[IO, CommandMessage[CompanyCalendarService.Command], CompanyCalendarError] =
+      entity.compile(CompanyCalendarService[IO])
 
   def build(pool: Resource[IO, Session[IO]]): Resource[IO, Store] =
     for
@@ -40,7 +37,7 @@ object CompanyCalendarApp:
         .builder(CompanyCalendarService)
         .use(SkunkDriver("company_calendar", pool))
         .inMemSnapshot(1)
-        .withRetryConfig(retryInitialDelay = 2.seconds)
+        .withRetryConfig(retryInitialDelay = EntityCommands.retryInitialDelay)
         .build
       reader <- Resource.eval(StreamReader[CompanyCalendar, CompanyCalendarEvent, CompanyCalendarError]("company_calendar", pool, 1))
     yield Store(entity, reader)
@@ -63,10 +60,5 @@ object CompanyCalendarApp:
     }
 
   private def dispatch(store: Store, command: CompanyCalendarService.Command): IO[Either[CompanyCalendarError, Unit]] =
-    val service = store.entity.compile(CompanyCalendarService[IO])
-    for
-      commandId <- IO(UUID.randomUUID().nn.toString)
-      now <- IO(Instant.now().nn)
-      result <- service(CommandMessage(commandId, now, calendarAddress, command))
-    yield result.bimap(_.head, _ => ())
+    EntityCommands.dispatch(store.service, calendarAddress, command)
 end CompanyCalendarApp

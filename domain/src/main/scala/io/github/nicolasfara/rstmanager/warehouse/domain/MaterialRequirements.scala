@@ -4,7 +4,7 @@ import io.github.nicolasfara.rstmanager.warehouse.domain.material.{ MaterialId, 
 import io.github.nicolasfara.rstmanager.work.domain.manufacturing.ManufacturingCode
 import io.github.nicolasfara.rstmanager.work.domain.manufacturing.scheduled.ScheduledManufacturing.CompletedManufacturing
 import io.github.nicolasfara.rstmanager.work.domain.manufacturing.scheduled.ScheduledManufacturingId
-import io.github.nicolasfara.rstmanager.work.domain.order.{ Order, OrderData, OrderId, OrderNumber, OrderPriority }
+import io.github.nicolasfara.rstmanager.work.domain.order.{ Order, OrderId, OrderNumber, OrderPriority }
 
 import com.github.nscala_time.time.Imports.LocalDate
 import io.github.iltotore.iron.*
@@ -110,7 +110,7 @@ object MaterialRequirements:
       val stock = material.ledger.balanceAt(today)
       val lines = byMaterial.getOrElse(id, Nil).sortBy(_.sortKey)
       val committed = lines.map(_.required).sum
-      val requirement = MaterialRequirement(id, stock, clamped(committed), SignedQuantity.saturating(stock.value - committed))
+      val requirement = MaterialRequirement(id, stock, Quantity.saturating(committed), SignedQuantity.saturating(stock.value - committed))
       (requirement, shortagesOf(stock.value, lines))
     }
     Requirements(
@@ -119,7 +119,14 @@ object MaterialRequirements:
       unknown
         .sortBy(line => (line.materialId.value.toString, line.orderId.value.toString, line.manufacturingId.value.toString))
         .map(line =>
-          UnknownMaterialDemand(line.orderId, line.orderNumber, line.manufacturingId, line.manufacturingCode, line.materialId, clamped(line.required)),
+          UnknownMaterialDemand(
+            line.orderId,
+            line.orderNumber,
+            line.manufacturingId,
+            line.manufacturingCode,
+            line.materialId,
+            Quantity.saturating(line.required),
+          ),
         ),
     )
   end compute
@@ -128,7 +135,7 @@ object MaterialRequirements:
    * The material lines of the manufacturings not completed of an open order; repeated lines of a material (forbidden by the decisions) are summed.
    */
   private def demandOf(orderId: OrderId, order: Order): List[Demand] =
-    openData(order).toList.flatMap { data =>
+    order.activeData.toList.flatMap { data =>
       data.setOfManufacturing.toList.filter {
         case _: CompletedManufacturing => false
         case _ => true
@@ -154,12 +161,6 @@ object MaterialRequirements:
       }
     }
 
-  /** The data of an order still open (in progress or suspended): the only ones that still need materials. */
-  private def openData(order: Order): Option[OrderData] = order match
-    case Order.InProgressOrder(data, _) => Some(data)
-    case Order.SuspendedOrder(data, _, _, _) => Some(data)
-    case _ => None
-
   /** Allocates `stock` to `lines` in their order, reporting the lines the cumulated demand leaves uncovered. */
   private def shortagesOf(stock: Long, lines: List[Demand]): List[MaterialShortage] =
     lines
@@ -175,14 +176,11 @@ object MaterialRequirements:
               line.manufacturingId,
               line.manufacturingCode,
               line.materialId,
-              clamped(line.required),
-              clamped(missing),
+              Quantity.saturating(line.required),
+              Quantity.saturating(missing),
             ) :: shortages
         (total, next)
       }
       ._2
       .reverse
-
-  /** A sum of quantities clamped into the [[Quantity]] range. */
-  private def clamped(total: Long): Quantity = Quantity.option(total.max(0L)).getOrElse(Quantity.applyUnsafe(1000000000000L))
 end MaterialRequirements

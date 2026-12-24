@@ -18,6 +18,12 @@ class CompanyClosureTest extends AnyFlatSpecLike:
   private def errors[A](value: ValidatedNec[String, A]): List[String] =
     value.fold(_.toChain.toList, valid => fail(s"Unexpectedly valid: $valid"))
 
+  "The reason of a closure" should "lose its surrounding blanks, a blank one being rejected" in:
+    CompanyClosure.createPeriod(id, first, last, "  Estate ").map(_.reason: String).toOption shouldEqual Some("Estate")
+    CompanyClosure.createAnnual(id, 8, 15, " Ferragosto\t").map(_.reason: String).toOption shouldEqual Some("Ferragosto")
+    CompanyClosure.createPeriod(id, first, last, "   ").isValid shouldBe false
+    CompanyClosure.createAnnual(id, 8, 15, " ").isValid shouldBe false
+
   "A closure period" should "cover every day between its bounds, both included" in:
     val closure = validOrFail(CompanyClosure.createPeriod(id, first, last, "Chiusura estiva"))
 

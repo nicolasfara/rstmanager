@@ -31,18 +31,16 @@ object ApiClient:
 
   // ---- Low-level ---------------------------------------------------------------------------------
 
-  /** In-flight GET requests keyed by path. Concurrent identical GETs share the same Future instead of fanning out. */
-  private val inFlight = collection.mutable.Map.empty[String, Future[(Int, String)]]
-
-  /** Short-lived response cache for GET requests. Reduces redundant fetches when multiple subscribers react to the same tick. */
+  /**
+   * Short-lived cache of the GET responses: concurrent identical GETs share one request, and a successful response is served again for a short while,
+   * which avoids redundant fetches when several subscribers react to the same tick. Every mutation invalidates it when it starts and when it
+   * completes (see [[ResponseCache]]), so a read issued after a mutation never gets the data from before it.
+   */
   private val cacheTtlMs = 500.0
-  private case class CacheEntry(status: Int, text: String, expiresAt: Double)
-  private val responseCache = collection.mutable.Map.empty[String, CacheEntry]
+  private val cache = ResponseCache[(Int, String)](cacheTtlMs, () => js.Date.now(), (status, _) => isSuccess(status))
 
   /** Drops all cached responses; called on login/logout so no data leaks across sessions. */
-  def clearCache(): Unit =
-    responseCache.clear()
-    inFlight.clear()
+  def clearCache(): Unit = cache.clear()
 
   /** A request body with its media type: JSON for most calls, the raw bytes of a file for uploads. */
   private final case class Payload(contentType: String, content: dom.BodyInit)
@@ -115,7 +113,7 @@ object ApiClient:
             }
         result
       }
-      .recover { case err => Left(ApiError("network-error", errorMessage(err), Nil)) }
+      .recover(networkError)
 
   /** Hands `blob` to the browser as a download named `fileName`. */
   private def saveBlob(blob: dom.Blob, fileName: String): Result[Unit] =
@@ -134,30 +132,18 @@ object ApiClient:
 
   private def rawSend(method: dom.HttpMethod, path: String, body: Option[String]): Future[(Int, String)] =
     // String comparison sidesteps the missing CanEqual instance on dom.HttpMethod under -language:strictEquality.
-    if method.toString == "GET" then
-      responseCache.get(path) match
-        case Some(entry) if js.Date.now() < entry.expiresAt => Future.successful((entry.status, entry.text))
-        case _ =>
-          inFlight.get(path) match
-            case Some(existing) => existing
-            case None =>
-              val resultF = fetchWithRetry(path, transientRetryDelaysMs)
-              inFlight(path) = resultF
-              resultF.onComplete {
-                case Success((status, text)) =>
-                  if isSuccess(status) then responseCache(path) = CacheEntry(status, text, js.Date.now() + cacheTtlMs)
-                  inFlight.remove(path)
-                case Failure(_) => inFlight.remove(path)
-              }
-              resultF
-    else
-      evictResource(path)
-      authedFetch(method, path, jsonPayload(body))
+    if method.toString == "GET" then cache.get(path)(() => fetchWithRetry(path, transientRetryDelaysMs))
+    else mutation(authedFetch(method, path, jsonPayload(body)))
 
-  /** On any mutation, evicts all cached entries for the same base resource (first path segment): `/warehouse/...` drops every warehouse read. */
-  private def evictResource(path: String): Unit =
-    val baseSegment = "/" + path.stripPrefix("/").takeWhile(_ != '/')
-    responseCache.keys.filter(_.startsWith(baseSegment)).toList.foreach(responseCache.remove)
+  /**
+   * Runs a request that changes server data: the cached reads are invalidated when it starts and again when it completes, so neither a cached
+   * response nor a read still in flight from before it is served afterwards.
+   */
+  private def mutation[A](request: => Future[A]): Future[A] =
+    cache.invalidate()
+    val response = request
+    response.onComplete(_ => cache.invalidate())
+    response
 
   private def parseError(status: Int, text: String): ApiError =
     decode[ApiError](text).getOrElse(ApiError("http-error", s"HTTP $status", if text.isEmpty then Nil else List(text)))
@@ -165,6 +151,9 @@ object ApiClient:
   private def isSuccess(status: Int): Boolean = status >= 200 && status < 300
 
   private def errorMessage(err: Throwable): String = Option[String](err.getMessage).getOrElse("Errore di rete")
+
+  /** A transport failure (no response at all) as an [[Dtos.ApiError]]. */
+  private def networkError[A]: PartialFunction[Throwable, Result[A]] = { case err => Left(ApiError("network-error", errorMessage(err), Nil)) }
 
   /** A 401 means the token no longer satisfies the server: drop the session and go through the hosted login again. */
   private def handleUnauthorized(status: Int): Unit =
@@ -178,9 +167,7 @@ object ApiClient:
       Left(parseError(status, text))
 
   private def sendJson[A: Decoder](method: dom.HttpMethod, path: String, body: Option[String]): Future[Result[A]] =
-    rawSend(method, path, body)
-      .map((status, text) => decodeResponse[A](status, text))
-      .recover { case err => Left(ApiError("network-error", errorMessage(err), Nil)) }
+    rawSend(method, path, body).map((status, text) => decodeResponse[A](status, text)).recover(networkError)
 
   private def sendUnit(method: dom.HttpMethod, path: String, body: Option[String]): Future[Result[Unit]] =
     rawSend(method, path, body).map { (status, text) =>
@@ -188,163 +175,176 @@ object ApiClient:
       else
         handleUnauthorized(status)
         Left(parseError(status, text))
-    }.recover { case err => Left(ApiError("network-error", errorMessage(err), Nil)) }
+    }.recover(networkError)
 
   private def jsonBody[A: Encoder](value: A): Option[String] = Some(value.asJson.noSpaces)
 
+  /** `GET path`, decoded as `A`. */
+  private def get[A: Decoder](path: String): Future[Result[A]] = sendJson(dom.HttpMethod.GET, path, None)
+
+  /** `POST path` with the JSON `body` (if any), decoded as `A`. */
+  private def post[A: Decoder](path: String, body: Option[String]): Future[Result[A]] = sendJson(dom.HttpMethod.POST, path, body)
+
+  /** `PUT path` with the JSON `body`, decoded as `A`. */
+  private def put[A: Decoder](path: String, body: Option[String]): Future[Result[A]] = sendJson(dom.HttpMethod.PUT, path, body)
+
+  /** `DELETE path`, answering the updated resource decoded as `A`. */
+  private def delete[A: Decoder](path: String): Future[Result[A]] = sendJson(dom.HttpMethod.DELETE, path, None)
+
+  /** `DELETE path`, answering no content. */
+  private def deleteUnit(path: String): Future[Result[Unit]] = sendUnit(dom.HttpMethod.DELETE, path, None)
+
+  /**
+   * `POST path` with the bytes of an Excel workbook `file` as the body, decoded as `A`. A real upload (not `dryRun`) changes the data, so it
+   * invalidates the cached reads like any mutation.
+   */
+  private def upload[A: Decoder](path: String, file: dom.File, dryRun: Boolean): Future[Result[A]] =
+    val bytes: dom.Blob = file
+    val send = () => authedFetch(dom.HttpMethod.POST, path, Some(Payload(xlsxMediaType, bytes)))
+    val response = if dryRun then send() else mutation(send())
+    response.map((status, text) => decodeResponse[A](status, text)).recover(networkError)
+
   // ---- Employees ---------------------------------------------------------------------------------
 
-  def listEmployees(): Future[Result[List[EmployeeResponse]]] = sendJson(dom.HttpMethod.GET, "/employees", None)
+  def listEmployees(): Future[Result[List[EmployeeResponse]]] = get("/employees")
   def createEmployee(request: EmployeeRequest): Future[Result[EmployeeResponse]] =
-    sendJson(dom.HttpMethod.POST, "/employees", jsonBody(request))
+    post("/employees", jsonBody(request))
   def updateEmployee(id: UUID, request: EmployeeRequest): Future[Result[EmployeeResponse]] =
-    sendJson(dom.HttpMethod.PUT, s"/employees/$id", jsonBody(request))
-  def deleteEmployee(id: UUID): Future[Result[Unit]] = sendUnit(dom.HttpMethod.DELETE, s"/employees/$id", None)
+    put(s"/employees/$id", jsonBody(request))
+  def deleteEmployee(id: UUID): Future[Result[Unit]] = deleteUnit(s"/employees/$id")
 
   // ---- Company calendar --------------------------------------------------------------------------
 
-  def listClosures(): Future[Result[List[ClosureResponse]]] = sendJson(dom.HttpMethod.GET, "/company-calendar/closures", None)
+  def listClosures(): Future[Result[List[ClosureResponse]]] = get("/company-calendar/closures")
   def createClosure(request: ClosureRequest): Future[Result[ClosureResponse]] =
-    sendJson(dom.HttpMethod.POST, "/company-calendar/closures", jsonBody(request))
+    post("/company-calendar/closures", jsonBody(request))
   def updateClosure(id: UUID, request: ClosureRequest): Future[Result[ClosureResponse]] =
-    sendJson(dom.HttpMethod.PUT, s"/company-calendar/closures/$id", jsonBody(request))
-  def deleteClosure(id: UUID): Future[Result[Unit]] = sendUnit(dom.HttpMethod.DELETE, s"/company-calendar/closures/$id", None)
+    put(s"/company-calendar/closures/$id", jsonBody(request))
+  def deleteClosure(id: UUID): Future[Result[Unit]] = deleteUnit(s"/company-calendar/closures/$id")
 
   // ---- Customers ---------------------------------------------------------------------------------
 
-  def listCustomers(): Future[Result[List[CustomerResponse]]] = sendJson(dom.HttpMethod.GET, "/customers", None)
+  def listCustomers(): Future[Result[List[CustomerResponse]]] = get("/customers")
   def createCustomer(request: CustomerRequest): Future[Result[CustomerResponse]] =
-    sendJson(dom.HttpMethod.POST, "/customers", jsonBody(request))
+    post("/customers", jsonBody(request))
   def updateCustomer(id: UUID, request: CustomerRequest): Future[Result[CustomerResponse]] =
-    sendJson(dom.HttpMethod.PUT, s"/customers/$id", jsonBody(request))
-  def deleteCustomer(id: UUID): Future[Result[Unit]] = sendUnit(dom.HttpMethod.DELETE, s"/customers/$id", None)
+    put(s"/customers/$id", jsonBody(request))
+  def deleteCustomer(id: UUID): Future[Result[Unit]] = deleteUnit(s"/customers/$id")
 
   // ---- Tasks (catalog) ---------------------------------------------------------------------------
 
-  def listTasks(): Future[Result[List[TaskResponse]]] = sendJson(dom.HttpMethod.GET, "/tasks", None)
+  def listTasks(): Future[Result[List[TaskResponse]]] = get("/tasks")
   def createTask(request: TaskRequest): Future[Result[TaskResponse]] =
-    sendJson(dom.HttpMethod.POST, "/tasks", jsonBody(request))
+    post("/tasks", jsonBody(request))
   def updateTask(id: UUID, request: TaskRequest): Future[Result[TaskResponse]] =
-    sendJson(dom.HttpMethod.PUT, s"/tasks/$id", jsonBody(request))
-  def deleteTask(id: UUID): Future[Result[Unit]] = sendUnit(dom.HttpMethod.DELETE, s"/tasks/$id", None)
+    put(s"/tasks/$id", jsonBody(request))
+  def deleteTask(id: UUID): Future[Result[Unit]] = deleteUnit(s"/tasks/$id")
 
   // ---- Manufacturings (catalog) ------------------------------------------------------------------
 
-  def listManufacturingCatalog(): Future[Result[List[ManufacturingCatalogResponse]]] = sendJson(dom.HttpMethod.GET, "/manufacturings", None)
-  def readManufacturingCatalog(id: UUID): Future[Result[ManufacturingCatalogResponse]] = sendJson(dom.HttpMethod.GET, s"/manufacturings/$id", None)
+  def listManufacturingCatalog(): Future[Result[List[ManufacturingCatalogResponse]]] = get("/manufacturings")
+  def readManufacturingCatalog(id: UUID): Future[Result[ManufacturingCatalogResponse]] = get(s"/manufacturings/$id")
   def createManufacturingCatalog(request: ManufacturingCatalogRequest): Future[Result[ManufacturingCatalogResponse]] =
-    sendJson(dom.HttpMethod.POST, "/manufacturings", jsonBody(request))
+    post("/manufacturings", jsonBody(request))
   def updateManufacturingCatalog(id: UUID, request: ManufacturingCatalogRequest): Future[Result[ManufacturingCatalogResponse]] =
-    sendJson(dom.HttpMethod.PUT, s"/manufacturings/$id", jsonBody(request))
-  def deleteManufacturingCatalog(id: UUID): Future[Result[Unit]] = sendUnit(dom.HttpMethod.DELETE, s"/manufacturings/$id", None)
+    put(s"/manufacturings/$id", jsonBody(request))
+  def deleteManufacturingCatalog(id: UUID): Future[Result[Unit]] = deleteUnit(s"/manufacturings/$id")
 
   // ---- Orders ------------------------------------------------------------------------------------
 
-  def listOrders(): Future[Result[List[OrderResponse]]] = sendJson(dom.HttpMethod.GET, "/orders", None)
-  def nextOrderNumber(): Future[Result[NextOrderNumberResponse]] = sendJson(dom.HttpMethod.GET, "/orders/next-number", None)
-  def getOrder(id: UUID): Future[Result[OrderResponse]] = sendJson(dom.HttpMethod.GET, s"/orders/$id", None)
+  def listOrders(): Future[Result[List[OrderResponse]]] = get("/orders")
+  def nextOrderNumber(): Future[Result[NextOrderNumberResponse]] = get("/orders/next-number")
+  def getOrder(id: UUID): Future[Result[OrderResponse]] = get(s"/orders/$id")
   def createOrder(request: OrderRequest): Future[Result[OrderResponse]] =
-    sendJson(dom.HttpMethod.POST, "/orders", jsonBody(request))
+    post("/orders", jsonBody(request))
   def updateOrder(id: UUID, request: OrderUpdateRequest): Future[Result[OrderResponse]] =
-    sendJson(dom.HttpMethod.PUT, s"/orders/$id", jsonBody(request))
+    put(s"/orders/$id", jsonBody(request))
   def orderTransition(id: UUID, request: TransitionRequest): Future[Result[OrderResponse]] =
-    sendJson(dom.HttpMethod.POST, s"/orders/$id/transitions", jsonBody(request))
+    post(s"/orders/$id/transitions", jsonBody(request))
   def updateScheduledTask(
       orderId: UUID,
       manufacturingId: UUID,
       taskId: UUID,
       request: TaskProgressUpdateRequest,
   ): Future[Result[OrderResponse]] =
-    sendJson(dom.HttpMethod.PUT, s"/orders/$orderId/manufacturings/$manufacturingId/tasks/$taskId", jsonBody(request))
+    put(s"/orders/$orderId/manufacturings/$manufacturingId/tasks/$taskId", jsonBody(request))
 
   /**
    * Completes a whole manufacturing (Operator): its open tasks are closed and the manufacturing is completed; when it was the last open one, the
    * order is completed too.
    */
   def completeManufacturing(orderId: UUID, manufacturingId: UUID): Future[Result[OrderResponse]] =
-    sendJson(dom.HttpMethod.POST, s"/orders/$orderId/manufacturings/$manufacturingId/complete", None)
+    post(s"/orders/$orderId/manufacturings/$manufacturingId/complete", None)
 
   /**
    * Completes one scheduled task (Operator) together with every task it transitively depends on that is still open, atomically; the manufacturing and
    * then the order are completed too when nothing is left open.
    */
   def completeTaskWithDependencies(orderId: UUID, manufacturingId: UUID, taskId: UUID): Future[Result[OrderResponse]] =
-    sendJson(dom.HttpMethod.POST, s"/orders/$orderId/manufacturings/$manufacturingId/tasks/$taskId/complete", None)
+    post(s"/orders/$orderId/manufacturings/$manufacturingId/tasks/$taskId/complete", None)
   def addManufacturing(orderId: UUID, request: ManufacturingDto): Future[Result[OrderResponse]] =
-    sendJson(dom.HttpMethod.POST, s"/orders/$orderId/manufacturings", jsonBody(request))
+    post(s"/orders/$orderId/manufacturings", jsonBody(request))
   def removeManufacturing(orderId: UUID, manufacturingId: UUID): Future[Result[OrderResponse]] =
-    sendJson(dom.HttpMethod.DELETE, s"/orders/$orderId/manufacturings/$manufacturingId", None)
+    delete(s"/orders/$orderId/manufacturings/$manufacturingId")
   def updateManufacturing(orderId: UUID, manufacturingId: UUID, request: ManufacturingUpdateRequest): Future[Result[OrderResponse]] =
-    sendJson(dom.HttpMethod.PUT, s"/orders/$orderId/manufacturings/$manufacturingId", jsonBody(request))
+    put(s"/orders/$orderId/manufacturings/$manufacturingId", jsonBody(request))
   def updateOrderDependencies(orderId: UUID, request: OrderDependenciesUpdateRequest): Future[Result[OrderResponse]] =
-    sendJson(dom.HttpMethod.PUT, s"/orders/$orderId/dependencies", jsonBody(request))
+    put(s"/orders/$orderId/dependencies", jsonBody(request))
   def updateTaskDependencies(orderId: UUID, manufacturingId: UUID, request: TaskDependenciesUpdateRequest): Future[Result[OrderResponse]] =
-    sendJson(dom.HttpMethod.PUT, s"/orders/$orderId/manufacturings/$manufacturingId/dependencies", jsonBody(request))
+    put(s"/orders/$orderId/manufacturings/$manufacturingId/dependencies", jsonBody(request))
   def addManufacturingTask(orderId: UUID, manufacturingId: UUID, request: AddTaskRequest): Future[Result[OrderResponse]] =
-    sendJson(dom.HttpMethod.POST, s"/orders/$orderId/manufacturings/$manufacturingId/tasks", jsonBody(request))
+    post(s"/orders/$orderId/manufacturings/$manufacturingId/tasks", jsonBody(request))
   def removeManufacturingTask(orderId: UUID, manufacturingId: UUID, taskId: UUID): Future[Result[OrderResponse]] =
-    sendJson(dom.HttpMethod.DELETE, s"/orders/$orderId/manufacturings/$manufacturingId/tasks/$taskId", None)
+    delete(s"/orders/$orderId/manufacturings/$manufacturingId/tasks/$taskId")
   def setPreferredEmployee(orderId: UUID, manufacturingId: UUID, employeeId: Option[UUID]): Future[Result[OrderResponse]] =
-    sendJson(dom.HttpMethod.PUT, s"/orders/$orderId/manufacturings/$manufacturingId/employee", jsonBody(SetPreferredEmployeeRequest(employeeId)))
+    put(s"/orders/$orderId/manufacturings/$manufacturingId/employee", jsonBody(SetPreferredEmployeeRequest(employeeId)))
   def setTaskPreferredEmployee(orderId: UUID, manufacturingId: UUID, taskId: UUID, employeeId: Option[UUID]): Future[Result[OrderResponse]] =
-    sendJson(
-      dom.HttpMethod.PUT,
-      s"/orders/$orderId/manufacturings/$manufacturingId/tasks/$taskId/employee",
-      jsonBody(SetPreferredEmployeeRequest(employeeId)),
-    )
+    put(s"/orders/$orderId/manufacturings/$manufacturingId/tasks/$taskId/employee", jsonBody(SetPreferredEmployeeRequest(employeeId)))
 
   /**
    * Replaces the material lines of a manufacturing (Operator; only while the order is in progress or suspended, 409 `order-not-editable` otherwise).
    * A line without `unitPrice` keeps its frozen price, or a new line freezes the material's current customer price.
    */
   def setManufacturingMaterials(orderId: UUID, manufacturingId: UUID, materials: List[MaterialLineDto]): Future[Result[OrderResponse]] =
-    sendJson(dom.HttpMethod.PUT, s"/orders/$orderId/manufacturings/$manufacturingId/materials", jsonBody(MaterialsUpdateRequest(materials)))
+    put(s"/orders/$orderId/manufacturings/$manufacturingId/materials", jsonBody(MaterialsUpdateRequest(materials)))
   def deleteOrder(id: UUID, reason: Option[String]): Future[Result[Unit]] =
-    val query = reason.filter(_.nonEmpty).fold("")(r => s"?reason=${js.URIUtils.encodeURIComponent(r)}")
-    sendUnit(dom.HttpMethod.DELETE, s"/orders/$id$query", None)
+    deleteUnit(s"/orders/$id${queryString(List("reason" -> reason))}")
 
   // ---- Planning ----------------------------------------------------------------------------------
 
-  def currentPlanning(): Future[Result[PlanningStateDto]] = sendJson(dom.HttpMethod.GET, "/planning/attempts/current", None)
+  def currentPlanning(): Future[Result[PlanningStateDto]] = get("/planning/attempts/current")
   def createPlanningAttempt(request: PlanningAttemptRequest): Future[Result[PlanningAttemptResponse]] =
-    sendJson(dom.HttpMethod.POST, "/planning/attempts", jsonBody(request))
+    post("/planning/attempts", jsonBody(request))
   def simulateOrder(request: OrderSimulationRequest): Future[Result[OrderSimulationResponse]] =
-    sendJson(dom.HttpMethod.POST, "/planning/simulate", jsonBody(request))
+    post("/planning/simulate", jsonBody(request))
   def checkOrder(request: OrderRequest): Future[Result[OrderFeasibilityResponse]] =
-    sendJson(dom.HttpMethod.POST, "/planning/orders/check", jsonBody(request))
+    post("/planning/orders/check", jsonBody(request))
 
   // ---- Warehouse ---------------------------------------------------------------------------------
-  // Every warehouse endpoint lives under `/warehouse`, so any warehouse mutation evicts all cached warehouse reads (see `rawSend`).
 
-  def listSuppliers(): Future[Result[List[SupplierResponse]]] = sendJson(dom.HttpMethod.GET, "/warehouse/suppliers", None)
+  def listSuppliers(): Future[Result[List[SupplierResponse]]] = get("/warehouse/suppliers")
   def createSupplier(request: SupplierRequest): Future[Result[SupplierResponse]] =
-    sendJson(dom.HttpMethod.POST, "/warehouse/suppliers", jsonBody(request))
+    post("/warehouse/suppliers", jsonBody(request))
   def updateSupplier(id: UUID, request: SupplierRequest): Future[Result[SupplierResponse]] =
-    sendJson(dom.HttpMethod.PUT, s"/warehouse/suppliers/$id", jsonBody(request))
-  def deleteSupplier(id: UUID): Future[Result[Unit]] = sendUnit(dom.HttpMethod.DELETE, s"/warehouse/suppliers/$id", None)
+    put(s"/warehouse/suppliers/$id", jsonBody(request))
+  def deleteSupplier(id: UUID): Future[Result[Unit]] = deleteUnit(s"/warehouse/suppliers/$id")
 
   def listMaterials(includeArchived: Boolean): Future[Result[List[MaterialResponse]]] =
     val query = if includeArchived then "?includeArchived=true" else ""
-    sendJson(dom.HttpMethod.GET, s"/warehouse/materials$query", None)
+    get(s"/warehouse/materials$query")
   def createMaterial(request: MaterialRequest): Future[Result[MaterialResponse]] =
-    sendJson(dom.HttpMethod.POST, "/warehouse/materials", jsonBody(request))
+    post("/warehouse/materials", jsonBody(request))
   def updateMaterial(id: UUID, request: MaterialRequest): Future[Result[MaterialResponse]] =
-    sendJson(dom.HttpMethod.PUT, s"/warehouse/materials/$id", jsonBody(request))
+    put(s"/warehouse/materials/$id", jsonBody(request))
 
   /**
    * Bulk import of materials from an Excel workbook (Admin): the `.xlsx` bytes are the request body, not a multipart form. With `dryRun` the server
    * only validates the file and says what an upload would do; otherwise it saves everything or, on any problem, nothing (422 `import-rejected` with
-   * one detail per problem). A real import may also create suppliers: both live under `/warehouse`, so the eviction drops every cached warehouse
-   * read. It runs when the response arrives, since the import can take a while and reads cached meanwhile would be stale.
+   * one detail per problem). A real import (it may also create suppliers) invalidates the cached reads when it starts and again when the response
+   * arrives, since the import can take a while and reads made meanwhile may be stale.
    */
   def importMaterials(file: dom.File, dryRun: Boolean): Future[Result[MaterialImportResponse]] =
-    val path = s"/warehouse/materials/import${queryString(List("dryRun" -> Some(dryRun.toString)))}"
-    val bytes: dom.Blob = file
-    val response = authedFetch(dom.HttpMethod.POST, path, Some(Payload(xlsxMediaType, bytes)))
-    if !dryRun then response.onComplete(_ => evictResource(path))
-    response
-      .map((status, text) => decodeResponse[MaterialImportResponse](status, text))
-      .recover { case err => Left(ApiError("network-error", errorMessage(err), Nil)) }
+    upload(s"/warehouse/materials/import${queryString(List("dryRun" -> Some(dryRun.toString)))}", file, dryRun)
 
   /**
    * Downloads the update workbook (Viewer): every active material with its MPNs and today's stock, in the columns read back by
@@ -356,56 +356,50 @@ object ApiClient:
   /**
    * Bulk update of existing materials from the edited update workbook (Admin), sent as in [[importMaterials]]: with `dryRun` the server only says
    * what an upload would change; otherwise it updates the materials and records the stock adjustments. A file refused as a whole is a 422
-   * `import-rejected` with one detail per problem. A real upload evicts every cached warehouse read when the response arrives.
+   * `import-rejected` with one detail per problem. A real upload invalidates the cached reads like the import.
    */
   def bulkUpdateMaterials(file: dom.File, dryRun: Boolean): Future[Result[MaterialBulkUpdateResponse]] =
-    val path = s"/warehouse/materials/bulk-update${queryString(List("dryRun" -> Some(dryRun.toString)))}"
-    val bytes: dom.Blob = file
-    val response = authedFetch(dom.HttpMethod.POST, path, Some(Payload(xlsxMediaType, bytes)))
-    if !dryRun then response.onComplete(_ => evictResource(path))
-    response
-      .map((status, text) => decodeResponse[MaterialBulkUpdateResponse](status, text))
-      .recover { case err => Left(ApiError("network-error", errorMessage(err), Nil)) }
+    upload(s"/warehouse/materials/bulk-update${queryString(List("dryRun" -> Some(dryRun.toString)))}", file, dryRun)
 
   /** `DELETE` on a material archives it: it stays readable (with `includeArchived`) for the warehouse history. */
-  def archiveMaterial(id: UUID): Future[Result[Unit]] = sendUnit(dom.HttpMethod.DELETE, s"/warehouse/materials/$id", None)
+  def archiveMaterial(id: UUID): Future[Result[Unit]] = deleteUnit(s"/warehouse/materials/$id")
 
   def recordPurchase(materialId: UUID, request: PurchaseRequest): Future[Result[MovementRecordedResponse]] =
-    sendJson(dom.HttpMethod.POST, s"/warehouse/materials/$materialId/purchases", jsonBody(request))
+    post(s"/warehouse/materials/$materialId/purchases", jsonBody(request))
   def recordUnload(materialId: UUID, request: UnloadRequest): Future[Result[MovementRecordedResponse]] =
-    sendJson(dom.HttpMethod.POST, s"/warehouse/materials/$materialId/unloads", jsonBody(request))
+    post(s"/warehouse/materials/$materialId/unloads", jsonBody(request))
   def recordAdjustment(materialId: UUID, request: AdjustmentRequest): Future[Result[MovementRecordedResponse]] =
-    sendJson(dom.HttpMethod.POST, s"/warehouse/materials/$materialId/adjustments", jsonBody(request))
+    post(s"/warehouse/materials/$materialId/adjustments", jsonBody(request))
 
   /** Voids a movement (Admin); the server requires a non-blank `reason`. */
   def voidMovement(materialId: UUID, movementId: UUID, reason: String): Future[Result[Unit]] =
-    sendUnit(dom.HttpMethod.DELETE, s"/warehouse/materials/$materialId/movements/$movementId${queryString(List("reason" -> Some(reason)))}", None)
+    deleteUnit(s"/warehouse/materials/$materialId/movements/$movementId${queryString(List("reason" -> Some(reason)))}")
 
   /** The movements of a material from `from` to `to` (`YYYY-MM-DD`, inclusive, both optional) with the running balance. */
   def listMovements(materialId: UUID, from: Option[String], to: Option[String]): Future[Result[MovementsResponse]] =
-    sendJson(dom.HttpMethod.GET, s"/warehouse/materials/$materialId/movements${queryString(List("from" -> from, "to" -> to))}", None)
+    get(s"/warehouse/materials/$materialId/movements${queryString(List("from" -> from, "to" -> to))}")
 
   /** The delivery notes ("DDT") dated from `from` to `to` (`YYYY-MM-DD`, inclusive) of `supplierId`, every filter optional; newest first. */
   def listDeliveryNotes(from: Option[String], to: Option[String], supplierId: Option[UUID]): Future[Result[List[DeliveryNoteResponse]]] =
     val query = queryString(List("from" -> from, "to" -> to, "supplierId" -> supplierId.map(_.toString)))
-    sendJson(dom.HttpMethod.GET, s"/warehouse/delivery-notes$query", None)
-  def getDeliveryNote(id: UUID): Future[Result[DeliveryNoteResponse]] = sendJson(dom.HttpMethod.GET, s"/warehouse/delivery-notes/$id", None)
+    get(s"/warehouse/delivery-notes$query")
+  def getDeliveryNote(id: UUID): Future[Result[DeliveryNoteResponse]] = get(s"/warehouse/delivery-notes/$id")
 
   /** Registers a delivery note (Operator): it loads the stock of every material of its lines. */
   def createDeliveryNote(request: DeliveryNoteRequest): Future[Result[DeliveryNoteResponse]] =
-    sendJson(dom.HttpMethod.POST, "/warehouse/delivery-notes", jsonBody(request))
+    post("/warehouse/delivery-notes", jsonBody(request))
 
   /** Replaces a delivery note (Operator): the server voids the stock loads of its previous version and records the new ones. */
   def updateDeliveryNote(id: UUID, request: DeliveryNoteRequest): Future[Result[DeliveryNoteResponse]] =
-    sendJson(dom.HttpMethod.PUT, s"/warehouse/delivery-notes/$id", jsonBody(request))
+    put(s"/warehouse/delivery-notes/$id", jsonBody(request))
 
   /** Cancels a delivery note (Admin), removing the stock it loaded; the server requires a non-blank `reason`. */
   def cancelDeliveryNote(id: UUID, reason: String): Future[Result[DeliveryNoteResponse]] =
-    sendJson(dom.HttpMethod.POST, s"/warehouse/delivery-notes/$id/cancel", jsonBody(CancelDeliveryNoteRequest(reason)))
+    post(s"/warehouse/delivery-notes/$id/cancel", jsonBody(CancelDeliveryNoteRequest(reason)))
 
   /** The warehouse at the end of day `at` (`YYYY-MM-DD`, not after today). */
   def warehouseState(at: String): Future[Result[WarehouseStateResponse]] =
-    sendJson(dom.HttpMethod.GET, s"/warehouse/state${queryString(List("at" -> Some(at)))}", None)
+    get(s"/warehouse/state${queryString(List("at" -> Some(at)))}")
 
   /** Downloads the Excel workbook of the warehouse at the end of day `at` (`YYYY-MM-DD`) as `magazzino-<at>.xlsx`. */
   def exportWarehouse(at: String): Future[Result[Unit]] =
@@ -414,18 +408,18 @@ object ApiClient:
   /** Incoming/outgoing stock value per `granularity` (`week` or `month`) bucket from `from` to `to`. */
   def warehouseFlows(from: String, to: String, granularity: String): Future[Result[FlowReportResponse]] =
     val query = queryString(List("from" -> Some(from), "to" -> Some(to), "granularity" -> Some(granularity)))
-    sendJson(dom.HttpMethod.GET, s"/warehouse/flows$query", None)
+    get(s"/warehouse/flows$query")
 
   /** What was bought from each supplier, per MPN, from `from` to `to`. */
   def supplierSpend(from: String, to: String): Future[Result[SupplierSpendReportResponse]] =
-    sendJson(dom.HttpMethod.GET, s"/warehouse/supplier-spend${queryString(List("from" -> Some(from), "to" -> Some(to)))}", None)
+    get(s"/warehouse/supplier-spend${queryString(List("from" -> Some(from), "to" -> Some(to)))}")
 
   /**
    * Stock, commitment of the open orders and availability per material, plus the manufacturings short of material. `excludeOrder` leaves an order out
    * of the demand (the form editing it counts its own lines).
    */
   def materialRequirements(excludeOrder: Option[UUID]): Future[Result[MaterialRequirementsResponse]] =
-    sendJson(dom.HttpMethod.GET, s"/warehouse/material-requirements${queryString(List("excludeOrder" -> excludeOrder.map(_.toString)))}", None)
+    get(s"/warehouse/material-requirements${queryString(List("excludeOrder" -> excludeOrder.map(_.toString)))}")
 
   /** `?a=1&b=2` from the present, non-blank parameters (values URI-encoded); empty when none is left. */
   private def queryString(params: List[(String, Option[String])]): String =

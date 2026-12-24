@@ -1,6 +1,7 @@
 package io.gitbub.nicolasfara.rstmanager.ui.warehouse
 
 import io.gitbub.nicolasfara.rstmanager.api.Dtos.{ ApiError, MaterialBulkUpdateResponse, MaterialChangeDto }
+import io.gitbub.nicolasfara.rstmanager.ui.ListSearch
 import org.scalatest.funsuite.AnyFunSuite
 import org.scalatest.matchers.should.Matchers
 
@@ -77,7 +78,7 @@ final class MaterialBulkUpdateSpec extends AnyFunSuite with Matchers:
     reset.checked(chosen.selection, Right(summary)) shouldBe reset
 
   test("the search fields are code, description, and change lines"):
-    searchFields(change) shouldBe List("TES-001", "Tessuto blu", "Prezzo cliente 10,00 → 10,50", "Giacenza 40 → 38 (−2)")
+    ListSearch.materialChange(change) shouldBe List("TES-001", "Tessuto blu", "Prezzo cliente 10,00 → 10,50", "Giacenza 40 → 38 (−2)")
 
   test("texts agree in number"):
     applyLabel(1) shouldBe "Applica 1 aggiornamento"
@@ -90,4 +91,15 @@ final class MaterialBulkUpdateSpec extends AnyFunSuite with Matchers:
     confirmationText(MaterialBulkUpdateResponse(false, 1, 3, 0, List("A", "B"), List("C", "D"))) shouldBe
       "Aggiornato 1 materiale. Registrate 3 rettifiche di giacenza. 2 codici sconosciuti ignorati. 2 materiali ignorati per errori."
     confirmationText(nothing) shouldBe "Aggiornati 0 materiali."
+
+  test("statusText and applyButtonText explain each phase"):
+    statusText(Phase.Idle) shouldBe "Scegli un file .xlsx da verificare."
+    statusText(Phase.Checked(summary)) shouldBe "Pronto: 2 materiali da aggiornare."
+    statusText(Phase.Checked(nothing)) shouldBe "Nessun materiale da aggiornare."
+    statusText(Phase.Applying(summary)) shouldBe "Aggiornamento in corso…"
+    statusText(Phase.Applied(summary)) shouldBe "Aggiornamento completato."
+    applyButtonText(Phase.Checked(summary)) shouldBe "Applica 2 aggiornamenti"
+    applyButtonText(Phase.Checked(nothing)) shouldBe "Applica"
+    applyButtonText(Phase.Applying(summary)) shouldBe "Aggiornamento…"
+    applyButtonText(Phase.Idle) shouldBe "Applica"
 end MaterialBulkUpdateSpec

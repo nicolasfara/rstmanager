@@ -12,12 +12,15 @@ import io.gitbub.nicolasfara.rstmanager.api.Dtos.*
 import io.gitbub.nicolasfara.rstmanager.auth.Role
 import io.gitbub.nicolasfara.rstmanager.ui.{
   AppBus,
+  BusinessDay,
   DraftGuard,
   FormFocus,
   FormTouch,
+  IsoDay,
   Notifications,
   Pagination,
   Paging,
+  RegistryPage,
   TableSort,
   WarehouseFormats,
 }
@@ -69,7 +72,7 @@ object MaterialSheetView:
       onEdit: MaterialResponse => Unit,
       onExit: () => Unit,
   ): HtmlElement =
-    val today = WarehousePage.today()
+    val today = BusinessDay.today()
     // The latest known state of the material: the tab's list, or the answer to a movement just recorded.
     val latest = Var(material)
     // True once a successful reload of the list no longer has the material.
@@ -143,7 +146,8 @@ object MaterialSheetView:
           list.find(_.id == material.id) match
             case Some(found) =>
               latest.set(found)
-              gone.set(false)
+              // Listed but archived meanwhile (the list shows the archived materials too): an active one can no longer be moved.
+              gone.set(!material.archived && found.archived)
             case None => gone.set(true)
         case _ => ()
       },
@@ -167,7 +171,7 @@ object MaterialSheetView:
     textInput(valueSignal, writer, placeholderText).amend(inputMode := "decimal")
 
   private def piecesHint(unit: String): Option[String] =
-    Option.when(WarehouseFormats.MeasureUnit.fromWire(unit).exists(!_.allowsFractions))("Solo quantità intere")
+    Option.when(WarehouseFormats.countsWhole(unit))("Solo quantità intere")
 
   /** The hints of a field joined with " · ", `None` when there is none. */
   private def hints(texts: Option[String]*): Option[String] = Some(texts.flatten.mkString(" · ")).filter(_.nonEmpty)
@@ -372,7 +376,7 @@ object MaterialSheetView:
           case MovementKind.Unload => unloadFields
           case MovementKind.Adjustment => adjustmentFields
         },
-        child.maybe <-- submitError.signal.map(_.map(err => errorBanner(err).amend(idAttr := submitErrorId))),
+        RegistryPage.submitError(submitError.signal, submitErrorId),
         div(
           cls := "flex flex-wrap items-center gap-3 border-t border-slate-100 pt-3",
           dirtyNote(unsaved),
@@ -386,13 +390,15 @@ object MaterialSheetView:
 
   /** The movements list with its filters, newest first; `recorded` (the movement just recorded on the page) is marked and brings back page 1. */
   private def movementsView(material: MaterialResponse, recorded: Signal[Option[UUID]]): HtmlElement =
-    val today = WarehousePage.today()
+    val today = BusinessDay.today()
     val from = Var("")
     val to = Var("")
     val actionError = Var(Option.empty[ApiError])
     val pendingVoid = Var(Option.empty[MovementResponse])
     val voidReason = Var("")
     val pager = Pagination(Paging.defaultPageSize)
+    // The layout on screen: the table from `lg` up, the cards below; only that one is built.
+    val wide = mediaMatches("(min-width: 1024px)")
     val sort = TableSort[MovementResponse](pager)(
       // Day, then recording order: the order of the running balance.
       "date" -> Column.by[MovementResponse, (String, Int)](m => (m.on, m.sequence)),
@@ -424,7 +430,7 @@ object MaterialSheetView:
         actionError.set(None)
         ApiClient.voidMovement(material.id, movement.id, reason).foreach {
           case Right(_) => AppBus.mutatedWarehouse()
-          case Left(err) => showError(actionError, "Annullo movimento")(err)
+          case Left(err) => showBannerError(actionError, "Annullo movimento")(err)
         }
       }
 
@@ -604,28 +610,31 @@ object MaterialSheetView:
           pager.view(sort.sorted(list.movements)) { page =>
             div(
               // Phone and tablet: stacked cards. From lg: the table.
-              div(cls := "divide-y divide-slate-100 rounded-md border border-slate-200 lg:hidden", page.map(renderMovementCard)),
-              div(
-                cls := "hidden overflow-x-auto rounded-md border border-slate-200 lg:block",
-                table(
-                  cls := "w-full text-sm",
-                  thead(
-                    cls := "border-b border-slate-200 bg-slate-50 text-left text-xs uppercase tracking-wide text-slate-500",
-                    tr(
-                      sort.header("date", "Data", "px-3 py-2"),
-                      sort.header("kind", "Tipo", "px-3 py-2"),
-                      sort.header("origin", "Fornitore / Origine", "px-3 py-2"),
-                      sort.header("quantity", "Quantità", "px-3 py-2 text-right"),
-                      sort.header("unitCost", "Costo unit.", "px-3 py-2 text-right"),
-                      sort.header("value", "Valore", "px-3 py-2 text-right"),
-                      sort.header("balance", "Saldo", "px-3 py-2 text-right"),
-                      th(cls := "px-3 py-2", "Motivo / Note"),
-                      th(cls := "px-3 py-2", span(cls := "sr-only", "Azioni")),
+              child <-- wide.map { onWide =>
+                if !onWide then div(cls := "divide-y divide-slate-100 rounded-md border border-slate-200 lg:hidden", page.map(renderMovementCard))
+                else
+                  div(
+                    cls := "hidden overflow-x-auto rounded-md border border-slate-200 lg:block",
+                    table(
+                      cls := "w-full text-sm",
+                      thead(
+                        cls := "border-b border-slate-200 bg-slate-50 text-left text-xs uppercase tracking-wide text-slate-500",
+                        tr(
+                          sort.header("date", "Data", "px-3 py-2"),
+                          sort.header("kind", "Tipo", "px-3 py-2"),
+                          sort.header("origin", "Fornitore / Origine", "px-3 py-2"),
+                          sort.header("quantity", "Quantità", "px-3 py-2 text-right"),
+                          sort.header("unitCost", "Costo unit.", "px-3 py-2 text-right"),
+                          sort.header("value", "Valore", "px-3 py-2 text-right"),
+                          sort.header("balance", "Saldo", "px-3 py-2 text-right"),
+                          th(cls := "px-3 py-2", "Motivo / Note"),
+                          th(cls := "px-3 py-2", span(cls := "sr-only", "Azioni")),
+                        ),
+                      ),
+                      tbody(page.map(renderMovement)),
                     ),
-                  ),
-                  tbody(page.map(renderMovement)),
-                ),
-              ),
+                  )
+              },
             )
           },
       )

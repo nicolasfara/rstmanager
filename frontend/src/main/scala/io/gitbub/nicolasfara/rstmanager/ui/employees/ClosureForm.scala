@@ -3,9 +3,8 @@ package io.gitbub.nicolasfara.rstmanager.ui.employees
 import java.util.UUID
 
 import io.gitbub.nicolasfara.rstmanager.api.Dtos.{ ClosureRequest, ClosureResponse }
+import io.gitbub.nicolasfara.rstmanager.ui.{ Formats, IsoDay }
 import io.gitbub.nicolasfara.rstmanager.ui.FormValidation.{ messages, FieldIssue }
-import io.gitbub.nicolasfara.rstmanager.ui.Formats
-import io.gitbub.nicolasfara.rstmanager.ui.warehouse.IsoDay
 
 /** Pure (DOM-free) state of the company-closure create/edit page: request building and field-addressed validation. */
 object ClosureForm:

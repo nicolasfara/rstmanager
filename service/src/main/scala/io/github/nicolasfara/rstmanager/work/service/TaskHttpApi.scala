@@ -34,9 +34,10 @@ object TaskHttpApi:
     def fromDomain(task: Task): TaskResponse =
       TaskResponse(task.id.value, task.name, task.taskDescription, task.requiredDuration.value, task.defaultEmployeeId.map(_.value))
 
-  private def conflict(error: TaskError): ApiFailure = error match
+  /** The answer to a rejected command on task `id`. */
+  private[service] def failure(error: TaskError, id: UUID): ApiFailure = error match
     case TaskError.TaskAlreadyExists => ApiError.conflict("task-already-exists", "A task with this id already exists.", Nil)
-    case TaskError.TaskNotFound => ApiError.notFound("Task", "")
+    case TaskError.TaskNotFound => ApiError.notFound("Task", id.toString)
     case TaskError.TaskIdMismatch => ApiError.conflict("task-id-mismatch", "The task id does not match the addressed task.", Nil)
 
   given Codec[TaskRequest] = deriveCodec
@@ -81,50 +82,31 @@ object TaskHttpApi:
     security.secure(delete, Role.Admin)(deleteLogic(store, manufacturings)),
   )
 
+  // Unexpected failures are answered by the safety net of `ApiSecurity.secure`.
+
   private def createLogic(store: TaskApp.Store)(request: TaskRequest): IO[Either[ApiFailure, TaskResponse]] =
-    IO(UUID.randomUUID().nn).flatMap { id =>
+    IO.randomUUID.flatMap { id =>
       request.toDomain(id).toEither match
         case Left(errors) => IO.pure(ApiError.validation(errors).asLeft)
-        case Right(task) =>
-          TaskApp.create(store, task).attempt.map {
-            case Left(error) => ApiError.internal(error).asLeft
-            case Right(Left(error)) => conflict(error).asLeft
-            case Right(Right(())) => TaskResponse.fromDomain(task).asRight
-          }
+        case Right(task) => TaskApp.create(store, task).map(_.bimap(failure(_, id), _ => TaskResponse.fromDomain(task)))
     }
 
   private def listLogic(store: TaskApp.Store): IO[Either[ApiFailure, List[TaskResponse]]] =
-    TaskApp.list(store).attempt.map(_.bimap(ApiError.internal, _.map(TaskResponse.fromDomain)))
+    TaskApp.list(store).map(_.map(TaskResponse.fromDomain).asRight)
 
   private def readLogic(store: TaskApp.Store)(id: UUID): IO[Either[ApiFailure, TaskResponse]] =
-    TaskApp.get(store, TaskId(id)).attempt.map {
-      case Left(error) => ApiError.internal(error).asLeft
-      case Right(Some(task)) => TaskResponse.fromDomain(task).asRight
-      case Right(None) => ApiError.notFound("Task", id.toString).asLeft
-    }
+    TaskApp.get(store, TaskId(id)).map(_.map(TaskResponse.fromDomain).toRight(ApiError.notFound("Task", id.toString)))
 
   private def updateLogic(store: TaskApp.Store)(id: UUID, request: TaskRequest): IO[Either[ApiFailure, TaskResponse]] =
     request.toDomain(id).toEither match
       case Left(errors) => IO.pure(ApiError.validation(errors).asLeft)
-      case Right(task) =>
-        TaskApp.update(store, task).attempt.map {
-          case Left(error) => ApiError.internal(error).asLeft
-          case Right(Left(TaskError.TaskNotFound)) => ApiError.notFound("Task", id.toString).asLeft
-          case Right(Left(error)) => conflict(error).asLeft
-          case Right(Right(())) => TaskResponse.fromDomain(task).asRight
-        }
+      case Right(task) => TaskApp.update(store, task).map(_.bimap(failure(_, id), _ => TaskResponse.fromDomain(task)))
 
   private def deleteLogic(store: TaskApp.Store, manufacturings: ManufacturingApp.Store)(id: UUID): IO[Either[ApiFailure, Unit]] =
     ManufacturingApp.findByTaskId(manufacturings, TaskId(id)).flatMap {
       case usedBy if usedBy.nonEmpty =>
         val details = usedBy.map(manufacturing => s"${manufacturing.code} - ${manufacturing.name}")
         IO.pure(ApiError.conflict("task-in-use", "Il task è usato da una o più lavorazioni a catalogo.", details).asLeft)
-      case _ =>
-        TaskApp.delete(store, TaskId(id)).attempt.map {
-          case Left(error) => ApiError.internal(error).asLeft
-          case Right(Left(TaskError.TaskNotFound)) => ApiError.notFound("Task", id.toString).asLeft
-          case Right(Left(error)) => conflict(error).asLeft
-          case Right(Right(())) => ().asRight
-        }
+      case _ => TaskApp.delete(store, TaskId(id)).map(_.leftMap(failure(_, id)))
     }
 end TaskHttpApi

@@ -80,13 +80,6 @@ enum ScheduledTask(val id: ScheduledTaskId, val taskId: TaskId, val expectedDura
     case InProgressTask(_, _, _, _) => ScheduledTaskError.TaskAlreadyInProgress.asLeft
     case PendingTask(_, _, _) => ScheduledTaskError.TaskMustBeInProgress.asLeft
 
-  /** Marks a pending task as started. */
-  def markAsInProgress: Either[ScheduledTaskError, ScheduledTask] = this match
-    case PendingTask(id, taskId, expectedDuration) =>
-      InProgressTask(id, taskId, expectedDuration, TaskDuration(0)).asRight[ScheduledTaskError]
-    case InProgressTask(_, _, _, _) => ScheduledTaskError.TaskAlreadyInProgress.asLeft
-    case CompletedTask(_, _, _, _, _) => ScheduledTaskError.TaskAlreadyCompleted.asLeft
-
   /** Advances the progress of an in-progress task by the given duration. */
   def advanceInProgressTask(withDuration: TaskDuration): Either[ScheduledTaskError, ScheduledTask] = mustBeInProgress
     .map(_.focus(_.completedDuration).modify(_ + withDuration))

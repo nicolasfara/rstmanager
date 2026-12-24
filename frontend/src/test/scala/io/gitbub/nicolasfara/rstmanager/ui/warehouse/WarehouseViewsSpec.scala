@@ -3,6 +3,7 @@ package io.gitbub.nicolasfara.rstmanager.ui.warehouse
 import java.util.UUID
 
 import io.gitbub.nicolasfara.rstmanager.api.Dtos.*
+import io.gitbub.nicolasfara.rstmanager.ui.{ ListSearch, SearchTerms }
 import org.scalatest.funsuite.AnyFunSuite
 import org.scalatest.matchers.should.Matchers
 
@@ -14,6 +15,14 @@ final class WarehouseViewsSpec extends AnyFunSuite with Matchers:
   private given CanEqual[StateRowResponse, StateRowResponse] = CanEqual.derived
 
   private val today = "2026-11-01" // a Sunday
+
+  /** The rows the "Storico" search keeps for `query`, as the tab filters them. */
+  private def filterRows(rows: List[StateRowResponse], query: String): List[StateRowResponse] =
+    rows.filter(row => SearchTerms.matchesAny(query, ListSearch.stateRow(row)))
+
+  /** The delivery notes the "DDT" search keeps for `query`, as the tab filters them. */
+  private def filterDeliveryNotes(notes: List[DeliveryNoteResponse], query: String): List[DeliveryNoteResponse] =
+    notes.filter(note => SearchTerms.matchesAny(query, ListSearch.deliveryNote(note)))
 
   // ---- periods -----------------------------------------------------------------------------------
 

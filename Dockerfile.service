@@ -10,13 +10,13 @@ ENV SBT_OPTS="-Dsbt.supershell=false"
 COPY build.sbt ./
 COPY project ./project
 
-RUN sbt -batch domain/update service/update
+RUN sbt -batch "domain/update; service/update"
 
 COPY domain/src/main ./domain/src/main
 COPY service/src/main ./service/src/main
 
 RUN sbt -batch service/assembly \
-  && cp service/target/scala-*/rstmanager-service.jar /tmp/rstmanager-service.jar
+  && cp target/out/jvm/scala-*/rstmanager-service/rstmanager-service.jar /tmp/rstmanager-service.jar
 
 FROM ${RUNTIME_IMAGE} AS runtime
 

@@ -9,6 +9,7 @@ lazy val logbackVersion = "1.6.8"
 lazy val tapirVersion = "1.14.2"
 lazy val log4catsVersion = "2.8.0"
 lazy val fastexcelVersion = "0.20.3"
+lazy val circeVersion = "0.14.17"
 lazy val projectScalacOptions = Seq(
   "-encoding",
   "utf-8",
@@ -24,8 +25,8 @@ lazy val projectScalacOptions = Seq(
 )
 lazy val sharedDependencies = Seq(
   "com.github.nscala-time" %% "nscala-time" % "3.2.0",
-  "io.circe" %% "circe-core" % "0.14.17",
-  "io.circe" %% "circe-generic" % "0.14.17",
+  "io.circe" %% "circe-core" % circeVersion,
+  "io.circe" %% "circe-generic" % circeVersion,
   "io.github.iltotore" %% "iron" % "3.4.1",
   "io.github.iltotore" %% "iron-cats" % "3.4.1",
   "org.scalactic" %% "scalactic" % "3.2.20",
@@ -113,8 +114,6 @@ lazy val service = project
     ) ++ sharedDependencies
   )
 
-lazy val circeVersion = "0.14.15"
-
 lazy val frontend = project
   .in(file("frontend"))
   .enablePlugins(ScalaJSPlugin)
@@ -126,15 +125,15 @@ lazy val frontend = project
     scalaJSLinkerConfig ~= {
       _.withModuleKind(ModuleKind.ESModule)
     },
-    // The frontend is a Scala.js module: it needs `%%%` (Scala.js) artifacts and cannot depend on the
-    // JVM `domain`/`service` code, so the API DTOs are mirrored locally with circe codecs.
+    // The frontend is a Scala.js module: under sbt 2 `%%` resolves to Scala.js (sjs1) artifacts here. It cannot depend on
+    // the JVM `domain`/`service` code, so the API DTOs are mirrored locally with circe codecs.
     libraryDependencies ++= Seq(
-      "org.scala-js" %%% "scalajs-dom" % "2.8.0",
-      "com.raquo" %%% "laminar" % "17.2.0",
-      "io.circe" %%% "circe-core" % circeVersion,
-      "io.circe" %%% "circe-generic" % circeVersion,
-      "io.circe" %%% "circe-parser" % circeVersion,
-      "org.scalatest" %%% "scalatest" % "3.2.20" % Test
+      "org.scala-js" %% "scalajs-dom" % "2.8.0",
+      "com.raquo" %% "laminar" % "17.2.0",
+      "io.circe" %% "circe-core" % circeVersion,
+      "io.circe" %% "circe-generic" % circeVersion,
+      "io.circe" %% "circe-parser" % circeVersion,
+      "org.scalatest" %% "scalatest" % "3.2.20" % Test
     )
   )
 

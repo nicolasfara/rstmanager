@@ -1,4 +1,4 @@
-package io.gitbub.nicolasfara.rstmanager.ui.warehouse
+package io.gitbub.nicolasfara.rstmanager.ui
 
 import org.scalatest.funsuite.AnyFunSuite
 import org.scalatest.matchers.should.Matchers

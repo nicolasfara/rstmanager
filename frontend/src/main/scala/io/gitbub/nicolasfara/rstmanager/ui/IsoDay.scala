@@ -1,7 +1,8 @@
-package io.gitbub.nicolasfara.rstmanager.ui.warehouse
+package io.gitbub.nicolasfara.rstmanager.ui
 
 /**
- * Pure (DOM-free) calendar arithmetic on the `YYYY-MM-DD` days the warehouse API exchanges: proleptic Gregorian, no time of day, no time zone.
+ * Pure (DOM-free) calendar arithmetic on the `YYYY-MM-DD` days the API exchanges (warehouse days, HR calendar days): proleptic Gregorian, no time of
+ * day, no time zone.
  *
  * The frontend has no `java.time`, and `js.Date` arithmetic drifts across daylight-saving changes, so days are converted to a count of days since
  * 1970-01-01 ("epoch day") and back with the civil-calendar algorithm by H. Hinnant.

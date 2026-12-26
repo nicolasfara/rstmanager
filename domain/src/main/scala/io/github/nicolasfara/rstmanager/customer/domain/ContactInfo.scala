@@ -1,5 +1,7 @@
 package io.github.nicolasfara.rstmanager.customer.domain
 
+import io.github.nicolasfara.rstmanager.TextInput
+
 import cats.data.ValidatedNec
 import cats.syntax.all.*
 import io.github.iltotore.iron.*
@@ -41,11 +43,6 @@ final case class ContactInfo(
     email: Option[String :| Email],
     phone: Option[String :| PhoneNumber],
 ) derives CanEqual:
-  /** Returns a copy with a different first name. */
-  def updateName(name: String :| Name): ContactInfo = this.focus(_.name).replace(name)
-
-  /** Returns a copy with a different surname. */
-  def updateSurname(surname: String :| Surname): ContactInfo = this.focus(_.surname).replace(surname)
 
   /** Returns a copy with a different email address. */
   def updateEmail(email: Option[String :| Email]): ContactInfo = this.focus(_.email).replace(email)
@@ -55,7 +52,8 @@ final case class ContactInfo(
 
 object ContactInfo:
   /**
-   * Builds `ContactInfo` from raw values after applying refined validation; a blank email or phone becomes absent.
+   * Builds `ContactInfo` from raw values after applying refined validation: surrounding blanks are dropped, so a blank name or surname is rejected,
+   * and a blank email or phone becomes absent.
    *
    * @param name
    *   Raw first name.
@@ -68,11 +66,10 @@ object ContactInfo:
    */
   def createContactInfo(name: String, surname: String, email: Option[String], phone: Option[String]): ValidatedNec[String, ContactInfo] =
     (
-      name.refineValidatedNec[Name],
-      surname.refineValidatedNec[Surname],
-      normalized(email).traverse(_.refineValidatedNec[Email]),
-      normalized(phone).traverse(_.refineValidatedNec[PhoneNumber]),
+      TextInput.trimmed(name).refineValidatedNec[Name],
+      TextInput.trimmed(surname).refineValidatedNec[Surname],
+      TextInput.normalized(email).traverse(_.refineValidatedNec[Email]),
+      TextInput.normalized(phone).traverse(_.refineValidatedNec[PhoneNumber]),
     ).mapN(ContactInfo.apply)
 
-  private def normalized(value: Option[String]): Option[String] = value.map(_.trim.nn).filter(_.nonEmpty)
 end ContactInfo

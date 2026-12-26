@@ -2,9 +2,6 @@ package io.gitbub.nicolasfara.rstmanager.ui.warehouse
 
 import java.util.UUID
 
-import scala.math.BigDecimal.RoundingMode
-import scala.util.Try
-
 import io.gitbub.nicolasfara.rstmanager.Equality.given
 import io.gitbub.nicolasfara.rstmanager.api.Dtos.{
   DeliveryNoteLineRequest,
@@ -13,8 +10,9 @@ import io.gitbub.nicolasfara.rstmanager.api.Dtos.{
   MaterialResponse,
   SupplierResponse,
 }
-import io.gitbub.nicolasfara.rstmanager.ui.FormValidation.{ messages, FieldIssue }
-import io.gitbub.nicolasfara.rstmanager.ui.WarehouseFormats
+import io.gitbub.nicolasfara.rstmanager.ui.{ FormText, Uuids, WarehouseFormats }
+import io.gitbub.nicolasfara.rstmanager.ui.FormValidation.{ messages, Checked, FieldIssue }
+import io.gitbub.nicolasfara.rstmanager.ui.WarehouseFormats.normalizedCode
 
 /**
  * Pure (DOM-free) state of the delivery note ("DDT") form: the header (day, number, supplier, note) and the lines, each a material bought under an
@@ -31,7 +29,7 @@ import io.gitbub.nicolasfara.rstmanager.ui.WarehouseFormats
 object DeliveryNoteForm:
 
   /** Decimals of a unit cost on the API (ten-thousandths of a euro). */
-  val costScale: Int = MovementForm.costScale
+  val costScale: Int = WarehouseFormats.priceScale
 
   // ---- Line options ------------------------------------------------------------------------------
 
@@ -57,7 +55,7 @@ object DeliveryNoteForm:
   /** The select key of `materialId` bought under a new MPN of the selected supplier. */
   def newMpnKey(materialId: UUID): String = s"$materialId|new"
 
-  private def materialIdOf(key: String): Option[UUID] = parseUuid(key.takeWhile(_ != '|'))
+  private def materialIdOf(key: String): Option[UUID] = Uuids.parse(key.takeWhile(_ != '|'))
 
   /** The options of `material` for `supplierId`: one per MPN of that supplier, else (active materials only) one "nuovo MPN". */
   def optionsOf(material: MaterialResponse, supplierId: UUID): List[LineOption] =
@@ -93,13 +91,20 @@ object DeliveryNoteForm:
 
     def material(id: UUID): Option[MaterialResponse] = byId.get(id)
 
+    /** The materials having an MPN, by supplier and normalized code (a code an archived material released may be reused by another one). */
+    private val byMpn: Map[(UUID, String), List[MaterialResponse]] =
+      materials.flatMap(material => material.mpns.map(mpn => (mpn.supplierId, normalizedCode(mpn.code)) -> material)).groupMap(_._1)(_._2)
+
+    /** The materials having the MPN `code` of `supplierId`, in the order of [[materials]]. */
+    def mpnOwners(supplierId: UUID, code: String): List[MaterialResponse] = byMpn.getOrElse((supplierId, normalizedCode(code)), Nil)
+
     /** Every option for the supplier `supplierId` (none while no supplier is selected). */
-    def options(supplierId: String): List[LineOption] = parseUuid(supplierId).fold(Nil)(supplier => materials.flatMap(optionsOf(_, supplier)))
+    def options(supplierId: String): List[LineOption] = Uuids.parse(supplierId).fold(Nil)(supplier => materials.flatMap(optionsOf(_, supplier)))
 
     /** The option `key` for the supplier `supplierId`, when it is one of its options. */
     def option(supplierId: String, key: String): Option[LineOption] =
       for
-        supplier <- parseUuid(supplierId)
+        supplier <- Uuids.parse(supplierId)
         material <- materialIdOf(key).flatMap(material)
         found <- optionsOf(material, supplier).find(_.key == key)
       yield found
@@ -166,13 +171,12 @@ object DeliveryNoteForm:
   def costText(cost: String): String = WarehouseFormats.decimalInputText(cost, 2, costScale)
 
   /** True when two canonical amounts are the same number (`"3.5"` and `"3.5000"`); false for text that is not a number. */
-  private def sameAmount(a: String, b: String): Boolean = Try(BigDecimal(a.trim.nn).compare(BigDecimal(b.trim.nn)) == 0).getOrElse(false)
+  private def sameAmount(a: String, b: String): Boolean =
+    WarehouseFormats.decimalOf(a).zip(WarehouseFormats.decimalOf(b)).exists((x, y) => x.compare(y) == 0)
 
   /** `row` with its cost set from `option`'s expected price (cleared when there is none), unless the user typed the cost. */
   private def prefill(row: Row, option: Option[LineOption]): Row =
     if row.costTouched then row else row.copy(unitCost = option.flatMap(_.expectedUnitCost).fold("")(costText))
-
-  private def normalizedCode(code: String): String = code.trim.nn.toUpperCase.nn
 
   final case class State(
       editingId: Option[UUID],
@@ -215,7 +219,7 @@ object DeliveryNoteForm:
           else
             val previousCode = context.option(supplierId, row.choice).flatMap(_.mpnCode)
             val candidates = for
-              supplier <- parseUuid(next).toList
+              supplier <- Uuids.parse(next).toList
               material <- materialIdOf(row.choice).flatMap(context.material).toList
               candidate <- optionsOf(material, supplier)
             yield candidate
@@ -258,7 +262,7 @@ object DeliveryNoteForm:
 
     /** The total of the delivery note: the sum of the readable line totals (2 decimals), like the server. */
     def total(context: Context): String =
-      rows.flatMap(lineTotal(_, context)).map(BigDecimal(_)).sum.setScale(2, RoundingMode.HALF_UP).bigDecimal.toPlainString.nn
+      WarehouseFormats.cents(rows.flatMap(lineTotal(_, context)).map(BigDecimal(_)).sum)
 
     /** How many lines will be sent: the rows something was entered in (blank rows are ignored). */
     def filledCount: Int = rows.count(!_.isBlank)
@@ -268,13 +272,7 @@ object DeliveryNoteForm:
       val code = row.newMpnCode.trim.nn
       if code.isEmpty then Left("Indica il codice del nuovo MPN")
       else
-        val owner = parseUuid(supplierId).flatMap { supplier =>
-          context.materials.find(material =>
-            material.id != option.materialId && material.mpns.exists(mpn =>
-              mpn.supplierId == supplier && normalizedCode(mpn.code) == normalizedCode(code),
-            ),
-          )
-        }
+        val owner = Uuids.parse(supplierId).flatMap(supplier => context.mpnOwners(supplier, code).find(_.id != option.materialId))
         owner.fold(Right(code))(material => Left(s"L'MPN ${normalizedCode(code)} di questo fornitore è già del materiale ${material.internalCode}"))
 
     /** One non-blank row as a request line, or its problems (messages without the row prefix), each tied to the input it is about. */
@@ -302,7 +300,7 @@ object DeliveryNoteForm:
     private def problems(context: Context): List[(FieldIssue[Field], String)] =
       val day = MovementForm.parseDay(date, today).left.toOption.map(Field.Date -> _)
       val numberCheck = Option.when(number.trim.nn.isEmpty)(Field.Number -> "Numero DDT obbligatorio")
-      val supplier = Option.when(parseUuid(supplierId).isEmpty)(Field.Supplier -> "Seleziona il fornitore")
+      val supplier = Option.when(Uuids.parse(supplierId).isEmpty)(Field.Supplier -> "Seleziona il fornitore")
       val headerProblems = (day ++ numberCheck ++ supplier).toList.map((field, message) => FieldIssue(field, message) -> message)
       val filled = rows.zipWithIndex.filterNot((row, _) => row.isBlank)
       // With only blank rows the first one is pointed at ("Seleziona il materiale"); the block-level message is for a note without rows.
@@ -324,6 +322,9 @@ object DeliveryNoteForm:
     /** Every validation problem, each tied to its field: the header first, then the lines (`Riga n: …`). */
     def issues(context: Context): List[FieldIssue[Field]] = problems(context).map(_._1)
 
+    /** [[issues]] and the [[inlineError]] of every field, validated once (what the editor derives each field's error from). */
+    def checked(context: Context): Checked[Field] = Checked.of(problems(context))
+
     /** The inline message of `field` (without the `Riga n:` prefix of a line), if it has a problem. */
     def inlineError(field: Field, context: Context): Option[String] = problems(context).collectFirst {
       case (issue, message) if issue.field == field => message
@@ -335,8 +336,8 @@ object DeliveryNoteForm:
       if found.nonEmpty then Left(found.messages)
       else
         val lines = rows.filterNot(_.isBlank).flatMap(resolve(_, context).toOption)
-        (MovementForm.parseDay(date, today), parseUuid(supplierId)) match
-          case (Right(day), Some(supplier)) => Right(DeliveryNoteRequest(number.trim.nn, day, supplier, SupplierForm.opt(note), lines))
+        (MovementForm.parseDay(date, today), Uuids.parse(supplierId)) match
+          case (Right(day), Some(supplier)) => Right(DeliveryNoteRequest(number.trim.nn, day, supplier, FormText.optional(note), lines))
           case _ => Left(found.messages)
 
     def errors(context: Context): List[String] = validated(context).left.getOrElse(Nil)
@@ -364,7 +365,7 @@ object DeliveryNoteForm:
         index,
         option.fold("")(_.key),
         if option.exists(_.isNewMpn) then line.mpnCode else "",
-        WarehouseFormats.decimalInputText(line.quantity, 0, MovementForm.quantityScale),
+        WarehouseFormats.decimalInputText(line.quantity, 0, WarehouseFormats.quantityScale),
         costText(line.unitCost),
         !option.flatMap(_.expectedUnitCost).exists(sameAmount(_, line.unitCost)),
       )
@@ -391,6 +392,4 @@ object DeliveryNoteForm:
    */
   def cancelledIn(noteId: UUID, notes: List[DeliveryNoteResponse]): Boolean =
     notes.exists(note => note.id == noteId && WarehouseViews.isCancelled(note))
-
-  private def parseUuid(value: String): Option[UUID] = Try(UUID.fromString(value.trim).nn).toOption
 end DeliveryNoteForm

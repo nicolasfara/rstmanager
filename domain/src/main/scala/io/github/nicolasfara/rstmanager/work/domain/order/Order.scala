@@ -53,10 +53,7 @@ enum Order derives CanEqual:
    * manufacturings/tasks or containing cycles.
    */
   def create(data: OrderData, promisedDeliveryDate: DateTime): Decision[OrderError, OrderEvent, Order] = this.decide {
-    case NewOrder =>
-      validateNewOrder(data) match
-        case Left(error) => Decision.reject(error)
-        case Right(()) => Decision.accept(OrderCreated(data, promisedDeliveryDate))
+    case NewOrder => validateNewOrder(data).toValidatedNec.toDecision *> OrderCreated(data, promisedDeliveryDate).accept
     case _ => Decision.reject(OrderAlreadyCreated)
   }
     .validate(_.mustBeInProgress)
@@ -373,6 +370,12 @@ enum Order derives CanEqual:
   /** An editable order whose content also passes `check`. */
   private def mustBeEditable(check: OrderData => Either[OrderError, Unit]): ValidatedNec[OrderError, InProgressOrder | SuspendedOrder] =
     mustBeInProgressOrSuspended.andThen(order => check(dataOf(order)).toValidatedNec.as(order))
+
+  /** The content of an order still open (in progress or suspended): the only ones whose work still has to be done. */
+  def activeData: Option[OrderData] = this match
+    case InProgressOrder(data, _) => Some(data)
+    case SuspendedOrder(data, _, _, _) => Some(data)
+    case NewOrder | _: CompletedOrder | _: DeliveredOrder | _: CancelledOrder => None
 
   /** The order content, for every state but `NewOrder`. */
   def orderData: Option[OrderData] = this match

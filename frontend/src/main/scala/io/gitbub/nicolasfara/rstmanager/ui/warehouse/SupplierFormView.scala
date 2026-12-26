@@ -5,7 +5,7 @@ import scala.concurrent.ExecutionContext.Implicits.global
 import com.raquo.laminar.api.L.*
 import io.gitbub.nicolasfara.rstmanager.api.ApiClient
 import io.gitbub.nicolasfara.rstmanager.api.Dtos.*
-import io.gitbub.nicolasfara.rstmanager.ui.{ AppBus, DirtyTracker, DraftGuard, FormFocus, FormTouch, Notifications }
+import io.gitbub.nicolasfara.rstmanager.ui.{ AppBus, DraftGuard, FormFocus, FormTouch, Notifications, RegistryPage }
 import io.gitbub.nicolasfara.rstmanager.ui.Components.*
 import io.gitbub.nicolasfara.rstmanager.ui.FormValidation.messageFor
 
@@ -37,7 +37,6 @@ object SupplierFormView:
       case Target.New => SupplierForm.empty
       case Target.Edit(supplier) => SupplierForm.fromResponse(supplier)
     val form = Var(initial)
-    val tracker = DirtyTracker(initial, form)
     val (leaveTitle, leaveMessage) = target match
       case Target.New => (DraftGuard.discardTitle(None, "il nuovo fornitore"), "Il fornitore non è stato creato: i dati inseriti andranno persi.")
       case Target.Edit(supplier) => (DraftGuard.discardTitle(Some(supplier.name), "il nuovo fornitore"), "Le modifiche non salvate andranno perse.")
@@ -57,7 +56,7 @@ object SupplierFormView:
           case Some(first) =>
             touch.attemptSubmit()
             FormFocus.focus(SupplierForm.fieldId(first.field))
-          case None if current.editingId.isDefined && !tracker.isDirtyNow => onExit()
+          case None if current.editingId.isDefined && !draft.isDirtyNow => onExit()
           case None =>
             val request = current.request
             submitting.set(true)
@@ -156,10 +155,10 @@ object SupplierFormView:
           field(FieldSpec("Note", "supplier-notes"))(bind =>
             textAreaInput(form.signal.map(_.notes), Observer[String](v => form.update(_.copy(notes = v))), "Note generiche").amend(bind),
           ),
-          child.maybe <-- error.signal.map(_.map(err => div(idAttr := submitErrorId, errorBanner(err)))),
+          RegistryPage.submitError(error.signal, submitErrorId),
         ),
         stickyActionBar(
-          dirtyNote(tracker.isDirty),
+          dirtyNote(form.signal.map(_ => draft.isDirtyNow)),
           formActionsInline(submitLabel, busyLabel, submitting.signal, blocked, Some(leave), () => submit()),
         ),
       ),

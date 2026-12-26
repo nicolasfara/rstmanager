@@ -3,10 +3,9 @@ package io.gitbub.nicolasfara.rstmanager.ui.employees
 import java.util.UUID
 
 import io.gitbub.nicolasfara.rstmanager.api.Dtos.{ EmployeeContractDto, EmployeeRequest, EmployeeResponse, HoursOverrideDto }
+import io.gitbub.nicolasfara.rstmanager.ui.{ FormText, Formats, IsoDay }
 import io.gitbub.nicolasfara.rstmanager.ui.FormValidation.{ messages, FieldIssue }
-import io.gitbub.nicolasfara.rstmanager.ui.Formats
-import io.gitbub.nicolasfara.rstmanager.ui.warehouse.IsoDay
-import io.gitbub.nicolasfara.rstmanager.ui.warehouse.IsoDay.Ymd
+import io.gitbub.nicolasfara.rstmanager.ui.IsoDay.Ymd
 
 /**
  * Pure (DOM-free) state of the employee create/edit page: request building and field-addressed validation.
@@ -24,6 +23,9 @@ object EmployeeForm:
 
   /** Highest daily hours a working-day override accepts (the server's `DailyHours` is 0 to 24). */
   private val maxDailyHours = 24
+
+  /** Highest weekly hours a budget or a part-time contract accepts (the server's `WeeklyHours` is 0 to 168). */
+  private val maxWeeklyHours = 168
 
   /**
    * The override being typed in the "Override" section: a working day (`hours` on `day`, optional `reason`) or a vacation (`start` to `end`, both
@@ -51,7 +53,7 @@ object EmployeeForm:
         HoursOverrideDto(
           "working_day",
           hours.trim.nn.toIntOption,
-          Some(reason.trim.nn).filter(_.nonEmpty),
+          FormText.optional(reason),
           Some(Formats.toIso(day.trim.nn)),
           None,
           None,
@@ -131,6 +133,18 @@ object EmployeeForm:
   def overrideStart(o: HoursOverrideDto): String =
     (if o.kind == "vacation" then o.startDate else o.day).map(Formats.calendarDay).getOrElse("")
 
+  /**
+   * The contract as the list writes it: `Tempo pieno · dal 05/01/2026`, `Determinato · 05/01/2026 → 31/12/2026`, `Part-time · 24h/sett · dal …`. The
+   * days are the calendar days the server sends, read without any time-zone shift.
+   */
+  def describeContract(c: EmployeeContractDto): String =
+    def day(iso: String): String = IsoDay.display(Formats.calendarDay(iso))
+    c.kind match
+      case "full_time" => s"Tempo pieno · dal ${day(c.startDate)}"
+      case "fixed_term" => s"Determinato · ${day(c.startDate)} → ${c.endDate.map(day).getOrElse("?")}"
+      case "part_time" => s"Part-time · ${c.weeklyHours.getOrElse(0)}h/sett · dal ${day(c.startDate)}"
+      case other => other
+
   /** The override as the page writes it: `4h il 02/03/2026 · Inventario` or `Ferie 10/08/2026 → 21/08/2026` (days read without time-zone shift). */
   def describeOverride(o: HoursOverrideDto): String =
     def shown(iso: Option[String]): String = iso.map(d => IsoDay.display(Formats.calendarDay(d))).getOrElse("?")
@@ -172,19 +186,43 @@ object EmployeeForm:
      * added yet.
      */
     def issues: List[FieldIssue[Field]] =
+      val budgetIssue = budget.toIntOption match
+        case None => Some(FieldIssue(Field.Budget, "Budget non valido"))
+        case Some(hours) =>
+          Option.when(hours < 0 || hours > maxWeeklyHours)(FieldIssue(Field.Budget, s"Budget non valido (da 0 a $maxWeeklyHours ore)"))
+      val endDateIssue =
+        if !needsEndDate then None
+        else if endDate.trim.nn.isEmpty then Some(FieldIssue(Field.EndDate, "Data fine obbligatoria"))
+        else endBeforeStart
+      val weeklyHoursIssue =
+        if !needsWeeklyHours then None
+        else
+          weeklyHours.toIntOption match
+            case Some(hours) if hours > maxWeeklyHours =>
+              Some(FieldIssue(Field.WeeklyHours, s"Ore settimanali non valide (al massimo $maxWeeklyHours)"))
+            case Some(hours) if hours > 0 => None
+            case _ => Some(FieldIssue(Field.WeeklyHours, "Ore settimanali non valide"))
       List(
         Option.when(name.trim.nn.isEmpty)(FieldIssue(Field.Name, "Nome obbligatorio")),
         Option.when(surname.trim.nn.isEmpty)(FieldIssue(Field.Surname, "Cognome obbligatorio")),
         Option.when(startDate.trim.nn.isEmpty)(FieldIssue(Field.StartDate, "Data inizio obbligatoria")),
-        Option.when(budget.toIntOption.isEmpty)(FieldIssue(Field.Budget, "Budget non valido")),
-        Option.when(needsEndDate && endDate.trim.nn.isEmpty)(FieldIssue(Field.EndDate, "Data fine obbligatoria")),
-        Option.when(needsWeeklyHours && weeklyHours.toIntOption.forall(_ <= 0))(FieldIssue(Field.WeeklyHours, "Ore settimanali non valide")),
+        budgetIssue,
+        endDateIssue,
+        weeklyHoursIssue,
         Option.when(!overrideDraft.isBlank)(
           FieldIssue(Field.PendingOverride, "Override non ancora aggiunto: premi «+ Aggiungi» oppure «Svuota»"),
         ),
       ).flatten
+    end issues
 
     def errors: List[String] = issues.messages
+
+    /** A fixed-term contract ending before it starts, refused by the server (`Contract.createFixedTerm`); nothing while either day is unreadable. */
+    private def endBeforeStart: Option[FieldIssue[Field]] =
+      IsoDay
+        .parse(startDate)
+        .zip(IsoDay.parse(endDate))
+        .collect { case (start, end) if IsoDay.compare(end, start) < 0 => FieldIssue(Field.EndDate, "La data fine precede la data inizio") }
 
     /** The first issue in on-screen order (the budget sits after the contract fields), i.e. where an invalid submit moves the focus. */
     def firstIssueOnScreen: Option[FieldIssue[Field]] = issues.minByOption(issue => screenOrder.indexOf(issue.field))

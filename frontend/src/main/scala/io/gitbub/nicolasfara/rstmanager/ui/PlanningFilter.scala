@@ -9,11 +9,16 @@ final case class PlanningFilter(employeeId: String, taskId: String, manufacturin
 
   def isEmpty: Boolean = employeeId.isEmpty && taskId.isEmpty && manufacturingCode.isEmpty && SearchTerms.terms(query).isEmpty
 
-  def matches(keys: PlanningFilter.Keys): Boolean =
-    (employeeId.isEmpty || employeeId == keys.employeeId) &&
-      (taskId.isEmpty || taskId == keys.taskId) &&
-      (manufacturingCode.isEmpty || manufacturingCode == keys.manufacturingCode) &&
-      SearchTerms.matchesAny(query, keys.searchText)
+  def matches(keys: PlanningFilter.Keys): Boolean = matcher(keys)
+
+  /** [[matches]] with the query split once, for testing every slice of the plan. */
+  def matcher: PlanningFilter.Keys => Boolean =
+    val text = SearchTerms.matcher(query)
+    keys =>
+      (employeeId.isEmpty || employeeId == keys.employeeId) &&
+        (taskId.isEmpty || taskId == keys.taskId) &&
+        (manufacturingCode.isEmpty || manufacturingCode == keys.manufacturingCode) &&
+        text(keys.searchText)
 
 object PlanningFilter:
 

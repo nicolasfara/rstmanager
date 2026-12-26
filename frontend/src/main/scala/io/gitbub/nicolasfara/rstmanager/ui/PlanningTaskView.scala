@@ -74,7 +74,7 @@ object PlanningTaskView:
   private def progressBar(task: ScheduledTaskDto): HtmlElement =
     val done = task.completedMinutes.getOrElse(0)
     val total = task.expectedMinutes
-    val percent = if total > 0 then math.min(100, math.max(0, done * 100 / total)) else 0
+    val percent = progressPercent(done, total)
     div(
       cls := "space-y-1.5",
       div(
@@ -105,7 +105,7 @@ object PlanningTaskView:
   private def contextSection(target: TaskTarget, context: TaskContext, openManufacturing: () => Unit): HtmlElement =
     val urgency = target match
       case TaskTarget.Progress(_, _, sliceDay) =>
-        Some(PlanningPage.urgencyFor(Formats.daysUntil(sliceDay, context.deadline))).filter(_.label.nonEmpty)
+        Some(PlanningBoard.urgencyFor(Formats.daysUntil(sliceDay, context.deadline))).filter(_.label.nonEmpty)
       case TaskTarget.Reactivate(_) => None
     val dayField = target match
       case TaskTarget.Progress(_, _, sliceDay) => readField("Pianificato il", Formats.date(sliceDay))
@@ -285,7 +285,7 @@ object PlanningTaskView:
               )
             else emptyNode,
           ),
-          child.maybe <-- submitError.signal.map(_.map(err => div(idAttr := submitErrorId, errorBanner(err)))),
+          RegistryPage.submitError(submitError.signal, submitErrorId),
         ),
         stickyActionBar(
           div(

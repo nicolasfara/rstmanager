@@ -4,13 +4,12 @@ import java.util.{ Locale, UUID }
 
 import io.github.nicolasfara.rstmanager.hr.domain.calendar.*
 import io.github.nicolasfara.rstmanager.service.auth.Role
-import io.github.nicolasfara.rstmanager.service.codecs.CommonCodecs
 import io.github.nicolasfara.rstmanager.service.http.{ ApiError, ApiSecurity, Secured }
+import io.github.nicolasfara.rstmanager.service.http.RequestParsing.{ formatCalendarDay as formatDate, parseCalendarDay as parseDate, required }
 
 import cats.data.ValidatedNec
 import cats.effect.IO
 import cats.syntax.all.*
-import com.github.nscala_time.time.Imports.LocalDate
 import io.circe.Codec
 import io.circe.generic.semiauto.deriveCodec
 import sttp.model.StatusCode
@@ -70,7 +69,7 @@ object CompanyCalendarHttpApi:
       case CompanyClosure.Annual(id, month, dayOfMonth, reason) =>
         ClosureResponse(id.value, "annual", reason, None, None, Some(month), Some(dayOfMonth))
 
-  private def failure(error: CompanyCalendarError, id: UUID): ApiFailure = error match
+  private[service] def failure(error: CompanyCalendarError, id: UUID): ApiFailure = error match
     case CompanyCalendarError.ClosureNotFound => ApiError.notFound("Closure", id.toString)
     case CompanyCalendarError.ClosureAlreadyExists => ApiError.conflict("closure-already-exists", "A closure with this id already exists.", Nil)
     case CompanyCalendarError.OverlappingClosures =>
@@ -81,15 +80,6 @@ object CompanyCalendarHttpApi:
       )
 
   private def normalizeKind(value: String): String = value.trim.nn.toLowerCase(Locale.ROOT).nn
-
-  /** Accepts `YYYY-MM-DD` or an ISO-8601 date-time (as the frontend sends), keeping only its calendar date. */
-  private def parseDate(value: String, path: String): ValidatedNec[String, LocalDate] =
-    CommonCodecs.parseCalendarDay(value).leftMap(_ => s"$path must be an ISO-8601 date.").toValidatedNec
-
-  private def required[A](value: Option[A], path: String): ValidatedNec[String, A] = value.toValidNec(s"$path is required.")
-
-  /** Calendar days use the `YYYY-MM-DDT00:00:00.000Z` wire format of the employee API, so clients parse them the same way. */
-  private def formatDate(value: LocalDate): String = s"${value}T00:00:00.000Z"
 
   given Codec[ClosureRequest] = deriveCodec
   given Codec[ClosureResponse] = deriveCodec
@@ -134,20 +124,18 @@ object CompanyCalendarHttpApi:
   )
 
   private def createLogic(store: CompanyCalendarApp.Store)(request: ClosureRequest): IO[Either[ApiFailure, ClosureResponse]] =
-    IO(UUID.randomUUID().nn).flatMap(id => write(request.toDomain(id), id)(CompanyCalendarApp.add(store, _)))
+    IO.randomUUID.flatMap(id => write(request.toDomain(id), id)(CompanyCalendarApp.add(store, _)))
+
+  // Unexpected failures are answered by the safety net of `ApiSecurity.secure`.
 
   private def listLogic(store: CompanyCalendarApp.Store): IO[Either[ApiFailure, List[ClosureResponse]]] =
-    CompanyCalendarApp.get(store).attempt.map(_.bimap(ApiError.internal, _.closures.map(ClosureResponse.fromDomain)))
+    CompanyCalendarApp.get(store).map(_.closures.map(ClosureResponse.fromDomain).asRight)
 
   private def updateLogic(store: CompanyCalendarApp.Store)(id: UUID, request: ClosureRequest): IO[Either[ApiFailure, ClosureResponse]] =
     write(request.toDomain(id), id)(CompanyCalendarApp.update(store, _))
 
   private def deleteLogic(store: CompanyCalendarApp.Store)(id: UUID): IO[Either[ApiFailure, Unit]] =
-    CompanyCalendarApp.remove(store, ClosureId(id)).attempt.map {
-      case Left(error) => ApiError.internal(error).asLeft
-      case Right(Left(error)) => failure(error, id).asLeft
-      case Right(Right(())) => ().asRight
-    }
+    CompanyCalendarApp.remove(store, ClosureId(id)).map(_.leftMap(failure(_, id)))
 
   /** Validates the closure, sends it with `command`, and answers with the stored closure. */
   private def write(closure: ValidatedNec[String, CompanyClosure], id: UUID)(
@@ -156,9 +144,5 @@ object CompanyCalendarHttpApi:
     closure.toEither match
       case Left(errors) => IO.pure(ApiError.validation(errors).asLeft)
       case Right(valid) =>
-        command(valid).attempt.map {
-          case Left(error) => ApiError.internal(error).asLeft
-          case Right(Left(error)) => failure(error, id).asLeft
-          case Right(Right(())) => ClosureResponse.fromDomain(valid).asRight
-        }
+        command(valid).map(_.bimap(failure(_, id), _ => ClosureResponse.fromDomain(valid)))
 end CompanyCalendarHttpApi

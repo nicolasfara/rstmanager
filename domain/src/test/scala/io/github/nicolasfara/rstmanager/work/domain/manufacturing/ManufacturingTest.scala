@@ -81,6 +81,44 @@ class ManufacturingTest extends AnyFlatSpecLike:
       manufacturing.dependencies.toEdgePairs shouldEqual List(assembly -> cutting)
     }
 
+  it should "drop the surrounding blanks of code, name and description, rejecting a blank code or name and dropping a blank description" in:
+    val trimmed = Manufacturing
+      .createManufacturing(
+        manufacturingId,
+        " MFG-TEST ",
+        "  Serramento ",
+        Some(" Su misura "),
+        List(cutting),
+        ManufacturingDependencies(),
+        Map.empty,
+        Map.empty,
+        Nil,
+      )
+      .toOption
+    trimmed.map(manufacturing =>
+      (manufacturing.code: String, manufacturing.name: String, manufacturing.description.map(text => text: String)),
+    ) shouldEqual
+      Some(("MFG-TEST", "Serramento", Some("Su misura")))
+    Manufacturing
+      .createManufacturing(
+        manufacturingId,
+        "MFG-TEST",
+        "Serramento",
+        Some("   "),
+        List(cutting),
+        ManufacturingDependencies(),
+        Map.empty,
+        Map.empty,
+        Nil,
+      )
+      .toOption
+      .map(_.description) shouldEqual Some(None)
+    Manufacturing
+      .createManufacturing(manufacturingId, "  ", " ", None, List(cutting), ManufacturingDependencies(), Map.empty, Map.empty, Nil)
+      .swap
+      .map(_.length)
+      .toOption shouldEqual Some(2L)
+
   it should "reject an empty task composition" in:
     Manufacturing
       .createManufacturing(manufacturingId, "MFG-TEST", "Serramento standard", None, Nil, ManufacturingDependencies(), Map.empty, Map.empty, Nil)

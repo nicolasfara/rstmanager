@@ -33,35 +33,8 @@ final case class Employee(id: EmployeeId, info: EmployeeInfo, contract: Contract
   def hoursOn(day: LocalDate, calendar: CompanyCalendar): DailyHours =
     if !calendar.isWorkingDay(day) || !isActiveAt(day) then DailyHours(0) else budgetHours.getWorkingHoursForDay(day)
 
-  /** Updates the budget hours if the employee is active on `referenceDate`. */
-  def updateBudgetHours(newBudgetHours: BudgetHours, referenceDate: LocalDate): Either[String, Employee] =
-    Either.cond(
-      isActiveAt(referenceDate),
-      this.focus(_.budgetHours).replace(newBudgetHours),
-      "Cannot update budget hours for an inactive employee.",
-    )
-
-  /** Returns a copy with updated personal information. */
-  def updateInfo(newInfo: EmployeeInfo): Employee = this.focus(_.info).replace(newInfo)
-
-  /** Returns a copy with an updated contract. */
-  def updateContract(newContract: Contract): Employee = this.focus(_.contract).replace(newContract)
-
   /** Returns a copy with an updated first name. */
   def updateName(name: String :| Name): Employee = this.focus(_.info.name).replace(name)
-
-  /** Returns a copy with an updated surname. */
-  def updateSurname(surname: String :| Surname): Employee = this.focus(_.info.surname).replace(surname)
-
-  /** Adds an hours override when the employee is active on `referenceDate` and no conflict exists. */
-  def setHoursOverride(hoursOverride: HoursOverride, referenceDate: LocalDate): Either[String, Employee] = for
-    _ <- Either.cond(isActiveAt(referenceDate), (), "Cannot set hours override for an inactive employee.")
-    _ <- Either.cond(
-      !budgetHours.hasConflict(hoursOverride),
-      (),
-      "An override for the specified day or interval already exists.",
-    )
-  yield this.focus(_.budgetHours).modify(_.setOverride(hoursOverride))
 
   /** Rules every employee must satisfy however it was built; the aggregate enforces them on every create and update. */
   def checkInvariants: ValidatedNec[EmployeeError, Employee] =

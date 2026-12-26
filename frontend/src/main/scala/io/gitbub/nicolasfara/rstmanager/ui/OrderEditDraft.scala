@@ -81,8 +81,6 @@ object OrderEditDraft:
    */
   final case class Draft(order: OrderResponse, baseline: HeaderValues, header: HeaderValues, mfgs: List[MfgRow], deadlineAnchor: Option[String])
 
-  private def parseUuid(value: String): Option[UUID] = Try(UUID.fromString(value.trim).nn).toOption
-
   private def optionalId(id: Option[UUID]): String = id.fold("")(_.toString)
 
   private def nonBlank(text: String): Option[String] = Some(text.trim.nn).filter(_.nonEmpty)
@@ -536,7 +534,7 @@ object OrderEditDraft:
       )
     }
     val mfgEmployees = byMfg.collect {
-      case (row, parts) if parts.contains(MfgPart.Employee) => EditOp.SetMfgEmployee(row.id, parseUuid(row.current.employeeId))
+      case (row, parts) if parts.contains(MfgPart.Employee) => EditOp.SetMfgEmployee(row.id, Uuids.parse(row.current.employeeId))
     }
     val byTask = draft.mfgs.flatMap(row => row.tasks.map(task => (row, task, taskChanges(row, task))))
     val taskUpdates = byTask.flatMap { (row, task, parts) =>
@@ -545,13 +543,13 @@ object OrderEditDraft:
       Option.when(completed.isDefined || expected.isDefined)(EditOp.UpdateTask(row.id, task.id, TaskProgressUpdateRequest(completed, expected)))
     }
     val taskEmployees = byTask.collect {
-      case (row, task, parts) if parts.contains(TaskPart.Employee) => EditOp.SetTaskEmployee(row.id, task.id, parseUuid(task.current.employeeId))
+      case (row, task, parts) if parts.contains(TaskPart.Employee) => EditOp.SetTaskEmployee(row.id, task.id, Uuids.parse(task.current.employeeId))
     }
     val orderDependencies = Option.when(byMfg.exists(_._2.contains(MfgPart.Dependencies)))(
       EditOp.OrderDependencies(
         OrderDependenciesUpdateRequest(
           draft.mfgs.flatMap { row =>
-            val dependsOn = row.current.dependsOn.toList.sorted.flatMap(parseUuid).filter(_ != row.id)
+            val dependsOn = row.current.dependsOn.toList.sorted.flatMap(Uuids.parse).filter(_ != row.id)
             Option.when(dependsOn.nonEmpty)(ManufacturingDependencyDto(row.id, dependsOn))
           },
         ),
@@ -563,7 +561,7 @@ object OrderEditDraft:
           row.id,
           TaskDependenciesUpdateRequest(
             row.tasks.flatMap { task =>
-              val dependsOn = task.current.dependsOn.toList.sorted.flatMap(parseUuid).filter(_ != task.templateTaskId)
+              val dependsOn = task.current.dependsOn.toList.sorted.flatMap(Uuids.parse).filter(_ != task.templateTaskId)
               Option.when(dependsOn.nonEmpty)(TaskDependencyDto(task.templateTaskId, dependsOn))
             }
               .distinctBy(_.taskId),
@@ -735,7 +733,7 @@ object OrderEditDraft:
    * readable duration of at least one minute. Messages are inline (capitalized).
    */
   def newTaskIssues(state: TaskState, present: Set[UUID]): List[(TaskField, String)] =
-    val task = parseUuid(state.taskId) match
+    val task = Uuids.parse(state.taskId) match
       case None => Some(TaskField.Task -> "Seleziona un task")
       case Some(id) if present.contains(id) => Some(TaskField.Task -> "Task già presente in questa lavorazione")
       case Some(_) => None
@@ -744,9 +742,9 @@ object OrderEditDraft:
   /** The request of a valid inline "+ Task" row (see [[newTaskIssues]]). */
   def addTaskRequest(state: TaskState): Option[AddTaskRequest] =
     for
-      taskId <- parseUuid(state.taskId)
+      taskId <- Uuids.parse(state.taskId)
       minutes <- Formats.parseDuration(state.hours)
-    yield AddTaskRequest(taskId, minutes, Nil, parseUuid(state.employeeId))
+    yield AddTaskRequest(taskId, minutes, Nil, Uuids.parse(state.employeeId))
 
   /** The manufacturings of `after` that were not in `before` (the one just added). */
   def addedManufacturings(before: OrderResponse, after: OrderResponse): List[ManufacturingResponse] =

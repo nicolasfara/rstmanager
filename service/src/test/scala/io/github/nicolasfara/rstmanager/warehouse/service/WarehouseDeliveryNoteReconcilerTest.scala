@@ -57,13 +57,14 @@ class WarehouseDeliveryNoteReconcilerTest extends AnyFlatSpecLike:
       notes: Ref[IO, Map[DeliveryNoteId, DeliveryNoteAggregate]],
       materials: Ref[IO, Map[MaterialId, MaterialRecord]],
       sent: Ref[IO, List[String]],
+      reads: Ref[IO, Int],
       broken: Set[MaterialId],
   ) extends WarehouseDeliveryNoteGateway:
     override def deliveryNoteIds: IO[List[DeliveryNoteId]] = notes.get.map(_.keys.toList)
 
     override def loadDeliveryNote(id: DeliveryNoteId): IO[Option[DeliveryNoteAggregate]] = notes.get.map(_.get(id))
 
-    override def listMaterials: IO[List[MaterialRecord]] = materials.get.map(_.values.toList.sortBy(_.info.id.value.toString))
+    override def listMaterials: IO[List[MaterialRecord]] = reads.update(_ + 1) >> materials.get.map(_.values.toList.sortBy(_.info.id.value.toString))
 
     override def setDeliveryNotePurchases(
         materialId: MaterialId,
@@ -88,6 +89,7 @@ class WarehouseDeliveryNoteReconcilerTest extends AnyFlatSpecLike:
       notes: Ref[IO, Map[DeliveryNoteId, DeliveryNoteAggregate]],
       materials: Ref[IO, Map[MaterialId, MaterialRecord]],
       sent: Ref[IO, List[String]],
+      reads: Ref[IO, Int],
   ):
     def stock(materialId: MaterialId): Long = materials.get.unsafeRunSync().get(materialId).fold(-1L)(_.ledger.balanceAt(today).value)
     def ledger(materialId: MaterialId): StockLedger = materials.get.unsafeRunSync().get(materialId).fold(StockLedger.empty)(_.ledger)
@@ -98,8 +100,9 @@ class WarehouseDeliveryNoteReconcilerTest extends AnyFlatSpecLike:
         notes <- Ref.of[IO, Map[DeliveryNoteId, DeliveryNoteAggregate]](Map(noteId -> initial))
         materials <- Ref.of[IO, Map[MaterialId, MaterialRecord]](Map(profile -> material(profile, "PRF-1"), glass -> material(glass, "VET-1")))
         sent <- Ref.of[IO, List[String]](Nil)
-        reconciler <- WarehouseDeliveryNoteReconciler.make(FakeGateway(notes, materials, sent, broken))
-      yield Fixture(reconciler, notes, materials, sent)
+        reads <- Ref.of[IO, Int](0)
+        reconciler <- WarehouseDeliveryNoteReconciler.make(FakeGateway(notes, materials, sent, reads, broken))
+      yield Fixture(reconciler, notes, materials, sent, reads)
     ).unsafeRunSync()
 
   private val lines = List(line(profile, 2500L), line(glass, 2000L), line(missing, 1000L), line(profile, 500L))
@@ -154,4 +157,17 @@ class WarehouseDeliveryNoteReconcilerTest extends AnyFlatSpecLike:
     sent.distinct should have size 3
     sent.foreach(_ should startWith(s"warehouse-delivery-note-$noteId-$profile-"))
     f.stock(profile) shouldEqual 2500L
+
+  it should "reconcile every note against one read of the materials, each note on its own materials" in:
+    val otherId = DeliveryNoteId(UUID.fromString("00000000-0000-0000-0000-000000000b02").nn)
+    val other = DeliveryNoteInfo(otherId, "5678", noteDay, supplierId, None, List(line(glass, 1000L)))
+    val f = fixture(registered(note(lines)), Set.empty)
+    f.notes.update(_.updated(otherId, registered(other))).unsafeRunSync()
+
+    f.reconciler.reconcileAll.unsafeRunSync() shouldEqual ReconciliationSummary(3, 1, 0)
+    f.reads.get.unsafeRunSync() shouldEqual 1
+    f.stock(profile) shouldEqual 3000L
+    f.stock(glass) shouldEqual 3000L
+    val holders = WarehouseDeliveryNoteReconciler.holdersByNote(f.materials.get.unsafeRunSync().values.toList.sortBy(_.info.id.value.toString))
+    holders.view.mapValues(_.map(_.info.id)).toMap shouldEqual Map(noteId -> List(profile, glass), otherId -> List(glass))
 end WarehouseDeliveryNoteReconcilerTest

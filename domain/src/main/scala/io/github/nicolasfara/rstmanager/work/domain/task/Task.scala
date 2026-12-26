@@ -2,6 +2,7 @@ package io.github.nicolasfara.rstmanager.work.domain.task
 
 import java.util.UUID
 
+import io.github.nicolasfara.rstmanager.TextInput
 import io.github.nicolasfara.rstmanager.hr.domain.EmployeeId
 
 import cats.Monoid
@@ -33,13 +34,20 @@ type TaskDescription = DescribedAs[Not[Empty], "The task description, if provide
 /** Estimated duration of a task, expressed in total minutes. */
 type TaskDuration = TaskDuration.T
 
-/** Refined type companion for `TaskDuration` (total minutes), including arithmetic helpers and a `Monoid` instance. */
+/**
+ * Refined type companion for `TaskDuration` (total minutes), including arithmetic helpers and a `Monoid` instance.
+ *
+ * Addition saturates at `Int.MaxValue` instead of overflowing: durations have no upper bound, so summing two very large ones (a typo through the API)
+ * must never throw inside a fold or the planner. Saturating addition of non-negative values is still associative and commutative, with `0` as
+ * identity.
+ */
 object TaskDuration extends RefinedType[Int, Positive0]:
   given Monoid[TaskDuration] with
     def empty: TaskDuration = TaskDuration(0)
     def combine(x: TaskDuration, y: TaskDuration): TaskDuration = x + y
   extension (value: TaskDuration)
-    def +(other: TaskDuration): TaskDuration = TaskDuration.applyUnsafe(value.value + other.value)
+    /** `value + other`, saturating at `Int.MaxValue`. */
+    def +(other: TaskDuration): TaskDuration = TaskDuration.applyUnsafe(math.min(value.value.toLong + other.value, Int.MaxValue.toLong).toInt)
     def -(other: TaskDuration): Int = value.value - other.value
 
 /**
@@ -66,7 +74,8 @@ final case class Task(
 
 object Task:
   /**
-   * Creates a `Task` from raw values after applying refined validation.
+   * Creates a `Task` from raw values after applying refined validation: surrounding blanks are dropped, so a blank name is rejected and a blank
+   * description becomes absent.
    *
    * @param id
    *   Task identifier.
@@ -88,8 +97,8 @@ object Task:
   ): ValidatedNec[String, Task] =
     (
       Validated.validNec(id),
-      name.refineValidatedNec[TaskName],
-      description.traverse(_.refineValidatedNec[TaskDescription]),
+      TextInput.trimmed(name).refineValidatedNec[TaskName],
+      TextInput.normalized(description).traverse(_.refineValidatedNec[TaskDescription]),
       TaskDuration.validatedNec(requiredMinutes),
       Validated.validNec(defaultEmployeeId),
     ).mapN(Task.apply)

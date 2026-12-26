@@ -303,28 +303,30 @@ object OrderHttpApi:
   /** The order backend plus the warehouse materials, whose master data the responses show and against which material lines are checked. */
   private final case class Orders(store: OrderApp.Store, materials: MaterialApp.Store)
 
+  // Unexpected failures are answered by the safety net of `ApiSecurity.secure`.
+
   private def createLogic(
       orders: Orders,
       customers: CustomerApp.Store,
       tasks: TaskApp.Store,
       clock: PlanningClock,
   )(request: OrderRequest): IO[Either[ApiFailure, OrderResponse]] =
-    (IO(UUID.randomUUID().nn), clock.today).flatMapN { (id, today) =>
+    (IO.randomUUID, clock.today).flatMapN { (id, today) =>
       // The number is assigned by the server, from the current business year.
       OrderApp.withNextNumber(orders.store, today.getYear) { number =>
         withCatalog(orders, request.materialIds) { catalog =>
-          request.toDomain(id, number, catalog).toEither match
+          // Reading the request draws the ids of its manufacturings.
+          IO(request.toDomain(id, number, () => UUID.randomUUID().nn, catalog)).flatMap(_.toEither match
             case Left(errors) => IO.pure(ApiError.validation(errors).asLeft)
             case Right((data, promised)) =>
               validateReferences(customers, tasks, data).flatMap {
                 case Some(failure) => IO.pure(failure.asLeft)
                 case None =>
-                  OrderApp.create(orders.store, data, promised).attempt.flatMap {
-                    case Left(error) => IO.pure(ApiError.internal(error).asLeft)
-                    case Right(Left(error)) => IO.pure(conflict(error).asLeft)
-                    case Right(Right(())) => respondWith(orders, id)
+                  OrderApp.create(orders.store, data, promised).flatMap {
+                    case Left(error) => IO.pure(conflict(error).asLeft)
+                    case Right(()) => respondWith(orders, id)
                   }
-              }
+              })
         }
       }
     }
@@ -348,25 +350,16 @@ object OrderHttpApi:
   private def withCatalog(orders: Orders, ids: List[MaterialId])(
       body: MaterialCatalog => IO[Either[ApiFailure, OrderResponse]],
   ): IO[Either[ApiFailure, OrderResponse]] =
-    loadMaterials(orders.materials, ids).attempt.flatMap {
-      case Left(error) => IO.pure(ApiError.internal(error).asLeft)
-      case Right(found) => body(MaterialCatalog(found))
-    }
+    loadMaterials(orders.materials, ids).flatMap(found => body(MaterialCatalog(found)))
 
   private def nextNumberLogic(orders: Orders, clock: PlanningClock): IO[Either[ApiFailure, NextOrderNumberResponse]] =
-    clock.today
-      .flatMap(today => OrderApp.nextNumber(orders.store, today.getYear))
-      .map(number => NextOrderNumberResponse(number))
-      .attempt
-      .map(_.leftMap(ApiError.internal))
+    clock.today.flatMap(today => OrderApp.nextNumber(orders.store, today.getYear)).map(number => NextOrderNumberResponse(number).asRight)
 
   private def listLogic(orders: Orders): IO[Either[ApiFailure, List[OrderResponse]]] =
-    val listed =
-      for
-        all <- OrderApp.list(orders.store)
-        materials <- loadMaterials(orders.materials, all.flatMap(OrderResponse.materialIds))
-      yield all.flatMap(OrderResponse.fromDomain(_, materials).toList)
-    listed.attempt.map(_.leftMap(ApiError.internal))
+    for
+      all <- OrderApp.list(orders.store)
+      materials <- loadMaterials(orders.materials, all.flatMap(OrderResponse.materialIds))
+    yield all.flatMap(OrderResponse.fromDomain(_, materials).toList).asRight
 
   private def updateLogic(orders: Orders)(id: UUID, request: OrderUpdateRequest): IO[Either[ApiFailure, OrderResponse]] =
     request.toCommands.toEither match
@@ -415,34 +408,30 @@ object OrderHttpApi:
     // unknown order or manufacturing finds none, and the command itself then reports it.
     if request.quantity.isEmpty || request.toCommands(manufacturingId, Set.empty).isInvalid then run(Set.empty)
     else
-      OrderApp.get(orders.store, OrderId(id)).attempt.flatMap {
-        case Left(error) => IO.pure(ApiError.internal(error).asLeft)
-        case Right(order) =>
-          val materialIds = order
-            .flatMap(_.orderData)
-            .flatMap(_.setOfManufacturing.find(_.info.id == ScheduledManufacturingId(manufacturingId)))
-            .toList
-            .flatMap(_.info.materials.map(_.materialId))
-          withCatalog(orders, materialIds)(catalog => run(catalog.wholeUnitMaterials))
+      OrderApp.get(orders.store, OrderId(id)).flatMap { order =>
+        val materialIds = order
+          .flatMap(_.orderData)
+          .flatMap(_.setOfManufacturing.find(_.info.id == ScheduledManufacturingId(manufacturingId)))
+          .toList
+          .flatMap(_.info.materials.map(_.materialId))
+        withCatalog(orders, materialIds)(catalog => run(catalog.wholeUnitMaterials))
       }
   end updateManufacturingLogic
 
   /** Completes a manufacturing with its open tasks; an unknown order or manufacturing is answered with 404. */
   private def completeManufacturingLogic(orders: Orders)(id: UUID, manufacturingId: UUID): IO[Either[ApiFailure, OrderResponse]] =
-    OrderApp.get(orders.store, OrderId(id)).attempt.flatMap {
-      case Left(error) => IO.pure(ApiError.internal(error).asLeft)
-      case Right(None) => IO.pure(ApiError.notFound("Order", id.toString).asLeft)
-      case Right(Some(_)) =>
+    OrderApp.get(orders.store, OrderId(id)).flatMap {
+      case None => IO.pure(ApiError.notFound("Order", id.toString).asLeft)
+      case Some(_) =>
         val command = OrderService.Command.CompleteManufacturing(ScheduledManufacturingId(manufacturingId))
         runCommandsWith(orders, id, List(command), completeManufacturingConflict)
     }
 
   /** Completes a task with its open prerequisites; an unknown order, manufacturing or task is answered with 404. */
   private def completeTaskLogic(orders: Orders)(id: UUID, manufacturingId: UUID, taskId: UUID): IO[Either[ApiFailure, OrderResponse]] =
-    OrderApp.get(orders.store, OrderId(id)).attempt.flatMap {
-      case Left(error) => IO.pure(ApiError.internal(error).asLeft)
-      case Right(None) => IO.pure(ApiError.notFound("Order", id.toString).asLeft)
-      case Right(Some(_)) =>
+    OrderApp.get(orders.store, OrderId(id)).flatMap {
+      case None => IO.pure(ApiError.notFound("Order", id.toString).asLeft)
+      case Some(_) =>
         val command = OrderService.Command.CompleteTaskWithDependencies(ScheduledManufacturingId(manufacturingId), ScheduledTaskId(taskId))
         runCommandsWith(orders, id, List(command), completeTaskConflict)
     }
@@ -454,10 +443,9 @@ object OrderHttpApi:
   private def setMaterialsLogic(
       orders: Orders,
   )(id: UUID, manufacturingId: UUID, request: MaterialsUpdateRequest): IO[Either[ApiFailure, OrderResponse]] =
-    OrderApp.get(orders.store, OrderId(id)).attempt.flatMap {
-      case Left(error) => IO.pure(ApiError.internal(error).asLeft)
-      case Right(None) => IO.pure(ApiError.notFound("Order", id.toString).asLeft)
-      case Right(Some(order)) =>
+    OrderApp.get(orders.store, OrderId(id)).flatMap {
+      case None => IO.pure(ApiError.notFound("Order", id.toString).asLeft)
+      case Some(order) =>
         order.orderData.flatMap(_.setOfManufacturing.find(_.info.id == ScheduledManufacturingId(manufacturingId))) match
           case None => IO.pure(manufacturingNotFound(manufacturingId).asLeft)
           case Some(manufacturing) =>
@@ -538,12 +526,12 @@ object OrderHttpApi:
     reason.traverse(_.refineValidatedNec[CancellationReason]).toEither match
       case Left(errors) => IO.pure(ApiError.validation(errors).asLeft)
       case Right(cancellationReason) =>
-        OrderApp.delete(orders.store, OrderId(id), cancellationReason).attempt.map {
-          case Left(error) => ApiError.internal(error).asLeft
-          case Right(Left(OrderError.NoSuchOrder)) => ApiError.notFound("Order", id.toString).asLeft
-          case Right(Left(error)) => conflict(error).asLeft
-          case Right(Right(())) => ().asRight
-        }
+        OrderApp
+          .delete(orders.store, OrderId(id), cancellationReason)
+          .map(_.leftMap {
+            case OrderError.NoSuchOrder => ApiError.notFound("Order", id.toString)
+            case error => conflict(error)
+          })
 
   /** Applies commands in order, stopping at the first rejection, then returns the resulting order. */
   private def runCommands(orders: Orders, id: UUID, commands: List[OrderService.Command]): IO[Either[ApiFailure, OrderResponse]] =
@@ -560,11 +548,7 @@ object OrderHttpApi:
       acc.flatMap {
         case Left(failure) => IO.pure(failure.asLeft)
         case Right(()) =>
-          OrderApp.command(orders.store, OrderId(id), command).attempt.map {
-            case Left(error) => ApiError.internal(error).asLeft
-            case Right(Left(error)) => rejected(error).asLeft
-            case Right(Right(())) => ().asRight
-          }
+          OrderApp.command(orders.store, OrderId(id), command).map(_.leftMap(rejected))
       }
     }
     applied.flatMap {
@@ -575,12 +559,8 @@ object OrderHttpApi:
 
   /** The current order, with the master data of the warehouse materials its materials name. */
   private def respondWith(orders: Orders, id: UUID): IO[Either[ApiFailure, OrderResponse]] =
-    val loaded = OrderApp
+    OrderApp
       .get(orders.store, OrderId(id))
       .flatMap(_.traverse(order => loadMaterials(orders.materials, OrderResponse.materialIds(order)).tupleLeft(order)))
-    loaded.attempt.map {
-      case Left(error) => ApiError.internal(error).asLeft
-      case Right(Some((order, materials))) => OrderResponse.fromDomain(order, materials).toRight(ApiError.notFound("Order", id.toString))
-      case Right(None) => ApiError.notFound("Order", id.toString).asLeft
-    }
+      .map(_.flatMap((order, materials) => OrderResponse.fromDomain(order, materials)).toRight(ApiError.notFound("Order", id.toString)))
 end OrderHttpApi

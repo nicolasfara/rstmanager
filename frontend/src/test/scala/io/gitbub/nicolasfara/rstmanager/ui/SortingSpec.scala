@@ -54,4 +54,12 @@ final class SortingSpec extends AnyFunSuite with Matchers:
 
   test("ISO days and instants sort chronologically"):
     List("2026-11-02", "2025-12-31", "2026-01-15").sorted(using naturalText) shouldBe List("2025-12-31", "2026-01-15", "2026-11-02")
+  test("a sort reads each row's key once, not once per comparison"):
+    var reads = 0
+    val counted = Map("code" -> Column.text[Row] { row =>
+      reads += 1
+      row.code
+    })
+    sort(rows, asc("code"), counted).map(_.code) shouldBe List("ord-9", "ORD-9b", "ORD-10", "ORD-100")
+    reads shouldBe rows.size
 end SortingSpec

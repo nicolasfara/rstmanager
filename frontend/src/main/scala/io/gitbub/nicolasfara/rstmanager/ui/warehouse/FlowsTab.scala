@@ -5,7 +5,7 @@ import java.util.UUID
 import com.raquo.laminar.api.L.*
 import io.gitbub.nicolasfara.rstmanager.api.ApiClient
 import io.gitbub.nicolasfara.rstmanager.api.Dtos.*
-import io.gitbub.nicolasfara.rstmanager.ui.{ AppBus, TableSort, WarehouseFormats }
+import io.gitbub.nicolasfara.rstmanager.ui.{ AppBus, BusinessDay, IsoDay, TableSort, WarehouseFormats }
 import io.gitbub.nicolasfara.rstmanager.ui.Components.*
 import io.gitbub.nicolasfara.rstmanager.ui.Sorting.Column
 import io.gitbub.nicolasfara.rstmanager.ui.warehouse.WarehouseViews.Granularity
@@ -27,7 +27,7 @@ object FlowsTab:
     if sign > 0 then "text-emerald-700" else if sign < 0 then "text-rose-700" else "text-slate-800"
 
   def apply(): HtmlElement =
-    val today = WarehousePage.today()
+    val today = BusinessDay.today()
     val granularity = Var(Granularity.Month)
     val period = Var(WarehouseViews.defaultPeriod(Granularity.Month, today))
     val check = period.signal.map(p => WarehouseViews.validatePeriod(p.from, p.to)).distinct
@@ -39,6 +39,8 @@ object FlowsTab:
     )
     val spend = loadable(AppBus.warehouseTicks.combineWith(appliedPeriod))(() => ApiClient.supplierSpend(applied.now().from, applied.now().to))
     val expanded = Var(Set.empty[UUID])
+    // The layout of the periods detail on screen: the table from `md` up, the cards below.
+    val desktop = isDesktopSignal
     val bucketSort = TableSort.unpaged[FlowBucketResponse](
       "period" -> Column.text(_.start),
       "in" -> Column.decimal(_.totals.inValue),
@@ -242,71 +244,75 @@ object FlowsTab:
         if report.buckets.isEmpty then div(cls := "p-4", emptyState("Nessun periodo da mostrare."))
         else
           div(
-            // Mobile: one card per period and one for the total. Desktop (md+): the table.
-            div(
-              cls := "md:hidden",
-              div(
-                cls := "border-b border-slate-100 px-4 py-2",
-                bucketSort.picker(
-                  List("period" -> "Periodo", "in" -> "Entrate", "purchases" -> "di cui acquisti", "out" -> "Uscite", "net" -> "Netto"),
-                ),
-              ),
-              div(
-                cls := "divide-y divide-slate-100",
-                children <-- bucketSort
-                  .sorted(report.buckets)
-                  .map(_.map { bucket =>
-                    bucketCard(
-                      div(
-                        div(cls := "font-medium text-slate-800", WarehouseViews.bucketLabel(bucket)),
-                        div(cls := "text-xs text-slate-400", WarehouseViews.bucketRange(bucket.from, bucket.to)),
-                      ),
-                      bucket.totals,
-                      "",
-                    )
-                  }),
-              ),
-              div(
-                cls := "border-t border-slate-200",
-                bucketCard(div(cls := "font-medium text-slate-800", "Totale"), report.totals, "bg-slate-50"),
-              ),
-            ),
-            div(
-              cls := "hidden overflow-x-auto md:block",
-              table(
-                cls := "w-full text-sm",
-                thead(
-                  cls := "border-b border-slate-200 bg-slate-50 text-left text-xs uppercase tracking-wide text-slate-500",
-                  tr(
-                    bucketSort.header("period", "Periodo", "px-4 py-2"),
-                    bucketSort.header("in", "Entrate", "px-4 py-2 text-right"),
-                    bucketSort.header("purchases", "di cui acquisti", "px-4 py-2 text-right"),
-                    bucketSort.header("out", "Uscite", "px-4 py-2 text-right"),
-                    bucketSort.header("net", "Netto", "px-4 py-2 text-right"),
-                    th(cls := "px-4 py-2", "Quantità (entrate / uscite)"),
+            // Mobile: one card per period and one for the total. Desktop (md+): the table. Only the layout on screen is built.
+            child <-- desktop.map { onDesktop =>
+              if !onDesktop then
+                div(
+                  cls := "md:hidden",
+                  div(
+                    cls := "border-b border-slate-100 px-4 py-2",
+                    bucketSort.picker(
+                      List("period" -> "Periodo", "in" -> "Entrate", "purchases" -> "di cui acquisti", "out" -> "Uscite", "net" -> "Netto"),
+                    ),
                   ),
-                ),
-                tbody(
-                  children <-- bucketSort
-                    .sorted(report.buckets)
-                    .map(_.map { bucket =>
+                  div(
+                    cls := "divide-y divide-slate-100",
+                    children <-- bucketSort
+                      .sorted(report.buckets)
+                      .map(_.map { bucket =>
+                        bucketCard(
+                          div(
+                            div(cls := "font-medium text-slate-800", WarehouseViews.bucketLabel(bucket)),
+                            div(cls := "text-xs text-slate-400", WarehouseViews.bucketRange(bucket.from, bucket.to)),
+                          ),
+                          bucket.totals,
+                          "",
+                        )
+                      }),
+                  ),
+                  div(
+                    cls := "border-t border-slate-200",
+                    bucketCard(div(cls := "font-medium text-slate-800", "Totale"), report.totals, "bg-slate-50"),
+                  ),
+                )
+              else
+                div(
+                  cls := "hidden overflow-x-auto md:block",
+                  table(
+                    cls := "w-full text-sm",
+                    thead(
+                      cls := "border-b border-slate-200 bg-slate-50 text-left text-xs uppercase tracking-wide text-slate-500",
                       tr(
-                        cls := "border-b border-slate-100 align-top last:border-0",
-                        td(
-                          cls := "px-4 py-2",
-                          div(cls := "font-medium text-slate-800", WarehouseViews.bucketLabel(bucket)),
-                          div(cls := "text-xs text-slate-400", WarehouseViews.bucketRange(bucket.from, bucket.to)),
-                        ),
-                        amountCells(bucket.totals),
-                      )
-                    }),
-                ),
-                tfoot(
-                  cls := "border-t border-slate-200 bg-slate-50 font-medium",
-                  tr(cls := "align-top", td(cls := "px-4 py-2 text-slate-800", "Totale"), amountCells(report.totals)),
-                ),
-              ),
-            ),
+                        bucketSort.header("period", "Periodo", "px-4 py-2"),
+                        bucketSort.header("in", "Entrate", "px-4 py-2 text-right"),
+                        bucketSort.header("purchases", "di cui acquisti", "px-4 py-2 text-right"),
+                        bucketSort.header("out", "Uscite", "px-4 py-2 text-right"),
+                        bucketSort.header("net", "Netto", "px-4 py-2 text-right"),
+                        th(cls := "px-4 py-2", "Quantità (entrate / uscite)"),
+                      ),
+                    ),
+                    tbody(
+                      children <-- bucketSort
+                        .sorted(report.buckets)
+                        .map(_.map { bucket =>
+                          tr(
+                            cls := "border-b border-slate-100 align-top last:border-0",
+                            td(
+                              cls := "px-4 py-2",
+                              div(cls := "font-medium text-slate-800", WarehouseViews.bucketLabel(bucket)),
+                              div(cls := "text-xs text-slate-400", WarehouseViews.bucketRange(bucket.from, bucket.to)),
+                            ),
+                            amountCells(bucket.totals),
+                          )
+                        }),
+                    ),
+                    tfoot(
+                      cls := "border-t border-slate-200 bg-slate-50 font-medium",
+                      tr(cls := "align-top", td(cls := "px-4 py-2 text-slate-800", "Totale"), amountCells(report.totals)),
+                    ),
+                  ),
+                )
+            },
           ),
       )
 

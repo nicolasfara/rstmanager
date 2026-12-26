@@ -6,7 +6,7 @@ import io.github.nicolasfara.rstmanager.hr.domain.{ DailyHours, Employee, Employ
 import io.github.nicolasfara.rstmanager.hr.domain.calendar.CompanyCalendar
 import io.github.nicolasfara.rstmanager.work.domain.manufacturing.ManufacturingDependencyError.CycleDetected
 import io.github.nicolasfara.rstmanager.work.domain.manufacturing.scheduled.{ ScheduledManufacturing, ScheduledManufacturingId }
-import io.github.nicolasfara.rstmanager.work.domain.order.{ Order, OrderDependencyError, OrderId }
+import io.github.nicolasfara.rstmanager.work.domain.order.{ Order, OrderDependencies, OrderDependencyError, OrderId }
 import io.github.nicolasfara.rstmanager.work.domain.order.Order.InProgressOrder
 import io.github.nicolasfara.rstmanager.work.domain.task.{ TaskDuration, TaskId }
 import io.github.nicolasfara.rstmanager.work.domain.task.scheduled.{ ScheduledTask, ScheduledTaskId }
@@ -43,6 +43,9 @@ final case class SchedulingOutcome(
  *   - orders are visited in [[PlanningPriorityPolicy]] sequence, so urgent and earlier-due orders consume capacity first;
  *   - each order is planned atomically: if any of its remaining work cannot be placed, no capacity is consumed for that order and it is returned as
  *     an [[UnplannedOrder]];
+ *   - inside an order, manufacturings are visited in dependency order, and among the ones whose prerequisites are planned the earliest completion
+ *     date goes first, whether or not the manufacturing takes part in the dependency graph; a dependent manufacturing may start only on the next
+ *     usable production day after its prerequisites finish;
  *   - inside a manufacturing, tasks are visited in dependency order and a dependent task may start only on the next usable production day after all
  *     its prerequisites are fully scheduled;
  *   - each task is atomic with respect to the workforce: it is assigned to exactly one employee, never shared among several; a task requiring more
@@ -68,11 +71,13 @@ object SchedulingService:
    */
   def computeSchedule(request: PlanningRequest, orders: List[Order], employees: List[Employee], calendar: CompanyCalendar): SchedulingOutcome =
     val startOn = startOfDay(request.startOn)
-    val openOrders = PlanningPriorityPolicy.sortOpenOrders(orders).filter(order => request.openOrderIds.contains(order.data.id))
+    val requestedIds = request.openOrderIds.toSet
+    val openOrders = PlanningPriorityPolicy.sortOpenOrders(orders).filter(order => requestedIds.contains(order.data.id))
     val initialState = PlannerState.empty(startOn, request.requestedOn, calendar)
+    val workforce = Workforce.of(employees, calendar)
 
     val (planned, unplanned) = openOrders.foldLeft((initialState, Vector.empty[UnplannedOrder])) { case ((state, unplannedOrders), order) =>
-      planOrder(state, order, employees) match
+      planOrder(state, order, workforce) match
         case Right(updatedState) => (updatedState, unplannedOrders)
         case Left(unplannedOrder) => (state, unplannedOrders :+ unplannedOrder)
     }
@@ -89,10 +94,6 @@ object SchedulingService:
     )
   end computeSchedule
 
-  /** Returns the working days of `calendar` from the given start day onward, normalized at start of day. */
-  def productionDays(startOn: DateTime, calendar: CompanyCalendar): LazyList[DateTime] =
-    LazyList.iterate(startOfDay(startOn))(_.plusDays(1).nn).filter(day => calendar.isWorkingDay(day.toLocalDate))
-
   /**
    * Returns the daily capacity ([[io.github.nicolasfara.rstmanager.hr.domain.Employee.hoursOn]]) of every employee available on the given day,
    * excluding zero-hour days: on a day that is not a working day of `calendar` nobody is available.
@@ -100,7 +101,7 @@ object SchedulingService:
    * When `day` is the same calendar day as `now`, each employee's hours are capped to the working time still remaining in the standard 09:00-18:00
    * workday (with its 13:00-14:00 lunch break), so capacity reflects what is actually left of the day rather than the full budgeted amount.
    */
-  def dailyCapacity(day: DateTime, employees: List[Employee], now: DateTime, calendar: CompanyCalendar): Map[EmployeeId, DailyHours] =
+  private def dailyCapacity(day: DateTime, employees: List[Employee], now: DateTime, calendar: CompanyCalendar): Map[EmployeeId, DailyHours] =
     val cap = remainingWorkingHoursToday(day, now)
     employees.view
       .map(employee => employee.id -> capHours(employee.hoursOn(day.toLocalDate, calendar), cap))
@@ -166,10 +167,54 @@ object SchedulingService:
     def empty(startOn: DateTime, now: DateTime, calendar: CompanyCalendar): PlannerState =
       PlannerState(Vector.empty, Vector.empty, Vector.empty, Vector.empty, startOn, now, calendar)
 
+  /**
+   * How far in the future an employee may still have capacity, computed once per run: without end (a positive weekly default and an open-ended
+   * contract), up to a last day (the end of a fixed-term contract, or the last positive working-day override of an employee without a weekly
+   * default), or never.
+   */
+  private enum CapacityHorizon derives CanEqual:
+    case Unbounded
+    case Until(lastDay: LocalDate)
+    case Never
+
+    /** Whether no day after `day` can give the employee any capacity. */
+    def exhaustedAfter(day: DateTime): Boolean = this match
+      case Unbounded => false
+      case Until(lastDay) => !day.toLocalDate.isBefore(lastDay)
+      case Never => true
+
+  /** An employee taking part in a run, with its [[CapacityHorizon]]. */
+  private final case class Worker(employee: Employee, horizon: CapacityHorizon)
+
+  /**
+   * The workforce of a run: the employees sorted once by id (the deterministic order in which an allocation tries them), and the same employees with
+   * their capacity horizons.
+   */
+  private final case class Workforce(employees: List[Employee], workers: List[Worker])
+
+  private object Workforce:
+    def of(employees: List[Employee], calendar: CompanyCalendar): Workforce =
+      val sorted = employees.sortBy(_.id.toString)
+      Workforce(sorted, sorted.map(employee => Worker(employee, capacityHorizon(employee, calendar))))
+
+  /**
+   * The [[CapacityHorizon]] of `employee`, consistent with [[nextCapacityDayForEmployee]]: a positive weekly default gives capacity on every future
+   * working day of the contract, so only its end bounds it; without a weekly default only positive working-day overrides that count (on a working day
+   * of the contract) give capacity.
+   */
+  private def capacityHorizon(employee: Employee, calendar: CompanyCalendar): CapacityHorizon =
+    if defaultDailyHours(employee) > 0 then employee.contract.endsOn.fold(CapacityHorizon.Unbounded)(CapacityHorizon.Until(_))
+    else
+      employee.budgetHours.overrides.collect {
+        case WorkingDayOverride(hours, _, day) if hours.value > 0 && employee.hoursOn(day, calendar).value > 0 => day
+      }
+        .reduceOption((first, second) => if first.isAfter(second) then first else second)
+        .fold(CapacityHorizon.Never)(CapacityHorizon.Until(_))
+
   private def planOrder(
       state: PlannerState,
       order: InProgressOrder,
-      employees: List[Employee],
+      workforce: Workforce,
   ): Either[UnplannedOrder, PlannerState] =
     val manufacturings = order.data.setOfManufacturing.toList
     val dependencies = order.data.dependencies
@@ -205,26 +250,16 @@ object SchedulingService:
                 NonEmptyList
                   .one(
                     UnplannedTask(
-                      manufacturings.head.info.id,
-                      manufacturings.head.info.tasks.head.id,
+                      order.data.setOfManufacturing.head.info.id,
+                      order.data.setOfManufacturing.head.info.tasks.head.id,
                       UnplannedReason.ManufacturingDependencyCycle(cycleIds),
                     ),
                   ),
               )
               .asLeft
 
-          case Right(topologicalOrder) =>
-            // `sort` puts dependents before prerequisites because edges point from manufacturing to dependency, so execution order is the reverse.
-            val executionRank = topologicalOrder.reverse.zipWithIndex.toMap
-            val orderedManufacturings = manufacturings.sortBy { manufacturing =>
-              (
-                executionRank.getOrElse(manufacturing.info.id, Int.MaxValue),
-                manufacturing.info.completionDate.getMillis,
-                manufacturing.info.id.toString,
-              )
-            }
-
-            orderedManufacturings
+          case Right(_) =>
+            executionOrder(manufacturings, dependencies)
               .foldLeft((state, Map.empty[ScheduledManufacturingId, Int]).asRight[NonEmptyList[UnplannedTask]]) {
                 case (Right((currentState, completionIdx)), manufacturing) =>
                   if manufacturing.remainingDuration.value == 0 then
@@ -234,7 +269,7 @@ object SchedulingService:
                     val startIdx = dependencies
                       .dependenciesOf(manufacturing.info.id)
                       .foldLeft(0)((idx, dependency) => math.max(idx, completionIdx.getOrElse(dependency, -1) + 1))
-                    planManufacturing(currentState, order.data.id, manufacturing, employees, startIdx).map { (updatedState, lastDayIdx) =>
+                    planManufacturing(currentState, order.data.id, manufacturing, workforce, startIdx).map { (updatedState, lastDayIdx) =>
                       (updatedState, completionIdx.updated(manufacturing.info.id, lastDayIdx))
                     }
                 case (left @ Left(_), _) => left
@@ -245,6 +280,30 @@ object SchedulingService:
   end planOrder
 
   /**
+   * The order in which the manufacturings of one order are planned: every manufacturing after its prerequisites and, among the ones whose
+   * prerequisites are already placed, the earliest completion date first (then the id, for determinism). Manufacturings outside the dependency graph
+   * compete on their completion date like every other one, instead of being planned last.
+   *
+   * The graph is expected acyclic and complete (both are checked before); should a manufacturing never become ready, the rest is appended in its
+   * given order, so the function stays total.
+   */
+  private def executionOrder(manufacturings: List[ScheduledManufacturing], dependencies: OrderDependencies): List[ScheduledManufacturing] =
+    val priority = (manufacturing: ScheduledManufacturing) => (manufacturing.info.completionDate.getMillis, manufacturing.info.id.toString)
+
+    @tailrec
+    def loop(
+        pending: List[ScheduledManufacturing],
+        placed: Set[ScheduledManufacturingId],
+        ordered: Vector[ScheduledManufacturing],
+    ): List[ScheduledManufacturing] =
+      pending.filter(manufacturing => dependencies.dependenciesOf(manufacturing.info.id).subsetOf(placed)).minByOption(priority) match
+        case None => (ordered ++ pending).toList
+        case Some(next) => loop(pending.filterNot(_.info.id == next.info.id), placed + next.info.id, ordered :+ next)
+
+    loop(manufacturings, Set.empty, Vector.empty)
+  end executionOrder
+
+  /**
    * Plans every task of one manufacturing, no earlier than `startIdx` (day index imposed by the manufacturing-level dependencies).
    *
    * Returns the updated state together with the day index on which the manufacturing's scheduled work finishes.
@@ -253,7 +312,7 @@ object SchedulingService:
       state: PlannerState,
       orderId: OrderId,
       manufacturing: ScheduledManufacturing,
-      employees: List[Employee],
+      workforce: Workforce,
       startIdx: Int,
   ): Either[NonEmptyList[UnplannedTask], (PlannerState, Int)] =
     val tasks = manufacturing.info.tasks.toList
@@ -280,7 +339,11 @@ object SchedulingService:
               .map(task => UnplannedTask(manufacturing.info.id, task.id, UnplannedReason.DependencyCycle(cycleTemplates)))
             NonEmptyList
               .fromList(cycleTasks)
-              .getOrElse(NonEmptyList.one(UnplannedTask(manufacturing.info.id, tasks.head.id, UnplannedReason.DependencyCycle(cycleTemplates))))
+              .getOrElse(
+                NonEmptyList.one(
+                  UnplannedTask(manufacturing.info.id, manufacturing.info.tasks.head.id, UnplannedReason.DependencyCycle(cycleTemplates)),
+                ),
+              )
               .asLeft
 
           case Right(topologicalOrder) =>
@@ -309,7 +372,7 @@ object SchedulingService:
                     task.id,
                     task.remainingDuration.value,
                     earliestStart,
-                    employees,
+                    workforce,
                     manufacturing.info.preferredEmployeeForTask(task.id),
                   ) match
                     case Right((updatedState, lastDayIdx)) => plan.copy(state = updatedState).markCompleted(task.taskId, lastDayIdx)
@@ -360,15 +423,16 @@ object SchedulingService:
       taskId: ScheduledTaskId,
       minutes: Int,
       startIdx: Int,
-      employees: List[Employee],
+      workforce: Workforce,
       preferredEmployeeId: Option[EmployeeId],
   ): Either[UnplannedReason, (PlannerState, Int)] =
     val requiredDuration = TaskDuration.applyUnsafe(minutes)
 
-    // Places the whole task on `employee`; gives up once past `bound` (a better allocation is already known) or when they have no capacity left.
+    // Places the whole task on `worker`; gives up once past `bound` (a better allocation is already known) or when they have no capacity left. A
+    // saturated day only needs the precomputed capacity horizon to tell whether a later day can still give the employee capacity.
     @tailrec
     def placeOn(
-        employee: Employee,
+        worker: Worker,
         current: PlannerState,
         idx: Int,
         needed: Int,
@@ -377,13 +441,14 @@ object SchedulingService:
     ): Option[EmployeeAllocation] =
       if bound.exists(idx > _) then None
       else
-        ensureDay(current, idx, employees) match
+        ensureDay(current, idx, workforce.employees) match
           case None => None
           case Some(expanded) =>
+            val employee = worker.employee
             val available = expanded.remaining(idx).getOrElse(employee.id, 0)
             if available <= 0 then
-              if nextCapacityDayForEmployee(nextDay(expanded.days(idx)), employee, expanded.calendar).isEmpty then None
-              else placeOn(employee, expanded, idx + 1, needed, slices, bound)
+              if worker.horizon.exhaustedAfter(expanded.days(idx)) then None
+              else placeOn(worker, expanded, idx + 1, needed, slices, bound)
             else
               val assigned = math.min(needed, available)
               val slice = ScheduledTaskSlice(
@@ -398,13 +463,13 @@ object SchedulingService:
                 expanded.copy(remaining = expanded.remaining.updated(idx, expanded.remaining(idx).updated(employee.id, available - assigned)))
               if needed - assigned <= 0 then
                 Some(EmployeeAllocation(updated.copy(slices = updated.slices ++ slices :+ slice), idx, available - assigned))
-              else placeOn(employee, updated, idx + 1, needed - assigned, slices :+ slice, bound)
+              else placeOn(worker, updated, idx + 1, needed - assigned, slices :+ slice, bound)
 
-    val preferred = preferredEmployeeId.flatMap(id => employees.find(_.id.equals(id)))
+    val preferred = preferredEmployeeId.flatMap(id => workforce.workers.find(_.employee.id == id))
     val preferredAllocation = preferred.flatMap(placeOn(_, state, startIdx, minutes, Vector.empty, None))
     val allocation = preferredAllocation.orElse {
-      employees.sortBy(_.id.toString).foldLeft(Option.empty[EmployeeAllocation]) { (best, employee) =>
-        placeOn(employee, state, startIdx, minutes, Vector.empty, best.map(_.lastIdx)) match
+      workforce.workers.foldLeft(Option.empty[EmployeeAllocation]) { (best, worker) =>
+        placeOn(worker, state, startIdx, minutes, Vector.empty, best.map(_.lastIdx)) match
           case Some(candidate)
               if best.forall(b => candidate.lastIdx < b.lastIdx || (candidate.lastIdx == b.lastIdx && candidate.spareOnLastDay > b.spareOnLastDay)) =>
             Some(candidate)

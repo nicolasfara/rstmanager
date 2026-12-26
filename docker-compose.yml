@@ -78,7 +78,7 @@ services:
       RSTMANAGER_DB_NAME: ${RSTMANAGER_DB_NAME:-rstmanager}
       RSTMANAGER_DB_USER: ${RSTMANAGER_DB_USER:-rstmanager}
       RSTMANAGER_DB_PASSWORD: ${RSTMANAGER_DB_PASSWORD:-rstmanager}
-      RSTMANAGER_DB_POOL_SIZE: ${RSTMANAGER_DB_POOL_SIZE:-4}
+      RSTMANAGER_DB_POOL_SIZE: ${RSTMANAGER_DB_POOL_SIZE:-10}
       # JWKS are fetched from the internal URL; the issuer claim is validated
       # against the external URL the browser sees (KC_HOSTNAME above).
       RSTMANAGER_KEYCLOAK_INTERNAL_URL: http://keycloak:8080/auth

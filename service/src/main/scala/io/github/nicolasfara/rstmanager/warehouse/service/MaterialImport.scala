@@ -3,6 +3,7 @@ package io.github.nicolasfara.rstmanager.warehouse.service
 import java.io.ByteArrayInputStream
 import java.text.Normalizer
 import java.util.Locale
+import java.util.regex.Pattern
 
 import scala.jdk.CollectionConverters.*
 import scala.math.BigDecimal.RoundingMode
@@ -110,7 +111,10 @@ object MaterialImport:
    * @param suppliers
    *   The active suppliers, matched by name.
    */
-  final case class ImportContext(today: LocalDate, materials: List[MaterialInfo], suppliers: List[Supplier], ids: ImportIds)
+  final case class ImportContext(today: LocalDate, materials: List[MaterialInfo], suppliers: List[Supplier], ids: ImportIds):
+    /** The active material owning each (supplier, MPN code) pair, the first of [[materials]] when several do. */
+    lazy val mpnOwners: Map[(SupplierId, String), MaterialInfo] =
+      materials.flatMap(info => info.mpns.map(mpn => (mpn.supplierId, mpn.code: String) -> info)).reverse.toMap
 
   /** A material to create, from the Excel rows `lines`. */
   final case class PlannedMaterial(info: MaterialInfo, lines: List[Int])
@@ -145,8 +149,11 @@ object MaterialImport:
   /** A supplier name as it is matched: surrounding blanks dropped, inner blanks collapsed, case ignored. */
   def supplierKey(name: String): String = displayName(name).toLowerCase(Locale.ROOT).nn
 
+  /** Runs of blanks, compiled once: the supplier names of every row are normalized with it. */
+  private val blanks: Pattern = Pattern.compile("\\s+").nn
+
   /** A supplier name as a new supplier gets it: surrounding blanks dropped, inner blanks collapsed. */
-  private[service] def displayName(name: String): String = name.trim.nn.replaceAll("\\s+", " ").nn
+  private[service] def displayName(name: String): String = blanks.matcher(name.trim).nn.replaceAll(" ").nn
 
   /** Units as the sheet may write them (case ignored): the Italian short names, the Italian names, and the wire names. */
   val unitAliases: Map[String, UnitOfMeasure] =
@@ -458,7 +465,8 @@ object MaterialImport:
     val parsedRows = parsed.flatMap((code, checked) => checked.flatMap(_.toOption).map(code -> _))
     // The MPNs of every kept row, also of a row with a problem elsewhere: fixing that problem must not reveal a new one.
     val uses = kept.flatMap((code, grouped) => grouped.flatMap(row => rowMpn(row).toOption.flatten.map(MpnUse(code, row.line, _))))
-    def usersOf(key: String): Set[String] = uses.filter(use => supplierKey(use.mpn.supplier) == key).map(_.code).toSet
+    val usersByKey = uses.groupMapReduce(use => supplierKey(use.mpn.supplier))(use => Set(use.code))(_ ++ _)
+    def usersOf(key: String): Set[String] = usersByKey.getOrElse(key, Set.empty)
 
     val suppliers = resolveSuppliers(uses, context)
     val resolved = suppliers.view.mapValues(_.toOption).toMap.collect { case (key, Some(supplier)) => key -> supplier }
@@ -476,7 +484,8 @@ object MaterialImport:
     val candidates = built.flatMap((code, checked) => checked.toOption.filterNot(_ => rejected.contains(code)))
 
     val needed = candidates.flatMap(_.info.suppliers).toSet
-    val candidateRows = parsedRows.filter((code, _) => candidates.exists(m => (m.info.internalCode: String) == code)).map(_._2)
+    val candidateCodes = candidates.map(m => m.info.internalCode: String).toSet
+    val candidateRows = parsedRows.filter((code, _) => candidateCodes.contains(code)).map(_._2)
     val newSuppliers = resolved.values.toList.distinct.collect {
       case ResolvedSupplier.New(key, name, id) if needed.contains(id) => id -> newSupplier(key, name, id, candidateRows)
     }
@@ -548,7 +557,7 @@ object MaterialImport:
     for
       use <- uses
       supplier <- suppliers.get(supplierKey(use.mpn.supplier)).toList
-      owner <- context.materials.find(_.mpn(supplier.id, use.mpn.code).isDefined).toList
+      owner <- context.mpnOwners.get((supplier.id, use.mpn.code)).toList
     yield Set(use.code) -> Problem(
       use.line,
       s"Riga ${use.line}, CODICE MPN: l'MPN ${use.mpn.code} di ${supplier.name} è già usato dal materiale ${owner.internalCode}",

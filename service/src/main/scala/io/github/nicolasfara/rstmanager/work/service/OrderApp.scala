@@ -1,22 +1,16 @@
 package io.github.nicolasfara.rstmanager.work.service
 
-import java.time.Instant
-import java.util.UUID
-
-import scala.concurrent.duration.*
-
 import io.github.nicolasfara.rstmanager.service.codecs.WorkCodecs.given
-import io.github.nicolasfara.rstmanager.service.registry.{ RegistryBackend, StreamReader }
+import io.github.nicolasfara.rstmanager.service.registry.{ EntityCommands, RegistryBackend, StreamReader }
 import io.github.nicolasfara.rstmanager.work.domain.order.*
 import io.github.nicolasfara.rstmanager.work.domain.order.events.OrderEvent
 
 import cats.effect.{ IO, Resource }
 import cats.effect.std.Mutex
-import cats.syntax.all.*
 import com.github.nscala_time.time.Imports.DateTime
 import edomata.backend.Backend
 import edomata.backend.eventsourcing.Backend as EventSourcedBackend
-import edomata.core.CommandMessage
+import edomata.core.{ CommandMessage, DomainService }
 import edomata.skunk.{ BackendCodec, CirceCodec, SkunkDriver }
 import io.github.iltotore.iron.*
 import skunk.Session
@@ -31,21 +25,29 @@ object OrderApp:
 
   type EntityBackend = EventSourcedBackend[IO, Order, OrderEvent, OrderError, OrderService.Notification]
 
+  /**
+   * Folded orders the command handler keeps in memory: an order outside of them is replayed from its whole stream (every progress update is an
+   * event), so they match the order counts of the read side rather than the small catalogs.
+   */
+  private val commandCacheSize: Int = 2000
+
   /** `numbering` serializes the creations, so two concurrent ones never get the same number ([[withNextNumber]]). */
   final case class Store(
       entity: EntityBackend,
       registry: RegistryBackend.Backend,
       reader: StreamReader[Order, OrderEvent, OrderError],
       numbering: Mutex[IO],
-  )
+  ):
+    /** The order service, compiled once. */
+    lazy val service: DomainService[IO, CommandMessage[OrderService.Command], OrderError] = entity.compile(OrderService[IO])
 
   def build(pool: Resource[IO, Session[IO]]): Resource[IO, Store] =
     for
       entity <- Backend
         .builder(OrderService)
         .use(SkunkDriver("orders", pool))
-        .inMemSnapshot(200)
-        .withRetryConfig(retryInitialDelay = 2.seconds)
+        .inMemSnapshot(commandCacheSize)
+        .withRetryConfig(retryInitialDelay = EntityCommands.retryInitialDelay)
         .build
       registry <- RegistryBackend.build("order_index", pool)
       reader <- Resource.eval(StreamReader[Order, OrderEvent, OrderError]("orders", pool, StreamReader.entityCacheSize))
@@ -67,22 +69,17 @@ object OrderApp:
     list(store).map(orders => OrderNumbers.next(year, orders.flatMap(_.orderData).map(_.number)))
 
   /**
-   * The id is registered *before* dispatching: the creation notification triggers the planning recalculation (outbox consumer), which reads the open
-   * orders through this index — registering afterwards would race it and produce an empty plan. A rejected create deregisters the id again; in the
-   * meantime the dangling id is harmless because [[list]] drops ids without a valid aggregate.
+   * Creates the order, its id registered first (see [[RegistryBackend.createListed]]): the creation notification triggers the planning recalculation
+   * (outbox consumer), which reads the open orders through this index.
    */
   def create(store: Store, data: OrderData, promisedDeliveryDate: DateTime): IO[Either[OrderError, Unit]] =
-    RegistryBackend.register(store.registry, data.id.value) *>
-      dispatch(store, data.id, OrderService.Command.Create(data, promisedDeliveryDate)).flatTap {
-        case Right(_) => IO.unit
-        case Left(_) => RegistryBackend.deregister(store.registry, data.id.value)
-      }
+    RegistryBackend.createListed(store.registry, data.id.value)(dispatch(store, data.id, OrderService.Command.Create(data, promisedDeliveryDate)))
 
   /** Dispatches any order lifecycle command (suspend, complete, deliver, change priority, …). */
   def command(store: Store, id: OrderId, command: OrderService.Command): IO[Either[OrderError, Unit]] =
     dispatch(store, id, command).flatTap {
       // Orders cancelled before the index kept cancelled ids were deregistered; re-registering on reopen (idempotent) heals them.
-      case Right(_) if command == OrderService.Command.Reopen => RegistryBackend.register(store.registry, id.value)
+      case Right(_) if command == OrderService.Command.Reopen => RegistryBackend.register(store.registry, id.value).void
       case _ => IO.unit
     }
 
@@ -105,10 +102,5 @@ object OrderApp:
     RegistryBackend.ids(store.registry).map(_.toList.map(OrderId(_))).flatMap(ids => getMany(store, ids).map(found => ids.flatMap(found.get)))
 
   private def dispatch(store: Store, id: OrderId, command: OrderService.Command): IO[Either[OrderError, Unit]] =
-    val service = store.entity.compile(OrderService[IO])
-    for
-      commandId <- IO(UUID.randomUUID().nn.toString)
-      now <- IO(Instant.now().nn)
-      result <- service(CommandMessage(commandId, now, id.toString, command))
-    yield result.bimap(_.head, _ => ())
+    EntityCommands.dispatch(store.service, id.toString, command)
 end OrderApp

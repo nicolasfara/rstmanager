@@ -100,6 +100,29 @@ final class WarehouseFormatsSpec extends AnyFunSuite with Matchers:
     MeasureUnit.values.toList.filterNot(_.allowsFractions) shouldBe List(MeasureUnit.Pieces, MeasureUnit.Packs)
     formatQty("12.000", "packs") shouldBe "12 cf"
 
+  test("countsWhole and unitHint tell the units counted whole"):
+    countsWhole("pieces") shouldBe true
+    countsWhole("packs") shouldBe true
+    countsWhole("linear_meters") shouldBe false
+    countsWhole("barrels") shouldBe false
+    unitHint("pieces") shouldBe "Pezzi (interi)"
+    unitHint("kilograms") shouldBe "Chilogrammi"
+
+  test("formatQty with an optional unit shows the bare number when the unit is unknown"):
+    formatQty("2.500", Some("linear_meters")) shouldBe "2,5 m"
+    formatQty("2.500", None) shouldBe "2,5"
+
+  test("isIntegral, decimalOf, cents, and normalizedCode"):
+    isIntegral("3.000") shouldBe true
+    isIntegral("3") shouldBe true
+    isIntegral("3.010") shouldBe false
+    decimalOf(" 18.50 ") shouldBe Some(BigDecimal("18.50"))
+    decimalOf("abc") shouldBe None
+    cents(BigDecimal("8.333")) shouldBe "8.33"
+    cents(BigDecimal("0.005")) shouldBe "0.01"
+    cents(BigDecimal(0)) shouldBe "0.00"
+    normalizedCode("  ac-152 ") shouldBe "AC-152"
+
   // ---- round trips -------------------------------------------------------------------------------
 
   test("canonical values survive format -> parse at the same scale"):

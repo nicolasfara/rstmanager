@@ -1,5 +1,7 @@
 package io.gitbub.nicolasfara.rstmanager.ui
 
+import java.util.UUID
+
 import scala.concurrent.ExecutionContext.Implicits.global
 
 import com.raquo.laminar.api.L.*
@@ -30,14 +32,11 @@ object TasksPage:
     val confirmDelete = Var(Option.empty[TaskResponse])
 
     val employeesData = loadable(AppBus.employeesTicks)(() => ApiClient.listEmployees())
-    val employeeOptions: Signal[List[(String, String)]] = employeesData.map {
-      case Some(Right(list)) => ("" -> "— nessuno —") :: list.map(e => e.id.toString -> s"${e.name} ${e.surname}")
-      case _ => List("" -> "—")
-    }
-    val employeesById: Signal[Map[String, EmployeeResponse]] = employeesData.map {
-      case Some(Right(list)) => list.map(e => e.id.toString -> e).toMap
-      case _ => Map.empty
-    }
+    val employeeOptions: Signal[List[(String, String)]] = employeesData.loadedOr(List("" -> "—"))(Names.employeeOptions(_, "— nessuno —"))
+    val employeeNames: Signal[Map[UUID, String]] = employeesData.loadedOr(Map.empty[UUID, String])(_.map(e => e.id -> Names.employee(e)).toMap)
+
+    /** The name of the default employee of `task`, if it has one that is still listed. */
+    def employeeName(names: Map[UUID, String], task: TaskResponse): Option[String] = task.defaultEmployeeId.flatMap(names.get)
 
     def delete(task: TaskResponse): Unit =
       ApiClient.deleteTask(task.id).foreach {
@@ -56,14 +55,10 @@ object TasksPage:
     val data = loadable(AppBus.tasksTicks)(() => ApiClient.listTasks())
     val query = Var("")
     val pager = Pagination(Paging.defaultPageSize)
-    val searchFields: Signal[TaskResponse => List[String]] = employeesById.map { employees => task =>
-      ListSearch.task(task, task.defaultEmployeeId.flatMap(id => employees.get(id.toString)).map(e => s"${e.name} ${e.surname}"))
-    }
+    val searchFields: Signal[TaskResponse => List[String]] = employeeNames.map(names => task => ListSearch.task(task, employeeName(names, task)))
 
-    def employeeName(employees: Map[String, EmployeeResponse], task: TaskResponse): Option[String] =
-      task.defaultEmployeeId.flatMap(id => employees.get(id.toString)).map(e => s"${e.name} ${e.surname}")
     val sort = TableSort[TaskResponse](
-      employeesById.map { employees =>
+      employeeNames.map { employees =>
         Map(
           "name" -> Column.text(_.name),
           "description" -> Column.optionalText(_.description),
@@ -74,12 +69,10 @@ object TasksPage:
       pager,
     )
 
-    def defaultEmployeeLabel(task: TaskResponse): Signal[String] =
-      employeesById.map { employees =>
-        task.defaultEmployeeId.flatMap(id => employees.get(id.toString)) match
-          case Some(e) => s"${e.name} ${e.surname}"
-          case None => "—"
-      }
+    def defaultEmployeeLabel(task: TaskResponse): Signal[String] = employeeNames.map(names => employeeName(names, task).getOrElse("—"))
+
+    // The layout on screen: the table from `md` up, the cards below; only that one is built.
+    val desktop = isDesktopSignal
 
     def actionButtons(task: TaskResponse): List[HtmlElement] =
       List(
@@ -157,24 +150,27 @@ object TasksPage:
               searchedPages(sort.sorted(all), query.signal, searchFields, pager, "Nessun task corrisponde alla ricerca.") { tasks =>
                 div(
                   // Mobile: stacked cards. Desktop (md+): the table.
-                  div(cls := "divide-y divide-slate-100 md:hidden", tasks.map(renderCard)),
-                  div(
-                    cls := "hidden overflow-x-auto md:block",
-                    table(
-                      cls := "w-full text-sm",
-                      thead(
-                        cls := "border-b border-slate-200 bg-slate-50 text-left text-xs uppercase tracking-wide text-slate-500",
-                        tr(
-                          sort.header("name", "Nome", "px-4 py-2"),
-                          sort.header("description", "Descrizione", "px-4 py-2"),
-                          sort.header("duration", "Durata", "px-4 py-2"),
-                          sort.header("employee", "Dipendente", "px-4 py-2"),
-                          th(cls := "px-4 py-2"),
+                  child <-- desktop.map { onDesktop =>
+                    if !onDesktop then div(cls := "divide-y divide-slate-100 md:hidden", tasks.map(renderCard))
+                    else
+                      div(
+                        cls := "hidden overflow-x-auto md:block",
+                        table(
+                          cls := "w-full text-sm",
+                          thead(
+                            cls := "border-b border-slate-200 bg-slate-50 text-left text-xs uppercase tracking-wide text-slate-500",
+                            tr(
+                              sort.header("name", "Nome", "px-4 py-2"),
+                              sort.header("description", "Descrizione", "px-4 py-2"),
+                              sort.header("duration", "Durata", "px-4 py-2"),
+                              sort.header("employee", "Dipendente", "px-4 py-2"),
+                              th(cls := "px-4 py-2"),
+                            ),
+                          ),
+                          tbody(tasks.map(renderRow)),
                         ),
-                      ),
-                      tbody(tasks.map(renderRow)),
-                    ),
-                  ),
+                      )
+                  },
                 )
               }
           },

@@ -1,27 +1,21 @@
 package io.github.nicolasfara.rstmanager.hr.service
 
-import java.time.Instant
-import java.util.UUID
-
-import scala.concurrent.duration.*
-
 import io.github.nicolasfara.rstmanager.hr.domain.*
 import io.github.nicolasfara.rstmanager.hr.domain.events.EmployeeEvent
 import io.github.nicolasfara.rstmanager.service.codecs.HrCodecs.given
-import io.github.nicolasfara.rstmanager.service.registry.{ RegistryBackend, StreamReader }
+import io.github.nicolasfara.rstmanager.service.registry.{ EntityCommands, RegistryBackend, StreamReader }
 
 import cats.effect.{ IO, Resource }
-import cats.syntax.all.*
 import edomata.backend.Backend
 import edomata.backend.eventsourcing.Backend as EventSourcedBackend
-import edomata.core.CommandMessage
+import edomata.core.{ CommandMessage, DomainService }
 import edomata.skunk.{ BackendCodec, CirceCodec, SkunkDriver }
 import skunk.Session
 
 /**
  * Application backend for the employee CRUD API: an [[EmployeeAggregate]] stream per id plus a durable id registry.
  *
- * `create`/`delete` keep the registry in sync after a successful entity command; `list` reads the registry then loads each active record.
+ * `create`/`delete` keep the registry in sync with the entity commands; `list` reads the registry then loads each active record.
  */
 object EmployeeApp:
   given BackendCodec[EmployeeEvent] = CirceCodec.jsonb
@@ -33,7 +27,9 @@ object EmployeeApp:
       entity: EntityBackend,
       registry: RegistryBackend.Backend,
       reader: StreamReader[EmployeeAggregate, EmployeeEvent, EmployeeError],
-  )
+  ):
+    /** The employee service, compiled once. */
+    lazy val service: DomainService[IO, CommandMessage[EmployeeService.Command], EmployeeError] = entity.compile(EmployeeService[IO])
 
   def build(pool: Resource[IO, Session[IO]]): Resource[IO, Store] =
     for
@@ -41,23 +37,18 @@ object EmployeeApp:
         .builder(EmployeeService)
         .use(SkunkDriver("employees", pool))
         .inMemSnapshot(200)
-        .withRetryConfig(retryInitialDelay = 2.seconds)
+        .withRetryConfig(retryInitialDelay = EntityCommands.retryInitialDelay)
         .build
       registry <- RegistryBackend.build("employee_index", pool)
       reader <- Resource.eval(StreamReader[EmployeeAggregate, EmployeeEvent, EmployeeError]("employees", pool, StreamReader.entityCacheSize))
     yield Store(entity, registry, reader)
 
   /**
-   * The id is registered *before* dispatching: the creation notification triggers the workforce planning recalculation (outbox consumer), which reads
-   * the employees through this index — registering afterwards would race it and plan without the new employee. A rejected create deregisters the id
-   * again; in the meantime the dangling id is harmless because [[list]] drops ids without a valid aggregate.
+   * Creates the employee, its id registered first (see [[RegistryBackend.createListed]]): the creation notification triggers the workforce planning
+   * recalculation (outbox consumer), which reads the employees through this index.
    */
   def create(store: Store, employee: Employee): IO[Either[EmployeeError, Unit]] =
-    RegistryBackend.register(store.registry, employee.id.value) *>
-      dispatch(store, employee.id, EmployeeService.Command.Create(employee)).flatTap {
-        case Right(_) => IO.unit
-        case Left(_) => RegistryBackend.deregister(store.registry, employee.id.value)
-      }
+    RegistryBackend.createListed(store.registry, employee.id.value)(dispatch(store, employee.id, EmployeeService.Command.Create(employee)))
 
   def update(store: Store, employee: Employee): IO[Either[EmployeeError, Unit]] =
     dispatch(store, employee.id, EmployeeService.Command.Update(employee))
@@ -80,10 +71,5 @@ object EmployeeApp:
     RegistryBackend.ids(store.registry).map(_.toList.map(EmployeeId(_))).flatMap(ids => getMany(store, ids).map(found => ids.flatMap(found.get)))
 
   private def dispatch(store: Store, id: EmployeeId, command: EmployeeService.Command): IO[Either[EmployeeError, Unit]] =
-    val service = store.entity.compile(EmployeeService[IO])
-    for
-      commandId <- IO(UUID.randomUUID().nn.toString)
-      now <- IO(Instant.now().nn)
-      result <- service(CommandMessage(commandId, now, id.toString, command))
-    yield result.bimap(_.head, _ => ())
+    EntityCommands.dispatch(store.service, id.toString, command)
 end EmployeeApp

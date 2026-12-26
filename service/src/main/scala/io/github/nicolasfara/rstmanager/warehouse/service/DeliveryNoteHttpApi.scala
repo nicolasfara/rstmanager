@@ -377,11 +377,11 @@ object DeliveryNoteHttpApi:
   ): List[ServerEndpoint[Any, IO]] =
     val api = Logic(store, materials, suppliers, reconciler)
     List(
-      security.secure(list, Role.Viewer)(api.list),
-      security.secure(read, Role.Viewer)(api.read),
-      security.secure(create, Role.Operator)(api.create),
-      security.secure(update, Role.Operator)(api.update),
-      security.secure(cancel, Role.Admin)(api.cancel),
+      security.secure(list, Role.Viewer, internal)(api.list),
+      security.secure(read, Role.Viewer, internal)(api.read),
+      security.secure(create, Role.Operator, internal)(api.create),
+      security.secure(update, Role.Operator, internal)(api.update),
+      security.secure(cancel, Role.Admin, internal)(api.cancel),
     )
 
   /** The server logic over the backends of this process. */
@@ -398,51 +398,39 @@ object DeliveryNoteHttpApi:
       }.toEither match
         case Left(errors) => IO.pure(validation(errors).asLeft)
         case Right((start, end)) =>
-          val listed =
-            for
-              notes <- DeliveryNoteApp.listAll(store)
-              selected = notes.filter(_.record.exists { record =>
-                val info = record.info
-                start.forall(!info.date.isBefore(_)) && end.forall(!info.date.isAfter(_)) && supplierId.forall(id =>
-                  SupplierId(id) == info.supplierId,
-                )
-              })
-              responses <- responsesOf(selected)
-            yield responses
-              .sortBy(response => (numberKey(response.number), response.id.toString))
-              .sortBy(_.date)(using Ordering.String.reverse)
-              .asRight[ApiFailure]
-          listed.handleError(error => internal(error).asLeft)
+          for
+            notes <- DeliveryNoteApp.listAll(store)
+            selected = notes.filter(_.record.exists { record =>
+              val info = record.info
+              start.forall(!info.date.isBefore(_)) && end.forall(!info.date.isAfter(_)) && supplierId.forall(id => SupplierId(id) == info.supplierId)
+            })
+            responses <- responsesOf(selected)
+          yield responses
+            .sortBy(response => (numberKey(response.number), response.id.toString))
+            .sortBy(_.date)(using Ordering.String.reverse)
+            .asRight[ApiFailure]
 
     def read(id: UUID): IO[Either[ApiFailure, DeliveryNoteResponse]] =
-      DeliveryNoteApp
-        .find(store, DeliveryNoteId(id))
-        .flatMap {
-          case None => IO.pure(deliveryNoteNotFound(id).asLeft)
-          case Some(note) => responsesOf(List(note)).map(_.headOption.toRight(deliveryNoteNotFound(id)))
-        }
-        .handleError(error => internal(error).asLeft)
+      DeliveryNoteApp.find(store, DeliveryNoteId(id)).flatMap {
+        case None => IO.pure(deliveryNoteNotFound(id).asLeft)
+        case Some(note) => responsesOf(List(note)).map(_.headOption.toRight(deliveryNoteNotFound(id)))
+      }
 
     def create(request: DeliveryNoteRequest): IO[Either[ApiFailure, DeliveryNoteResponse]] =
       request.parse.toEither match
         case Left(errors) => IO.pure(validation(errors).asLeft)
         case Right(parsed) =>
-          IO(DeliveryNoteId(UUID.randomUUID().nn))
-            .flatMap(id => save(id, parsed, None, DeliveryNoteApp.register))
-            .handleError(error => internal(error).asLeft)
+          IO.randomUUID.flatMap(id => save(DeliveryNoteId(id), parsed, None, DeliveryNoteApp.register))
 
     def update(id: UUID, request: DeliveryNoteRequest): IO[Either[ApiFailure, DeliveryNoteResponse]] =
       request.parse.toEither match
         case Left(errors) => IO.pure(validation(errors).asLeft)
         case Right(parsed) =>
-          DeliveryNoteApp
-            .find(store, DeliveryNoteId(id))
-            .flatMap {
-              case Some(DeliveryNoteAggregate.Registered(existing)) => save(DeliveryNoteId(id), parsed, Some(existing), DeliveryNoteApp.change)
-              case Some(DeliveryNoteAggregate.Cancelled(_, _, _)) => IO.pure(deliveryNoteCancelled.asLeft)
-              case Some(DeliveryNoteAggregate.Empty) | None => IO.pure(deliveryNoteNotFound(id).asLeft)
-            }
-            .handleError(error => internal(error).asLeft)
+          DeliveryNoteApp.find(store, DeliveryNoteId(id)).flatMap {
+            case Some(DeliveryNoteAggregate.Registered(existing)) => save(DeliveryNoteId(id), parsed, Some(existing), DeliveryNoteApp.change)
+            case Some(DeliveryNoteAggregate.Cancelled(_, _, _)) => IO.pure(deliveryNoteCancelled.asLeft)
+            case Some(DeliveryNoteAggregate.Empty) | None => IO.pure(deliveryNoteNotFound(id).asLeft)
+          }
 
     /** Dry-runs the cancellation on the materials (a consumed purchase cannot be taken back), then cancels the note and clears its purchases. */
     def cancel(id: UUID, request: CancelDeliveryNoteRequest): IO[Either[ApiFailure, DeliveryNoteResponse]] =
@@ -450,22 +438,19 @@ object DeliveryNoteHttpApi:
         case Left(errors) => IO.pure(validation(errors).asLeft)
         case Right(reason) =>
           val noteId = DeliveryNoteId(id)
-          DeliveryNoteApp
-            .find(store, noteId)
-            .flatMap {
-              case Some(DeliveryNoteAggregate.Registered(existing)) =>
-                for
-                  day <- today
-                  stored <- materialsById
-                  checked = dryRun(noteId, DesiredDeliveryNote(existing.info.ref, Map.empty), Map.empty, stored, day)
-                  result <- checked.toEither match
-                    case Left(errors) => IO.pure(validation(errors).asLeft)
-                    case Right(()) => written(id, DeliveryNoteApp.cancel(store, noteId, reason))
-                yield result
-              case Some(DeliveryNoteAggregate.Cancelled(_, _, _)) => IO.pure(deliveryNoteCancelled.asLeft)
-              case Some(DeliveryNoteAggregate.Empty) | None => IO.pure(deliveryNoteNotFound(id).asLeft)
-            }
-            .handleError(error => internal(error).asLeft)
+          DeliveryNoteApp.find(store, noteId).flatMap {
+            case Some(DeliveryNoteAggregate.Registered(existing)) =>
+              for
+                day <- today
+                stored <- materialsById
+                checked = dryRun(noteId, DesiredDeliveryNote(existing.info.ref, Map.empty), Map.empty, stored, day)
+                result <- checked.toEither match
+                  case Left(errors) => IO.pure(validation(errors).asLeft)
+                  case Right(()) => written(id, DeliveryNoteApp.cancel(store, noteId, reason))
+              yield result
+            case Some(DeliveryNoteAggregate.Cancelled(_, _, _)) => IO.pure(deliveryNoteCancelled.asLeft)
+            case Some(DeliveryNoteAggregate.Empty) | None => IO.pure(deliveryNoteNotFound(id).asLeft)
+          }
 
     /** Checks `parsed` as note `id` (changing `existing`, if any) and dry-runs its purchases, then writes it with `command`. */
     private def save(
@@ -498,11 +483,12 @@ object DeliveryNoteHttpApi:
     private def materialsById: IO[Map[MaterialId, StoredMaterial]] =
       MaterialApp.listAll(materials).map(_.map(material => material.info.id -> material).toMap)
 
-    /** The responses of `notes`, reading the materials once and each supplier (active or deleted) once. */
+    /** The responses of `notes`, reading the materials they name and their suppliers (active or deleted) once each, in one query each. */
     private def responsesOf(notes: List[DeliveryNoteAggregate]): IO[List[DeliveryNoteResponse]] =
+      val records = notes.flatMap(_.record.toList)
       for
-        stored <- materialsById
-        found <- MaterialHttpApi.suppliersById(suppliers, notes.flatMap(_.record.toList.map(_.info.supplierId)))
+        stored <- MaterialApp.findMany(materials, records.flatMap(_.info.lines.map(_.materialId)).distinct)
+        found <- MaterialHttpApi.suppliersById(suppliers, records.map(_.info.supplierId))
       yield notes.flatMap(DeliveryNoteResponse.fromDomain(_, found, stored))
   end Logic
 end DeliveryNoteHttpApi

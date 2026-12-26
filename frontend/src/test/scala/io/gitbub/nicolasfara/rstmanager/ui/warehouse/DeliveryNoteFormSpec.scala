@@ -294,6 +294,14 @@ final class DeliveryNoteFormSpec extends AnyFunSuite with Matchers:
     state.inlineError(Field.Row(7, RowField.UnitCost), ctx) shouldBe None
     state.inlineError(Field.Number, ctx) shouldBe None
 
+  test("checked validates once: the same issues, and the bare inline error of every field"):
+    val state = withRows(Row(5, "", "", "2", "", false), Row.empty(6), Row(7, corNew, "", "x", "1", true)).copy(date = "")
+    val checked = state.checked(ctx)
+    checked.issues shouldBe state.issues(ctx)
+    val fields = Field.Number :: Field.Lines :: state.issues(ctx).map(_.field) ++ RowField.values.toList.map(Field.Row(7, _))
+    fields.foreach(field => checked.inline.get(field) shouldBe state.inlineError(field, ctx))
+    checked.inline.get(Field.Row(5, RowField.Material)) shouldBe Some("Seleziona il materiale")
+
   test("field ids are stable per row key, and missing lines focus the first row or the add button"):
     DeliveryNoteForm.fieldId(Field.Supplier) shouldBe "ddt-supplier"
     DeliveryNoteForm.fieldId(Field.Row(3, RowField.UnitCost)) shouldBe "ddt-row-3-cost"

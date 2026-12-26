@@ -3,7 +3,6 @@ package io.gitbub.nicolasfara.rstmanager.ui
 import java.util.UUID
 
 import scala.math.BigDecimal.RoundingMode
-import scala.util.Try
 
 import io.gitbub.nicolasfara.rstmanager.api.Dtos.{ MaterialRequirementResponse, MaterialRequirementsResponse, MaterialShortageResponse }
 
@@ -22,13 +21,13 @@ object MaterialShortages:
 
   private def canonical(value: BigDecimal): String = value.setScale(MaterialDrafts.quantityScale, RoundingMode.HALF_UP).bigDecimal.toPlainString.nn
 
-  private def decimal(value: String): BigDecimal = Try(BigDecimal(value.trim.nn)).getOrElse(BigDecimal(0))
+  private def decimal(value: String): BigDecimal = WarehouseFormats.decimalOf(value).getOrElse(BigDecimal(0))
 
   private def materialsById(response: MaterialRequirementsResponse): Map[UUID, MaterialRequirementResponse] =
     response.materials.map(material => material.materialId -> material).toMap
 
   private def quantityText(value: String, unit: String): String =
-    if unit.isEmpty then WarehouseFormats.formatDecimal(value, 0, MaterialDrafts.quantityScale) else WarehouseFormats.formatQty(value, unit)
+    WarehouseFormats.formatQty(value, Some(unit).filter(_.nonEmpty))
 
   /** The shortages by `(orderId, manufacturingId)`, materials in the order the server lists them. */
   def bySlice(response: MaterialRequirementsResponse): Map[(UUID, UUID), List[SliceShortage]] =

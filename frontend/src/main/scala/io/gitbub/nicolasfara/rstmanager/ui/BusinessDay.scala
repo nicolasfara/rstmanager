@@ -1,4 +1,4 @@
-package io.gitbub.nicolasfara.rstmanager.ui.warehouse
+package io.gitbub.nicolasfara.rstmanager.ui
 
 import scala.scalajs.js
 import scala.scalajs.js.annotation.JSGlobal
@@ -10,9 +10,9 @@ private class IntlDate(@annotation.unused epochMillis: Double) extends js.Object
   def toLocaleDateString(locales: String, options: js.Object): String = js.native
 
 /**
- * The business day of the warehouse in the browser: the calendar day in `Europe/Rome`, the company's time zone, whatever the zone of the browser. It
- * is the day the server takes as "today" for movements and reports (`BusinessCalendar`), so the defaults and upper bounds of the date inputs match
- * the server's checks also around midnight and for users abroad.
+ * The business day in the browser: the calendar day in `Europe/Rome`, the company's time zone, whatever the zone of the browser. It is the day the
+ * server takes as "today" for movements and reports (`BusinessCalendar`), so the defaults and upper bounds of the date inputs match the server's
+ * checks also around midnight and for users abroad.
  */
 object BusinessDay:
   /** The company's time zone. */

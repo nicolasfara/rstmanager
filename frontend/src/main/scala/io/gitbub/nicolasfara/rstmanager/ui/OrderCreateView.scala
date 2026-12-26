@@ -3,8 +3,6 @@ package io.gitbub.nicolasfara.rstmanager.ui
 import java.util.UUID
 
 import scala.concurrent.ExecutionContext.Implicits.global
-import scala.scalajs.js
-import scala.util.Try
 
 import com.raquo.laminar.api.L.*
 import io.gitbub.nicolasfara.rstmanager.api.ApiClient
@@ -110,11 +108,6 @@ end OrderCreateModel
 object OrderCreateView:
   import OrderCreateModel.*
 
-  private def parseUuid(value: String): Option[UUID] = Try(UUID.fromString(value).nn).toOption
-
-  /** `java.util.UUID.randomUUID` is unavailable on Scala.js (needs SecureRandom); use the Web Crypto API. */
-  private def randomUuid(): UUID = UUID.fromString(js.Dynamic.global.crypto.randomUUID().toString).nn
-
   private def normalizeStr(value: String): Option[String] = Some(value.trim.nn).filter(_.nonEmpty)
 
   /** The page; `onExit` goes back to the orders list (after a creation or a confirmed abandon). */
@@ -130,8 +123,9 @@ object OrderCreateView:
     // Materials the draft lines are checked against, written by the drafts' materials editors once loaded.
     val materialsContext = Var(MaterialDrafts.Context.empty)
     // Synchronous mirrors of the loaded catalogs, read by event handlers and by submit.
-    val catalogs = Var(List.empty[ManufacturingCatalogResponse])
-    val tasksById = Var(Map.empty[String, TaskResponse])
+    val mirrors = OrderFormView.CatalogMirrors(deps)
+    val catalogs = mirrors.catalogs
+    val tasksById = mirrors.tasksById
     val touch = FormTouch()
     // One card open at a time; `seen` are the cards collapsed at least once, whose status is shown from then on.
     val expanded = Var(Option.empty[Int])
@@ -154,7 +148,7 @@ object OrderCreateView:
       }
     val quickCreate = CustomerQuickCreate { created =>
       val id = created.id.toString
-      createdCustomers.update(_ :+ (id -> created.businessName.getOrElse(s"${created.name} ${created.surname}")))
+      createdCustomers.update(_ :+ (id -> Names.customer(created)))
       header.update(_.copy(customerId = id))
     }
     // Creating a customer needs the Admin role on the server: the shortcut is offered only to admins.
@@ -171,11 +165,11 @@ object OrderCreateView:
 
     val snapshots: Signal[List[MfgSnapshot]] = OrderMfgDraftCard.snapshots(mfgs.signal)
 
-    val issues: Signal[List[Issue]] =
-      header.signal
-        .combineWith(snapshots, catalogs.signal, materialsContext.signal)
-        .map((h, list, templates, context) => OrderDrafts.validate(h, list, OrderMfgDraftCard.catalogLookup(templates), context))
-        .distinct
+    // What the validation and the delay check read; validated once per change, for both the checklist and the state of the delay check.
+    val checkInputs = header.signal.combineWith(snapshots, catalogs.signal, materialsContext.signal).distinct
+    val validated: Signal[List[Issue]] =
+      checkInputs.map((h, list, templates, context) => OrderDrafts.validate(h, list, OrderMfgDraftCard.catalogLookup(templates), context))
+    val issues: Signal[List[Issue]] = validated.distinct
 
     def currentIssues(): List[Issue] =
       OrderDrafts.validate(header.now(), mfgs.now().map(OrderMfgDraftCard.snapshotOf), catalogById, materialsContext.now())
@@ -192,15 +186,7 @@ object OrderCreateView:
 
     // Stock of the materials the draft uses, loaded once a material line exists and refreshed on order and warehouse changes.
     val hasMaterials = snapshots.map(_.exists(_.materials.exists(row => !MaterialDrafts.isBlank(row)))).distinct
-    val requirements: Signal[List[MaterialRequirementResponse]] =
-      hasMaterials.flatMapSwitch { any =>
-        if any then
-          loadable(AppBus.ordersTicks.combineWith(AppBus.warehouseTicks))(() => ApiClient.materialRequirements(None)).map {
-            case Some(Right(response)) => response.materials
-            case _ => Nil
-          }
-        else Signal.fromValue(Nil)
-      }
+    val requirements: Signal[List[MaterialRequirementResponse]] = OrderFormView.stockRequirements(hasMaterials, None)
     val stockWarnings: Signal[Map[UUID, OrderDrafts.StockWarning]] =
       snapshots.combineWith(requirements).map((list, reqs) => OrderDrafts.stockWarnings(list.flatMap(_.materials), reqs)).distinct
     val stockWarningList: Signal[List[OrderDrafts.StockWarning]] = stockWarnings.map(_.values.toList.sortBy(_.internalCode))
@@ -208,12 +194,13 @@ object OrderCreateView:
 
     def isDirty(): Boolean = !OrderDrafts.isPristine(header.now(), today, mfgs.now().map(OrderMfgDraftCard.snapshotOf))
 
+    // The inline message of the first issue of each target, indexed once per change, so each field looks its own up.
+    val messageByTarget: Signal[Map[IssueTarget, String]] =
+      issues.map(_.groupMapReduce(_.target)(issue => inlineMessage(issue.message))((first, _) => first))
+
     /** The inline message of the issue at `target` (the signal lets a task row follow its current index). */
     def rawAt(target: Signal[IssueTarget]): Signal[Option[String]] =
-      issues
-        .combineWith(target)
-        .map((list, at) => list.collectFirst { case issue if issue.target == at => inlineMessage(issue.message) })
-        .distinct
+      messageByTarget.combineWith(target).map((byTarget, at) => byTarget.get(at)).distinct
 
     def rawFor(target: IssueTarget): Signal[Option[String]] = rawAt(Signal.fromValue(target))
 
@@ -269,8 +256,8 @@ object OrderCreateView:
       Option.when(currentIssues().isEmpty) {
         val h = header.now()
         val drafts = mfgs.now().map(OrderMfgDraftCard.snapshotOf)
-        val manufacturings = OrderDrafts.collectManufacturings(drafts, h.workDeadline, catalogById, materialsContext.now(), () => randomUuid())
-        (parseUuid(h.customerId.trim.nn), manufacturings) match
+        val manufacturings = OrderDrafts.collectManufacturings(drafts, h.workDeadline, catalogById, materialsContext.now(), () => Uuids.random())
+        (Uuids.parse(h.customerId), manufacturings) match
           case (None, _) => Left(ApiError("invalid-form", "Seleziona un cliente valido.", Nil))
           case (_, Left(err)) => Left(err)
           case (Some(customerId), Right(list)) =>
@@ -299,10 +286,10 @@ object OrderCreateView:
     def toState(result: ApiClient.Result[OrderFeasibilityResponse]): FeasibilityState =
       result.fold(_ => FeasibilityState.Failed, FeasibilityState.Ready(_))
 
-    /** A form change: the shown check is stale until the debounced [[previewCheck]] answers. */
-    def invalidatePreview(): Unit =
+    /** A form change (`valid` when the form has no issues): the shown check is stale until the debounced [[previewCheck]] answers. */
+    def invalidatePreview(valid: Boolean): Unit =
       previewSeq += 1
-      feasibility.set(if currentIssues().isEmpty then FeasibilityState.Checking else FeasibilityState.Idle)
+      feasibility.set(if valid then FeasibilityState.Checking else FeasibilityState.Idle)
 
     def previewCheck(): Unit =
       previewSeq += 1
@@ -322,8 +309,6 @@ object OrderCreateView:
       header.update(_.withSuggestedDeadline(day))
       mfgs.now().foreach(m => m.state.update(OrderDrafts.followSuggestedDeadline(_, previous, day)))
       FormFocus.focus(headerId(HeaderField.WorkDeadline))
-
-    val checkInputs = header.signal.combineWith(snapshots, catalogs.signal, materialsContext.signal).distinct
 
     // ---- Submit ------------------------------------------------------------------------------------
 
@@ -546,7 +531,7 @@ object OrderCreateView:
           subheading("Da completare"),
           issueList(issues, _.message, emphasized, reveal),
         ),
-        child.maybe <-- submitError.signal.map(_.map(err => div(idAttr := submitErrorId, errorBanner(err)))),
+        RegistryPage.submitError(submitError.signal, submitErrorId),
         // The one "Crea ordine" is in the sidebar (from `lg`) or in the bottom bar (below); here only "Annulla", on mobile.
         div(
           cls := "flex justify-end border-t border-slate-100 pt-3 lg:hidden",
@@ -663,10 +648,9 @@ object OrderCreateView:
 
     formPage(PageHeader(OrderFormView.backLabel, () => requestLeave(), Signal.fromValue("Nuovo ordine"), initialFocus = PageFocus.FirstField))(
       NavigationGuard.guard("Abbandonare il nuovo ordine?", "L'ordine non è stato creato: i dati inseriti andranno persi.", () => isDirty()),
-      deps.catalogs --> catalogs.writer,
-      deps.tasks --> (list => tasksById.set(list.map(task => task.id.toString -> task).toMap)),
+      mirrors.bind,
       summaryLayout(div(cls := "space-y-6", headerSection, mfgsSection, confirmSection), sidebar, mobileBar),
-      checkInputs.changes --> (_ => invalidatePreview()),
+      validated.changes --> (list => invalidatePreview(list.isEmpty)),
       checkInputs.changes.debounce(800) --> (_ => previewCheck()),
       leaveDialog,
       removeDialog,

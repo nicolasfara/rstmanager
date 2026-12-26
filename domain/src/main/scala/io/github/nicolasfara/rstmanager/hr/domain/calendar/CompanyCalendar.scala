@@ -20,7 +20,10 @@ final case class CompanyCalendar(closures: List[CompanyClosure]) derives CanEqua
   /** Whether `day` is a working day: Monday to Friday and not covered by any closure. */
   def isWorkingDay(day: LocalDate): Boolean = day.getDayOfWeek <= 5 && closureOn(day).isEmpty
 
-  /** The last day of the closed span around `day` (the latest one when closures abut), when a closure covers `day`. */
+  /**
+   * The last day of the closures covering `day` (the latest one when an annual closure falls inside a period), when a closure covers it. Abutting
+   * closures do not both cover `day`: a caller skipping a closed span looks again from the day after it.
+   */
   def closedUntil(day: LocalDate): Option[LocalDate] =
     closures.flatMap(_.lastDayCovering(day)).reduceOption((first, second) => if first.isAfter(second) then first else second)
 

@@ -2,6 +2,8 @@ package io.github.nicolasfara.rstmanager.warehouse.domain.supplier
 
 import java.util.Locale
 
+import io.github.nicolasfara.rstmanager.TextInput
+
 import cats.data.{ Validated, ValidatedNec }
 import cats.syntax.all.*
 import io.github.iltotore.iron.*
@@ -59,13 +61,12 @@ object Supplier:
   ): ValidatedNec[String, Supplier] =
     (
       Validated.validNec(id),
-      name.trim.nn.refineValidatedNec[SupplierName],
-      Validated.validNec(normalized(vatNumber).map(_.filterNot(_.isWhitespace).toUpperCase(Locale.ROOT).nn)),
-      normalized(email).traverse(_.refineValidatedNec[SupplierEmail]),
-      Validated.validNec(normalized(phone)),
-      Validated.validNec(normalized(address)),
-      Validated.validNec(normalized(notes)),
+      TextInput.trimmed(name).refineValidatedNec[SupplierName],
+      Validated.validNec(TextInput.normalized(vatNumber).map(_.filterNot(_.isWhitespace).toUpperCase(Locale.ROOT).nn)),
+      TextInput.normalized(email).traverse(_.refineValidatedNec[SupplierEmail]),
+      Validated.validNec(TextInput.normalized(phone)),
+      Validated.validNec(TextInput.normalized(address)),
+      Validated.validNec(TextInput.normalized(notes)),
     ).mapN(Supplier.apply)
 
-  private def normalized(value: Option[String]): Option[String] = value.map(_.trim.nn).filter(_.nonEmpty)
 end Supplier

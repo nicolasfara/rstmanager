@@ -1,5 +1,7 @@
 package io.github.nicolasfara.rstmanager.hr.domain.calendar
 
+import io.github.nicolasfara.rstmanager.TextInput
+
 import cats.data.{ Validated, ValidatedNec }
 import cats.syntax.all.*
 import com.github.nscala_time.time.Imports.LocalDate
@@ -55,7 +57,7 @@ end CompanyClosure
 
 object CompanyClosure:
   /**
-   * Creates a one-off closure if the range is valid (a single day is allowed) and the reason is not empty.
+   * Creates a one-off closure if the range is valid (a single day is allowed) and the reason, without surrounding blanks, is not empty.
    *
    * @param id
    *   Closure identifier.
@@ -69,11 +71,12 @@ object CompanyClosure:
   def createPeriod(id: ClosureId, firstDay: LocalDate, lastDay: LocalDate, reason: String): ValidatedNec[String, CompanyClosure] =
     (
       Validated.condNec(!lastDay.isBefore(firstDay), (), "The closure end date must be on or after the start date"),
-      reason.refineValidatedNec[ClosureReason],
+      TextInput.trimmed(reason).refineValidatedNec[ClosureReason],
     ).mapN((_, validReason) => Period(id, firstDay, lastDay, validReason))
 
   /**
-   * Creates a yearly closure if the day exists in the month (29/02 is accepted and only closes leap years) and the reason is not empty.
+   * Creates a yearly closure if the day exists in the month (29/02 is accepted and only closes leap years) and the reason, without surrounding
+   * blanks, is not empty.
    *
    * @param id
    *   Closure identifier.
@@ -88,7 +91,7 @@ object CompanyClosure:
     (
       month.refineValidatedNec[Month],
       dayOfMonth.refineValidatedNec[DayOfMonth],
-      reason.refineValidatedNec[ClosureReason],
+      TextInput.trimmed(reason).refineValidatedNec[ClosureReason],
     ).mapN((_, _, _)).andThen { case (validMonth, validDay, validReason) =>
       Validated.condNec(
         validDay <= maxDayOfMonth(validMonth),

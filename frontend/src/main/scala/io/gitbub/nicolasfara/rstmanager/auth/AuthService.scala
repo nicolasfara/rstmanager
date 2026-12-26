@@ -41,6 +41,9 @@ object AuthService:
   private def origin: String = dom.window.location.origin
 
   private var keycloak: Option[Keycloak] = None
+
+  /** Set once the session was dropped for a new login: the requests failing meanwhile (e.g. several 401s at once) do not redirect again. */
+  private var reauthenticating = false
   private val state: Var[AuthState] = Var(AuthState.Initializing)
 
   def stateSignal: Signal[AuthState] = state.signal
@@ -99,10 +102,15 @@ object AuthService:
             None
           }
 
-  /** The session is no longer usable (refresh failed or the API answered 401): drop it and go through the hosted login again. */
+  /**
+   * The session is no longer usable (refresh failed or the API answered 401): drop it and go through the hosted login again. Only the first call does
+   * it; the redirect reloads the app, so the flag never needs resetting.
+   */
   def forceReauth(): Unit =
-    becomeAnonymous()
-    login()
+    if !reauthenticating then
+      reauthenticating = true
+      becomeAnonymous()
+      login()
 
   private def becomeAnonymous(): Unit =
     ApiClient.clearCache()

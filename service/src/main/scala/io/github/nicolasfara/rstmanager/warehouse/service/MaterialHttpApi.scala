@@ -347,14 +347,14 @@ object MaterialHttpApi:
   def endpoints: List[AnyEndpoint] = List(create, list, updateTemplate, read, update, archive, importXlsx, bulkUpdate)
 
   def routes(store: MaterialApp.Store, suppliers: SupplierApp.Store, security: ApiSecurity): List[ServerEndpoint[Any, IO]] = List(
-    security.secure(create, Role.Admin)(createLogic(store, suppliers)),
-    security.secure(list, Role.Viewer)(listLogic(store, suppliers)),
-    security.secure(updateTemplate, Role.Viewer)(_ => templateLogic(store, suppliers)),
-    security.secure(read, Role.Viewer)(readLogic(store, suppliers)),
-    security.secure(update, Role.Admin)(updateLogic(store, suppliers)),
-    security.secure(archive, Role.Admin)(archiveLogic(store)),
-    security.secure(importXlsx, Role.Admin)(importLogic(store, suppliers)),
-    security.secure(bulkUpdate, Role.Admin)(bulkUpdateLogic(store, suppliers)),
+    security.secure(create, Role.Admin, internal)(createLogic(store, suppliers)),
+    security.secure(list, Role.Viewer, internal)(listLogic(store, suppliers)),
+    security.secure(updateTemplate, Role.Viewer, internal)(_ => templateLogic(store, suppliers)),
+    security.secure(read, Role.Viewer, internal)(readLogic(store, suppliers)),
+    security.secure(update, Role.Admin, internal)(updateLogic(store, suppliers)),
+    security.secure(archive, Role.Admin, internal)(archiveLogic(store)),
+    security.secure(importXlsx, Role.Admin, internal)(importLogic(store, suppliers)),
+    security.secure(bulkUpdate, Role.Admin, internal)(bulkUpdateLogic(store, suppliers)),
   )
 
   /** The file was rejected as a whole (unreadable, too large, headers missing, no rows, too many rows): nothing was written. */
@@ -377,31 +377,29 @@ object MaterialHttpApi:
     if body.length > MaterialImport.maxBytes then
       IO.pure(importRejected(List(s"File: il file supera ${MaterialImport.maxBytes / (1024 * 1024)} MB, il massimo consentito")).asLeft)
     else
-      val imported =
-        for
-          read <- IO.blocking(MaterialImport.readSheet(body))
-          result <- read match
-            case Left(problems) => IO.pure(importRejected(problems.toChain.toList.sortBy(_.line).map(_.message)).asLeft)
-            case Right(rows) =>
-              for
-                day <- today
-                materials <- MaterialApp.list(store)
-                active <- SupplierApp.list(suppliers)
-                ids <- newIds(MaterialImport.draft(rows))
-                plan = MaterialImport.plan(rows, MaterialImport.ImportContext(day, materials.map(_.info), active, ids))
-                outcome <-
-                  if dryRun.getOrElse(false) then IO.pure(MaterialImportResponse.of(plan, dryRun = true).asRight)
-                  else if plan.materials.isEmpty then IO.pure(MaterialImportResponse.of(plan, dryRun = false).asRight)
-                  else writeImport(store, suppliers, plan)
-              yield outcome
-        yield result
-      imported.handleError(error => internal(error).asLeft)
+      for
+        read <- IO.blocking(MaterialImport.readSheet(body))
+        result <- read match
+          case Left(problems) => IO.pure(importRejected(problems.toChain.toList.sortBy(_.line).map(_.message)).asLeft)
+          case Right(rows) =>
+            for
+              day <- today
+              materials <- MaterialApp.list(store)
+              active <- SupplierApp.list(suppliers)
+              ids <- newIds(MaterialImport.draft(rows))
+              plan = MaterialImport.plan(rows, MaterialImport.ImportContext(day, materials.map(_.info), active, ids))
+              outcome <-
+                if dryRun.getOrElse(false) then IO.pure(MaterialImportResponse.of(plan, dryRun = true).asRight)
+                else if plan.materials.isEmpty then IO.pure(MaterialImportResponse.of(plan, dryRun = false).asRight)
+                else writeImport(store, suppliers, plan)
+            yield outcome
+      yield result
 
   /** A fresh id for every code and supplier name of the draft. */
   private def newIds(draft: MaterialImport.ImportDraft): IO[MaterialImport.ImportIds] =
     (
-      draft.codes.traverse(code => IO(MaterialId(UUID.randomUUID().nn)).map(code -> _)),
-      draft.supplierKeys.traverse(key => IO(SupplierId(UUID.randomUUID().nn)).map(key -> _)),
+      draft.codes.traverse(code => IO.randomUUID.map(code -> MaterialId(_))),
+      draft.supplierKeys.traverse(key => IO.randomUUID.map(key -> SupplierId(_))),
     ).mapN((materials, suppliers) => MaterialImport.ImportIds(materials.toMap, suppliers.toMap))
 
   /** What an import has written so far (or may have: a write that failed with an error), to undo it. */
@@ -471,14 +469,12 @@ object MaterialHttpApi:
 
   /** The update template of the active materials with their stock today, as an attachment. */
   private def templateLogic(store: MaterialApp.Store, suppliers: SupplierApp.Store): IO[Either[ApiFailure, (Array[Byte], String)]] =
-    val built =
-      for
-        day <- today
-        materials <- MaterialApp.list(store)
-        names <- supplierNames(suppliers, materials)
-        bytes <- WarehouseExport.write(MaterialBulkUpdate.template(materials, names, day))
-      yield (bytes, WarehouseReportsHttpApi.contentDisposition(MaterialBulkUpdate.templateFileName(day)))
-    built.attempt.map(_.leftMap(internal))
+    for
+      day <- today
+      materials <- MaterialApp.list(store)
+      names <- supplierNames(suppliers, materials)
+      bytes <- WarehouseExport.write(MaterialBulkUpdate.template(materials, names, day))
+    yield (bytes, WarehouseReportsHttpApi.contentDisposition(MaterialBulkUpdate.templateFileName(day))).asRight
 
   /** The names of the suppliers of the MPNs of `materials`, deleted ones included. */
   private def supplierNames(suppliers: SupplierApp.Store, materials: List[MaterialRecord]): IO[Map[SupplierId, String]] =
@@ -503,26 +499,24 @@ object MaterialHttpApi:
     if body.length > MaterialImport.maxBytes then
       IO.pure(bulkUpdateRejected(List(s"File: il file supera ${MaterialImport.maxBytes / (1024 * 1024)} MB, il massimo consentito")).asLeft)
     else
-      val updated =
-        for
-          read <- IO.blocking(MaterialBulkUpdate.readSheet(body))
-          result <- read match
-            case Left(problems) => IO.pure(bulkUpdateRejected(problems.toChain.toList.sortBy(_.line).map(_.message)).asLeft)
-            case Right(rows) =>
-              for
-                day <- today
-                materials <- MaterialApp.list(store)
-                active <- SupplierApp.list(suppliers)
-                names <- supplierNames(suppliers, materials)
-                ids <- MaterialBulkUpdate.codes(rows).traverse(code => IO(MovementId(UUID.randomUUID().nn)).map(code -> _))
-                plan = MaterialBulkUpdate.plan(rows, MaterialBulkUpdate.UpdateContext(day, materials, active, names, ids.toMap))
-                outcome <-
-                  if dryRun.getOrElse(false) then IO.pure(MaterialBulkUpdateResponse.of(plan, dryRun = true).asRight)
-                  else if plan.updates.isEmpty then IO.pure(MaterialBulkUpdateResponse.of(plan, dryRun = false).asRight)
-                  else writeBulkUpdate(store, suppliers, plan, day)
-              yield outcome
-        yield result
-      updated.handleError(error => internal(error).asLeft)
+      for
+        read <- IO.blocking(MaterialBulkUpdate.readSheet(body))
+        result <- read match
+          case Left(problems) => IO.pure(bulkUpdateRejected(problems.toChain.toList.sortBy(_.line).map(_.message)).asLeft)
+          case Right(rows) =>
+            for
+              day <- today
+              materials <- MaterialApp.list(store)
+              active <- SupplierApp.list(suppliers)
+              names <- supplierNames(suppliers, materials)
+              ids <- MaterialBulkUpdate.codes(rows).traverse(code => IO.randomUUID.map(code -> MovementId(_)))
+              plan = MaterialBulkUpdate.plan(rows, MaterialBulkUpdate.UpdateContext(day, materials, active, names, ids.toMap))
+              outcome <-
+                if dryRun.getOrElse(false) then IO.pure(MaterialBulkUpdateResponse.of(plan, dryRun = true).asRight)
+                else if plan.updates.isEmpty then IO.pure(MaterialBulkUpdateResponse.of(plan, dryRun = false).asRight)
+                else writeBulkUpdate(store, suppliers, plan, day)
+            yield outcome
+      yield result
 
   /** What a bulk update has written so far (or may have), to undo it: the data each updated material had, the adjustments recorded. */
   private final case class Applied(updated: List[MaterialInfo], adjusted: List[(MaterialInfo, MovementId)])
@@ -621,7 +615,7 @@ object MaterialHttpApi:
   private def createLogic(store: MaterialApp.Store, suppliers: SupplierApp.Store)(
       request: MaterialRequest,
   ): IO[Either[ApiFailure, MaterialResponse]] =
-    IO(UUID.randomUUID().nn).flatMap(id => save(store, suppliers, id, request, MaterialApp.create))
+    IO.randomUUID.flatMap(id => save(store, suppliers, id, request, MaterialApp.create))
 
   private def updateLogic(store: MaterialApp.Store, suppliers: SupplierApp.Store)(
       id: UUID,
@@ -640,12 +634,11 @@ object MaterialHttpApi:
     request.toDomain(id).toEither match
       case Left(errors) => IO.pure(validation(errors).asLeft)
       case Right(info) =>
-        val saved = for
+        for
           problem <- checkReferences(store, suppliers, info)
           result <- problem.fold(command(store, info).map(_.leftMap(materialFailure(_, id, Some(info)))))(failure => IO.pure(failure.asLeft))
           response <- result.flatTraverse(_ => readLogic(store, suppliers)(id))
         yield response
-        saved.handleError(error => internal(error).asLeft)
 
   /**
    * The cross-aggregate rules of a material: the supplier of every MPN new to the material exists and is active (an MPN the stored material already
@@ -655,12 +648,13 @@ object MaterialHttpApi:
   private def checkReferences(store: MaterialApp.Store, suppliers: SupplierApp.Store, info: MaterialInfo): IO[Option[ApiFailure]] =
     for
       stored <- MaterialApp.find(store, info.id)
-      unavailable <- suppliersToCheck(stored.map(_.info), info).traverseFilter(supplierId =>
-        SupplierApp.getAny(suppliers, supplierId).map {
+      toCheck = suppliersToCheck(stored.map(_.info), info)
+      found <- SupplierApp.getManyAny(suppliers, toCheck)
+      unavailable = toCheck.flatMap(supplierId =>
+        found.get(supplierId) match
           case Some(StoredSupplier(_, false)) => None
           case Some(StoredSupplier(supplier, true)) => Some(s"${supplier.name} (eliminato)")
-          case None => Some(supplierId.value.toString)
-        },
+          case None => Some(supplierId.value.toString),
       )
       others <- MaterialApp.list(store).map(_.filter(_.info.id != info.id))
     yield
@@ -701,26 +695,19 @@ object MaterialHttpApi:
       .listAll(store)
       .map(_.filter(material => includeArchived.getOrElse(false) || !material.archived).sortBy(material => material.info.internalCode: String))
       .flatMap(materials => hydrate(suppliers, materials))
-      .attempt
-      .map(_.leftMap(internal))
+      .map(_.asRight)
 
   private[service] def readLogic(store: MaterialApp.Store, suppliers: SupplierApp.Store)(id: UUID): IO[Either[ApiFailure, MaterialResponse]] =
-    MaterialApp
-      .find(store, MaterialId(id))
-      .flatMap {
-        case Some(material) => hydrate(suppliers, List(material)).map(_.headOption.toRight(materialNotFound(id)))
-        case None => IO.pure(materialNotFound(id).asLeft)
-      }
-      .handleError(error => internal(error).asLeft)
+    MaterialApp.find(store, MaterialId(id)).flatMap {
+      case Some(material) => hydrate(suppliers, List(material)).map(_.headOption.toRight(materialNotFound(id)))
+      case None => IO.pure(materialNotFound(id).asLeft)
+    }
 
   private def archiveLogic(store: MaterialApp.Store)(id: UUID): IO[Either[ApiFailure, Unit]] =
-    MaterialApp
-      .find(store, MaterialId(id))
-      .flatMap {
-        case None => IO.pure(materialNotFound(id).asLeft)
-        case Some(material) => MaterialApp.archive(store, MaterialId(id)).map(_.leftMap(materialFailure(_, id, Some(material.info))))
-      }
-      .handleError(error => internal(error).asLeft)
+    MaterialApp.find(store, MaterialId(id)).flatMap {
+      case None => IO.pure(materialNotFound(id).asLeft)
+      case Some(material) => MaterialApp.archive(store, MaterialId(id)).map(_.leftMap(materialFailure(_, id, Some(material.info))))
+    }
 
   /** The suppliers referenced by `ids`, active or deleted, each read once. */
   private[service] def suppliersById(suppliers: SupplierApp.Store, ids: List[SupplierId]): IO[Map[SupplierId, StoredSupplier]] =

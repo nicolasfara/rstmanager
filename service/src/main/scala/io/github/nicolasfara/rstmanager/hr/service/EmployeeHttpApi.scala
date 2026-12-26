@@ -1,11 +1,16 @@
 package io.github.nicolasfara.rstmanager.hr.service
 
-import java.util.{ Locale, UUID }
+import java.util.UUID
 
 import io.github.nicolasfara.rstmanager.hr.domain.*
 import io.github.nicolasfara.rstmanager.service.auth.Role
-import io.github.nicolasfara.rstmanager.service.codecs.CommonCodecs
 import io.github.nicolasfara.rstmanager.service.http.{ ApiError, ApiSecurity, Secured }
+import io.github.nicolasfara.rstmanager.service.http.RequestParsing.{
+  formatCalendarDay as formatDate,
+  normalizeKind,
+  parseCalendarDay as parseDate,
+  required,
+}
 
 import cats.data.{ NonEmptyChain, ValidatedNec }
 import cats.effect.IO
@@ -120,25 +125,15 @@ object EmployeeHttpApi:
         employee.budgetHours.overrides.map(HoursOverrideDto.fromDomain),
       )
 
-  private def conflict(error: EmployeeError): ApiFailure = error match
+  /** The answer to a rejected command on employee `id`. */
+  private[service] def failure(error: EmployeeError, id: UUID): ApiFailure = error match
     case EmployeeError.EmployeeAlreadyExists => ApiError.conflict("employee-already-exists", "An employee with this id already exists.", Nil)
-    case EmployeeError.EmployeeNotFound => ApiError.notFound("Employee", "")
+    case EmployeeError.EmployeeNotFound => ApiError.notFound("Employee", id.toString)
     case EmployeeError.ConflictingHoursOverrides =>
       ApiError.validation(
         NonEmptyChain.one("Hours overrides conflict: vacations overlap, a working day falls inside a vacation, or a day has two overrides"),
       )
     case EmployeeError.EmployeeIdMismatch => ApiError.conflict("employee-id-mismatch", "The employee id does not match the addressed employee.", Nil)
-
-  private def normalizeKind(value: String): String = value.trim.nn.toLowerCase(Locale.ROOT).nn.replace('-', '_').nn
-
-  /** Accepts `YYYY-MM-DD` or an ISO-8601 date-time (as the frontend sends), keeping only its calendar date. */
-  private def parseDate(value: String, path: String): ValidatedNec[String, LocalDate] =
-    CommonCodecs.parseCalendarDay(value).leftMap(_ => s"$path must be an ISO-8601 date.").toValidatedNec
-
-  private def required[A](value: Option[A], path: String): ValidatedNec[String, A] = value.toValidNec(s"$path is required.")
-
-  /** Calendar days keep the `YYYY-MM-DDT00:00:00.000Z` wire format the API has always returned, so clients are unaffected. */
-  private def formatDate(value: LocalDate): String = s"${value}T00:00:00.000Z"
 
   given Codec[EmployeeContractDto] = deriveCodec
   given Codec[HoursOverrideDto] = deriveCodec
@@ -186,44 +181,26 @@ object EmployeeHttpApi:
     security.secure(delete, Role.Admin)(deleteLogic(store)),
   )
 
+  // Unexpected failures are answered by the safety net of `ApiSecurity.secure`.
+
   private def createLogic(store: EmployeeApp.Store)(request: EmployeeRequest): IO[Either[ApiFailure, EmployeeResponse]] =
-    IO(UUID.randomUUID().nn).flatMap { id =>
+    IO.randomUUID.flatMap { id =>
       request.toDomain(id).toEither match
         case Left(errors) => IO.pure(ApiError.validation(errors).asLeft)
-        case Right(employee) =>
-          EmployeeApp.create(store, employee).attempt.map {
-            case Left(error) => ApiError.internal(error).asLeft
-            case Right(Left(error)) => conflict(error).asLeft
-            case Right(Right(())) => EmployeeResponse.fromDomain(employee).asRight
-          }
+        case Right(employee) => EmployeeApp.create(store, employee).map(_.bimap(failure(_, id), _ => EmployeeResponse.fromDomain(employee)))
     }
 
   private def listLogic(store: EmployeeApp.Store): IO[Either[ApiFailure, List[EmployeeResponse]]] =
-    EmployeeApp.list(store).attempt.map(_.bimap(ApiError.internal, _.map(EmployeeResponse.fromDomain)))
+    EmployeeApp.list(store).map(_.map(EmployeeResponse.fromDomain).asRight)
 
   private def readLogic(store: EmployeeApp.Store)(id: UUID): IO[Either[ApiFailure, EmployeeResponse]] =
-    EmployeeApp.get(store, EmployeeId(id)).attempt.map {
-      case Left(error) => ApiError.internal(error).asLeft
-      case Right(Some(employee)) => EmployeeResponse.fromDomain(employee).asRight
-      case Right(None) => ApiError.notFound("Employee", id.toString).asLeft
-    }
+    EmployeeApp.get(store, EmployeeId(id)).map(_.map(EmployeeResponse.fromDomain).toRight(ApiError.notFound("Employee", id.toString)))
 
   private def updateLogic(store: EmployeeApp.Store)(id: UUID, request: EmployeeRequest): IO[Either[ApiFailure, EmployeeResponse]] =
     request.toDomain(id).toEither match
       case Left(errors) => IO.pure(ApiError.validation(errors).asLeft)
-      case Right(employee) =>
-        EmployeeApp.update(store, employee).attempt.map {
-          case Left(error) => ApiError.internal(error).asLeft
-          case Right(Left(EmployeeError.EmployeeNotFound)) => ApiError.notFound("Employee", id.toString).asLeft
-          case Right(Left(error)) => conflict(error).asLeft
-          case Right(Right(())) => EmployeeResponse.fromDomain(employee).asRight
-        }
+      case Right(employee) => EmployeeApp.update(store, employee).map(_.bimap(failure(_, id), _ => EmployeeResponse.fromDomain(employee)))
 
   private def deleteLogic(store: EmployeeApp.Store)(id: UUID): IO[Either[ApiFailure, Unit]] =
-    EmployeeApp.delete(store, EmployeeId(id)).attempt.map {
-      case Left(error) => ApiError.internal(error).asLeft
-      case Right(Left(EmployeeError.EmployeeNotFound)) => ApiError.notFound("Employee", id.toString).asLeft
-      case Right(Left(error)) => conflict(error).asLeft
-      case Right(Right(())) => ().asRight
-    }
+    EmployeeApp.delete(store, EmployeeId(id)).map(_.leftMap(failure(_, id)))
 end EmployeeHttpApi

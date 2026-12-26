@@ -2,7 +2,14 @@ package io.github.nicolasfara.rstmanager.service
 
 import io.github.nicolasfara.rstmanager.customer.service.{ CustomerApp, CustomerHttpApi }
 import io.github.nicolasfara.rstmanager.hr.service.{ CompanyCalendarApp, CompanyCalendarHttpApi, EmployeeApp, EmployeeHttpApi }
-import io.github.nicolasfara.rstmanager.planning.service.{ PlanningApp, PlanningClock, PlanningEntityGateway, PlanningFreshnessGuard, PlanningRoutes }
+import io.github.nicolasfara.rstmanager.planning.service.{
+  PlanningApp,
+  PlanningClock,
+  PlanningEntityGateway,
+  PlanningFreshnessGuard,
+  PlanningRecalculator,
+  PlanningRoutes,
+}
 import io.github.nicolasfara.rstmanager.service.http.ApiSecurity
 import io.github.nicolasfara.rstmanager.warehouse.service.{
   DeliveryNoteApp,
@@ -28,6 +35,8 @@ import sttp.tapir.swagger.bundle.SwaggerInterpreter
 object ApiServer:
   def routes(
       planningBackend: PlanningApp.PlanningBackend,
+      planningGateway: PlanningEntityGateway,
+      planningRecalculator: PlanningRecalculator,
       planningFreshness: PlanningFreshnessGuard,
       planningClock: PlanningClock,
       employees: EmployeeApp.Store,
@@ -42,7 +51,6 @@ object ApiServer:
       deliveryNoteReconciler: WarehouseDeliveryNoteReconciler,
       security: ApiSecurity,
   ): HttpRoutes[IO] =
-    val planningGateway = PlanningEntityGateway.fromStores(orders, employees, calendar)
     val apiEndpoints: List[ServerEndpoint[Any, IO]] =
       EmployeeHttpApi.routes(employees, security) ++
         CompanyCalendarHttpApi.routes(calendar, security) ++
@@ -56,7 +64,17 @@ object ApiServer:
         WarehouseReportsHttpApi.routes(materials, suppliers, orders, security) ++
         MaterialRequirementsHttpApi.routes(orders, materials, security) ++
         DeliveryNoteHttpApi.routes(deliveryNotes, materials, suppliers, deliveryNoteReconciler, security) ++
-        PlanningRoutes.serverEndpoints(planningBackend, planningGateway, planningFreshness, planningClock, manufacturings, tasks, materials, security)
+        PlanningRoutes.serverEndpoints(
+          planningBackend,
+          planningGateway,
+          planningRecalculator,
+          planningFreshness,
+          planningClock,
+          manufacturings,
+          tasks,
+          materials,
+          security,
+        )
 
     val documentationEndpoints = SwaggerInterpreter().fromServerEndpoints[IO](apiEndpoints, "RST Manager API", "0.1.0")
 

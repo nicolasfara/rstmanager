@@ -78,84 +78,30 @@ class EmployeeTest extends AnyFlatSpecLike:
     employee.isActiveAt(end) shouldBe true
     employee.isActiveAt(end.plusDays(1)) shouldBe false
 
-  it should "allow updating budget hours when active" in:
+  it should "reject overlapping vacations, and a working day inside a vacation, through its invariants" in:
     val contract = Contract.createFullTime(today - 1.month)
-    val employee = validOrFail(createEmployee("Alice", "Johnson", contract, 40, Nil))
-    val newBudgetHours = validOrFail(BudgetHours.createBudgetHours(35, Nil))
+    val vacation = validOrFail(VacationOverride.createVacationOverride(today, today + 3.days))
+    val overlapping = validOrFail(VacationOverride.createVacationOverride(today + 2.days, today + 5.days))
+    val insideVacation = validOrFail(WorkingDayOverride.createWorkingDayOverride(6, Some("Straordinario"), today + 1.day))
+    val afterVacation = validOrFail(WorkingDayOverride.createWorkingDayOverride(6, Some("Straordinario"), today + 4.days))
 
-    val updatedEmployee = employee.updateBudgetHours(newBudgetHours, today).getOrElse(fail("Failed to update budget hours"))
+    validOrFail(createEmployee("Eve", "Foster", contract, 40, List(vacation, overlapping))).checkInvariants.isValid shouldBe false
+    validOrFail(createEmployee("Frank", "Green", contract, 40, List(vacation, insideVacation))).checkInvariants.isValid shouldBe false
+    validOrFail(createEmployee("Gina", "Hale", contract, 40, List(vacation, afterVacation))).checkInvariants.isValid shouldBe true
 
-    updatedEmployee.budgetHours.default shouldEqual WeeklyHours.applyUnsafe(35)
+  it should "drop the surrounding blanks of the name and surname, rejecting blank ones" in:
+    val contract = Contract.createFullTime(today - 1.month)
+    val employee = validOrFail(createEmployee("  Ugo ", "\tTesta  ", contract, 40, Nil))
+    (employee.info.name: String, employee.info.surname: String) shouldEqual (("Ugo", "Testa"))
+    createEmployee(" ", "   ", contract, 40, Nil).swap.map(_.length).toOption shouldEqual Some(2L)
 
-  it should "prevent updating budget hours when inactive" in:
-    val contract = validOrFail(
-      Contract.createFixedTerm(
-        today - 2.months,
-        today - 1.day,
-      ),
+  "WorkingDayOverride.createWorkingDayOverride" should "drop a blank reason and the surrounding blanks of a present one" in:
+    validOrFail(WorkingDayOverride.createWorkingDayOverride(4, Some("   "), today)).reason shouldBe None
+    validOrFail(WorkingDayOverride.createWorkingDayOverride(4, Some(" Recupero "), today)).reason.map(reason => reason: String) shouldEqual Some(
+      "Recupero",
     )
-    val employee = validOrFail(createEmployee("Bob", "Brown", contract, 40, Nil))
-    val newBudgetHours = validOrFail(BudgetHours.createBudgetHours(30, Nil))
 
-    val result = employee.updateBudgetHours(newBudgetHours, today)
-
-    result.isLeft shouldBe true
-    result.left.getOrElse("") shouldBe "Cannot update budget hours for an inactive employee."
-
-  it should "allow setting hours override when active and no conflict" in:
-    val contract = validOrFail(Contract.createPartTime(today - 1.month, 20))
-    val employee = validOrFail(createEmployee("Charlie", "Davis", contract, 20, Nil))
-    val overrideDate = today
-    val dailyOverride = validOrFail(WorkingDayOverride.createWorkingDayOverride(4, Some("Reduced hours"), overrideDate))
-
-    val result = employee.setHoursOverride(dailyOverride, today)
-
-    result.isRight shouldBe true
-    result.getOrElse(fail("Failed to set hours override")).budgetHours.overrides should contain(dailyOverride)
-
-  it should "prevent setting hours override when inactive" in:
-    val contract = validOrFail(
-      Contract.createFixedTerm(
-        today - 2.months,
-        today - 1.day,
-      ),
-    )
-    val employee = validOrFail(createEmployee("Diana", "Evans", contract, 40, Nil))
-    val overrideDate = today
-    val dailyOverride = validOrFail(WorkingDayOverride.createWorkingDayOverride(4, Some("Reduced hours"), overrideDate))
-
-    val result = employee.setHoursOverride(dailyOverride, today)
-
-    result.isLeft shouldBe true
-    result.left.getOrElse("") shouldBe "Cannot set hours override for an inactive employee."
-
-  it should "prevent setting conflicting hours overrides when a vacation is set" in:
-    val contract = Contract.createFullTime(today - 1.month)
-    val employee = validOrFail(createEmployee("Eve", "Foster", contract, 40, Nil))
-    val overrideDate = today
-    val vacationOverride = validOrFail(VacationOverride.createVacationOverride(overrideDate, overrideDate + 2.days))
-    val updatedEmployee = employee.setHoursOverride(vacationOverride, today).getOrElse(fail("Failed to set first hours override"))
-    val conflictingOverride = validOrFail(WorkingDayOverride.createWorkingDayOverride(6, Some("Another override"), overrideDate))
-
-    val secondResult = updatedEmployee.setHoursOverride(conflictingOverride, today)
-
-    secondResult.isLeft shouldBe true
-    secondResult.left.getOrElse("") shouldBe "An override for the specified day or interval already exists."
-
-  it should "prevent setting conflicting vacation overrides" in:
-    val contract = Contract.createFullTime(today - 1.month)
-    val employee = validOrFail(createEmployee("Frank", "Green", contract, 40, Nil))
-    val overrideDate = today
-    val firstVacationOverride = validOrFail(VacationOverride.createVacationOverride(overrideDate, overrideDate + 3.days))
-    val updatedEmployee = employee.setHoursOverride(firstVacationOverride, today).getOrElse(fail("Failed to set first vacation override"))
-    val conflictingVacationOverride = validOrFail(VacationOverride.createVacationOverride(overrideDate + 2.days, overrideDate + 5.days))
-
-    val secondResult = updatedEmployee.setHoursOverride(conflictingVacationOverride, today)
-
-    secondResult.isLeft shouldBe true
-    secondResult.left.getOrElse("") shouldBe "An override for the specified day or interval already exists."
-
-  it should "update the nested name through optics" in:
+  "Employee" should "update the nested name through optics" in:
     val contract = Contract.createFullTime(today - 1.month)
     val employee = validOrFail(createEmployee("Grace", "Hill", contract, 40, Nil))
 

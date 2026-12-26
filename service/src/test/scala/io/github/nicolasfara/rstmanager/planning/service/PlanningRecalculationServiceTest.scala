@@ -2,6 +2,8 @@ package io.github.nicolasfara.rstmanager.planning.service
 
 import java.util.UUID
 
+import scala.concurrent.duration.*
+
 import io.github.nicolasfara.rstmanager.customer.domain.CustomerId
 import io.github.nicolasfara.rstmanager.hr.domain.*
 import io.github.nicolasfara.rstmanager.hr.domain.calendar.{ ClosureId, CompanyCalendar, CompanyClosure }
@@ -46,9 +48,11 @@ class PlanningRecalculationServiceTest extends AnyFlatSpecLike:
       .fold(errors => fail(errors.toChain.toList.mkString), identity)
     val calendar = CompanyCalendar(List(closure))
     val gateway = RecordingGateway(List(order), List(worker), calendar, orderSelection, employeeSelection)
-    val recalculator = PlanningRecalculationService.fromCompute(gateway) { (_, request, orders, employees, calendar) =>
-      captured.set(Some(Captured(request, orders, employees, calendar))).as(Right("command-1"))
-    }
+    val recalculator = PlanningRecalculationService
+      .fromCompute(gateway) { (_, request, orders, employees, calendar) =>
+        captured.set(Some(Captured(request, orders, employees, calendar))).as(Right("command-1"))
+      }
+      .unsafeRunSync()
 
     val result = recalculator.recalculate(PlanningTrigger.WorkforceCapacityChanged).unsafeRunSync()
     val capturedValue = captured.get.unsafeRunSync().getOrElse(fail("Expected planning compute to be invoked."))
@@ -73,9 +77,11 @@ class PlanningRecalculationServiceTest extends AnyFlatSpecLike:
     val seen = Ref.of[IO, Option[(String, PlanningRequest)]](None).unsafeRunSync()
     // 00:30 in Rome on Saturday is still Friday in UTC.
     val clock = PlanningClock.fixed(DateTime.parse("2026-11-27T23:30:00Z").withZone(BusinessCalendar.zone).nn)
-    val recalculator = PlanningRecalculationService.withClock(gateway, clock) { (commandId, request, _, _, _) =>
-      seen.set(Some(commandId -> request)).as(Right(commandId))
-    }
+    val recalculator = PlanningRecalculationService
+      .withClock(gateway, clock) { (commandId, request, _, _, _) =>
+        seen.set(Some(commandId -> request)).as(Right(commandId))
+      }
+      .unsafeRunSync()
     val saturday = new LocalDate(2026, 11, 28)
 
     recalculator.recalculate(PlanningFreshness.dailyCause(saturday)).unsafeRunSync()
@@ -85,6 +91,31 @@ class PlanningRecalculationServiceTest extends AnyFlatSpecLike:
     request.trigger shouldEqual PlanningTrigger.DailyPlanning
     request.startOn.getMillis shouldEqual saturday.toDateTimeAtStartOfDay(BusinessCalendar.zone).nn.getMillis
     BusinessCalendar.day(request.startOn) shouldEqual saturday
+
+  it should "run the recalculations and the serialized attempts one at a time" in:
+    val gateway = RecordingGateway(
+      List(openOrder(orderId)),
+      List(employee(employeeId)),
+      CompanyCalendar.empty,
+      Ref.of[IO, Option[List[UUID]]](None).unsafeRunSync(),
+      Ref.of[IO, Option[List[UUID]]](None).unsafeRunSync(),
+    )
+    val mostAtOnce = (for
+      running <- Ref.of[IO, Int](0)
+      most <- Ref.of[IO, Int](0)
+      // An attempt that takes a while, recording how many attempts run at the same time.
+      attempt = running.updateAndGet(_ + 1).flatMap(now => most.update(_.max(now))) >> IO.sleep(20.millis).guarantee(running.update(_ - 1))
+      recalculator <- PlanningRecalculationService.fromCompute(gateway)((commandId, _, _, _, _) => attempt.as(Right(commandId)))
+      _ <- List(
+        recalculator.recalculate(PlanningTrigger.WorkforceCapacityChanged).void,
+        recalculator.serialized(attempt),
+        recalculator.recalculate(PlanningTrigger.DailyPlanning).void,
+        recalculator.serialized(attempt),
+      ).parSequence_
+      result <- most.get
+    yield result).unsafeRunSync()
+
+    mostAtOnce shouldEqual 1
 
   private final class RecordingGateway(
       orders: List[InProgressOrder],

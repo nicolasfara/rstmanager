@@ -53,7 +53,7 @@ class OrderFeasibilityCheckTest extends AnyFlatSpecLike:
 
   private def check(body: OrderRequest): OrderFeasibilityResponse =
     body
-      .toDomain(OrderFeasibilityService.candidateId.value, OrderFeasibilityService.candidateNumber, MaterialCatalog.empty)
+      .toDomain(OrderFeasibilityService.candidateId.value, OrderFeasibilityService.candidateNumber, () => UUID.randomUUID().nn, MaterialCatalog.empty)
       .fold(
         errors => fail(errors.toChain.toList.mkString(", ")),
         (data, deadline) =>

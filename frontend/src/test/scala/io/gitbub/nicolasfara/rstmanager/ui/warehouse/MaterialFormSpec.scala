@@ -122,6 +122,19 @@ final class MaterialFormSpec extends AnyFunSuite with Matchers:
     state.issues.map(_.field) shouldBe List(Field.Mpn(7, MpnField.Code))
     state.inlineError(Field.Mpn(7, MpnField.Code)) shouldBe Some("MPN ripetuto per lo stesso fornitore (righe 1, 3)")
 
+  test("checked validates once: the same issues, and the inline error of every field"):
+    val state = valid.copy(
+      customerPrice = "x",
+      mpns = List(MpnRow(4, "", "A1", "", "1,23456"), row(2, supplierA.toString, "ac-1"), row(7, supplierA.toString, "AC-1")),
+    )
+    val checked = state.checked
+    checked.issues shouldBe state.issues
+    val fields = state.issues.map(_.field) ++ List(Field.InternalCode, Field.Mpn(2, MpnField.Code), Field.Mpn(9, MpnField.Code))
+    fields.foreach(field => checked.inline.get(field) shouldBe state.inlineError(field))
+    checked.inline.get(Field.CustomerPrice) shouldBe Some("Prezzo non valido (es. 18,50, al massimo 4 decimali)")
+    valid.checked.issues shouldBe Nil
+    valid.checked.inline shouldBe empty
+
   test("field ids are stable per row key"):
     MaterialForm.fieldId(Field.InternalCode) shouldBe "material-code"
     MaterialForm.fieldId(Field.Mpn(3, MpnField.ExpectedCost)) shouldBe "material-mpn-3-cost"

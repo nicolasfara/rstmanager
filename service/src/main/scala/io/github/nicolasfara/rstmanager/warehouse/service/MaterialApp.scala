@@ -1,12 +1,7 @@
 package io.github.nicolasfara.rstmanager.warehouse.service
 
-import java.time.Instant
-import java.util.UUID
-
-import scala.concurrent.duration.*
-
 import io.github.nicolasfara.rstmanager.service.codecs.WarehouseCodecs.given
-import io.github.nicolasfara.rstmanager.service.registry.{ RegistryBackend, StreamReader }
+import io.github.nicolasfara.rstmanager.service.registry.{ EntityCommands, RegistryBackend, StreamReader }
 import io.github.nicolasfara.rstmanager.warehouse.domain.ReportedMaterial
 import io.github.nicolasfara.rstmanager.warehouse.domain.material.*
 import io.github.nicolasfara.rstmanager.warehouse.domain.material.events.MaterialEvent
@@ -17,7 +12,7 @@ import cats.syntax.all.*
 import com.github.nscala_time.time.Imports.LocalDate
 import edomata.backend.Backend
 import edomata.backend.eventsourcing.Backend as EventSourcedBackend
-import edomata.core.CommandMessage
+import edomata.core.{ CommandMessage, DomainService }
 import edomata.skunk.{ BackendCodec, CirceCodec, SkunkDriver }
 import io.github.iltotore.iron.:|
 import skunk.Session
@@ -38,7 +33,9 @@ object MaterialApp:
       entity: EntityBackend,
       registry: RegistryBackend.Backend,
       reader: StreamReader[MaterialAggregate, MaterialEvent, MaterialError],
-  )
+  ):
+    /** The material service, compiled once. */
+    lazy val service: DomainService[IO, CommandMessage[MaterialService.Command], MaterialError] = entity.compile(MaterialService[IO])
 
   /** A stored material, active (`archivedOn` empty) or archived. */
   final case class StoredMaterial(material: MaterialRecord, archivedOn: Option[LocalDate]):
@@ -55,17 +52,15 @@ object MaterialApp:
         .builder(MaterialService)
         .use(SkunkDriver("products", pool))
         .inMemSnapshot(2000)
-        .withRetryConfig(retryInitialDelay = 2.seconds)
+        .withRetryConfig(retryInitialDelay = EntityCommands.retryInitialDelay)
         .build
       registry <- RegistryBackend.build("product_index", pool)
       reader <- Resource.eval(StreamReader[MaterialAggregate, MaterialEvent, MaterialError]("products", pool, StreamReader.entityCacheSize))
     yield Store(entity, registry, reader)
 
+  /** Creates the material, its id registered first (see [[RegistryBackend.createListed]]). */
   def create(store: Store, info: MaterialInfo): IO[Either[MaterialError, Unit]] =
-    dispatch(store, info.id, MaterialService.Command.Create(info)).flatTap {
-      case Right(_) => RegistryBackend.register(store.registry, info.id.value)
-      case Left(_) => IO.unit
-    }
+    RegistryBackend.createListed(store.registry, info.id.value)(dispatch(store, info.id, MaterialService.Command.Create(info)))
 
   def update(store: Store, info: MaterialInfo): IO[Either[MaterialError, Unit]] =
     dispatch(store, info.id, MaterialService.Command.Update(info))
@@ -79,7 +74,7 @@ object MaterialApp:
    * movement commands ([[MaterialService.Command.RecordPurchase]], [[MaterialService.Command.Unload]], [[MaterialService.Command.Adjust]]).
    */
   def recordMovement(store: Store, id: MaterialId, command: MovementId => MaterialService.Command): IO[Either[MaterialError, MovementId]] =
-    IO(MovementId(UUID.randomUUID().nn)).flatMap(movementId => dispatch(store, id, command(movementId)).map(_.as(movementId)))
+    IO.randomUUID.map(MovementId(_)).flatMap(movementId => dispatch(store, id, command(movementId)).map(_.as(movementId)))
 
   /**
    * Records a stock movement of material `id` whose id the caller drew beforehand (a planned movement, like the adjustments of the bulk update, which
@@ -102,7 +97,7 @@ object MaterialApp:
       command: MaterialService.Command.SetConsumption,
       commandId: String,
   ): IO[Either[MaterialError, Unit]] =
-    dispatchAs(store, id, command, commandId)
+    EntityCommands.dispatchAs(store.service, id.toString, command, commandId)
 
   /**
    * Sets the purchases of a delivery note on material `id` (see [[MaterialService.Command.SetDeliveryNotePurchases]]) under `commandId`: the
@@ -114,7 +109,7 @@ object MaterialApp:
       command: MaterialService.Command.SetDeliveryNotePurchases,
       commandId: String,
   ): IO[Either[MaterialError, Unit]] =
-    dispatchAs(store, id, command, commandId)
+    EntityCommands.dispatchAs(store.service, id.toString, command, commandId)
 
   /** The material, active or archived. */
   def find(store: Store, id: MaterialId): IO[Option[StoredMaterial]] = findMany(store, List(id)).map(_.get(id))
@@ -145,12 +140,5 @@ object MaterialApp:
     listAll(store).map(_.filter(_.info.suppliers.contains(supplierId)))
 
   private def dispatch(store: Store, id: MaterialId, command: MaterialService.Command): IO[Either[MaterialError, Unit]] =
-    IO(UUID.randomUUID().nn.toString).flatMap(dispatchAs(store, id, command, _))
-
-  private def dispatchAs(store: Store, id: MaterialId, command: MaterialService.Command, commandId: String): IO[Either[MaterialError, Unit]] =
-    val service = store.entity.compile(MaterialService[IO])
-    for
-      now <- IO(Instant.now().nn)
-      result <- service(CommandMessage(commandId, now, id.toString, command))
-    yield result.bimap(_.head, _ => ())
+    EntityCommands.dispatch(store.service, id.toString, command)
 end MaterialApp

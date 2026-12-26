@@ -112,57 +112,39 @@ object SupplierHttpApi:
   def endpoints: List[AnyEndpoint] = List(create, list, read, update, delete)
 
   def routes(store: SupplierApp.Store, materials: MaterialApp.Store, security: ApiSecurity): List[ServerEndpoint[Any, IO]] = List(
-    security.secure(create, Role.Admin)(createLogic(store)),
-    security.secure(list, Role.Viewer)(_ => listLogic(store)),
-    security.secure(read, Role.Viewer)(readLogic(store)),
-    security.secure(update, Role.Admin)(updateLogic(store)),
-    security.secure(delete, Role.Admin)(deleteLogic(store, materials)),
+    security.secure(create, Role.Admin, internal)(createLogic(store)),
+    security.secure(list, Role.Viewer, internal)(_ => listLogic(store)),
+    security.secure(read, Role.Viewer, internal)(readLogic(store)),
+    security.secure(update, Role.Admin, internal)(updateLogic(store)),
+    security.secure(delete, Role.Admin, internal)(deleteLogic(store, materials)),
   )
 
+  // Unexpected failures are answered by the safety net of `ApiSecurity.secure` (with `internal`).
+
   private def createLogic(store: SupplierApp.Store)(request: SupplierRequest): IO[Either[ApiFailure, SupplierResponse]] =
-    IO(UUID.randomUUID().nn).flatMap { id =>
+    IO.randomUUID.flatMap { id =>
       request.toDomain(id).toEither match
         case Left(errors) => IO.pure(validation(errors).asLeft)
-        case Right(supplier) =>
-          SupplierApp.create(store, supplier).attempt.map {
-            case Left(error) => internal(error).asLeft
-            case Right(Left(error)) => failure(error, id).asLeft
-            case Right(Right(())) => SupplierResponse.fromDomain(supplier).asRight
-          }
+        case Right(supplier) => SupplierApp.create(store, supplier).map(_.bimap(failure(_, id), _ => SupplierResponse.fromDomain(supplier)))
     }
 
   private def listLogic(store: SupplierApp.Store): IO[Either[ApiFailure, List[SupplierResponse]]] =
-    SupplierApp
-      .list(store)
-      .attempt
-      .map(_.bimap(internal, _.sortBy(supplier => (supplier.name: String).toLowerCase(Locale.ROOT).nn).map(SupplierResponse.fromDomain)))
+    SupplierApp.list(store).map(_.sortBy(supplier => (supplier.name: String).toLowerCase(Locale.ROOT).nn).map(SupplierResponse.fromDomain).asRight)
 
   private def readLogic(store: SupplierApp.Store)(id: UUID): IO[Either[ApiFailure, SupplierResponse]] =
-    SupplierApp.get(store, SupplierId(id)).attempt.map {
-      case Left(error) => internal(error).asLeft
-      case Right(Some(supplier)) => SupplierResponse.fromDomain(supplier).asRight
-      case Right(None) => supplierNotFound(id).asLeft
-    }
+    SupplierApp.get(store, SupplierId(id)).map(_.map(SupplierResponse.fromDomain).toRight(supplierNotFound(id)))
 
   private def updateLogic(store: SupplierApp.Store)(id: UUID, request: SupplierRequest): IO[Either[ApiFailure, SupplierResponse]] =
     request.toDomain(id).toEither match
       case Left(errors) => IO.pure(validation(errors).asLeft)
-      case Right(supplier) =>
-        SupplierApp.update(store, supplier).attempt.map {
-          case Left(error) => internal(error).asLeft
-          case Right(Left(error)) => failure(error, id).asLeft
-          case Right(Right(())) => SupplierResponse.fromDomain(supplier).asRight
-        }
+      case Right(supplier) => SupplierApp.update(store, supplier).map(_.bimap(failure(_, id), _ => SupplierResponse.fromDomain(supplier)))
 
   /** A supplier referenced by any material, archived ones included, cannot be deleted: the material would lose the supplier of its MPNs. */
   private def deleteLogic(store: SupplierApp.Store, materials: MaterialApp.Store)(id: UUID): IO[Either[ApiFailure, Unit]] =
-    MaterialApp
-      .referencingSupplier(materials, SupplierId(id))
-      .flatMap {
-        case usedBy if usedBy.nonEmpty =>
-          val details = usedBy.map(material => s"${material.info.internalCode} - ${material.info.description}").sorted
-          IO.pure(conflict("supplier-in-use", "Il fornitore è usato da uno o più materiali di magazzino.", details).asLeft)
-        case _ => SupplierApp.delete(store, SupplierId(id)).map(_.leftMap(failure(_, id)))
-      }
-      .handleError(error => internal(error).asLeft)
+    MaterialApp.referencingSupplier(materials, SupplierId(id)).flatMap {
+      case usedBy if usedBy.nonEmpty =>
+        val details = usedBy.map(material => s"${material.info.internalCode} - ${material.info.description}").sorted
+        IO.pure(conflict("supplier-in-use", "Il fornitore è usato da uno o più materiali di magazzino.", details).asLeft)
+      case _ => SupplierApp.delete(store, SupplierId(id)).map(_.leftMap(failure(_, id)))
+    }
 end SupplierHttpApi

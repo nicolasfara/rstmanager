@@ -66,7 +66,9 @@ object MaterialBulkUpdate:
       suppliers: List[Supplier],
       supplierNames: Map[SupplierId, String],
       movementIds: Map[String, MovementId],
-  )
+  ):
+    /** The active suppliers by name ([[MaterialImport.supplierKey]]), in the order of [[suppliers]]. */
+    lazy val activeByKey: Map[String, List[Supplier]] = suppliers.groupBy(supplier => supplierKey(supplier.name))
 
   /** A stock adjustment to record: `delta` brings the stock to `target`. */
   final case class PlannedAdjustment(movementId: MovementId, delta: SignedQuantity, target: SignedQuantity) derives CanEqual
@@ -172,7 +174,7 @@ object MaterialBulkUpdate:
     ) match
       case Some(owned) => owned.supplierId.validNec
       case None =>
-        context.suppliers.filter(supplier => supplierKey(supplier.name) == key) match
+        context.activeByKey.getOrElse(key, Nil) match
           case List(supplier) => supplier.id.validNec
           case Nil =>
             Problem(

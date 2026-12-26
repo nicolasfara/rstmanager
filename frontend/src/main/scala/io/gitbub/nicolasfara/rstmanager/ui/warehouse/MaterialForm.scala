@@ -2,12 +2,10 @@ package io.gitbub.nicolasfara.rstmanager.ui.warehouse
 
 import java.util.UUID
 
-import scala.util.Try
-
 import io.gitbub.nicolasfara.rstmanager.api.Dtos.{ MaterialRequest, MaterialResponse, MpnDto }
-import io.gitbub.nicolasfara.rstmanager.ui.FormValidation.{ messages, FieldIssue }
-import io.gitbub.nicolasfara.rstmanager.ui.WarehouseFormats
-import io.gitbub.nicolasfara.rstmanager.ui.WarehouseFormats.MeasureUnit
+import io.gitbub.nicolasfara.rstmanager.ui.{ FormText, Uuids, WarehouseFormats }
+import io.gitbub.nicolasfara.rstmanager.ui.FormValidation.{ messages, Checked, FieldIssue }
+import io.gitbub.nicolasfara.rstmanager.ui.WarehouseFormats.{ normalizedCode, MeasureUnit }
 
 /**
  * Pure (DOM-free) state of the material create/edit form: request building, validation problems (each tied to a [[Field]], so the page shows it under
@@ -18,7 +16,7 @@ import io.gitbub.nicolasfara.rstmanager.ui.WarehouseFormats.MeasureUnit
 object MaterialForm:
 
   /** Decimals of a customer price on the API (ten-thousandths of a euro). */
-  val priceScale: Int = 4
+  val priceScale: Int = WarehouseFormats.priceScale
 
   /**
    * One row of the MPN editor. `key` is stable across edits so Laminar keeps the row's inputs (and focus) while typing; `expectedUnitCost` is the
@@ -94,7 +92,7 @@ object MaterialForm:
       ).flatten
       val rowProblems = filledRows.flatMap { (row, n) =>
         List(
-          Option.when(parseUuid(row.supplierId).isEmpty)(
+          Option.when(Uuids.parse(row.supplierId).isEmpty)(
             FieldIssue(Field.Mpn(row.key, MpnField.Supplier), s"Fornitore mancante nella riga MPN $n") -> "Fornitore mancante",
           ),
           Option
@@ -109,7 +107,7 @@ object MaterialForm:
       }
       // A repeated MPN is reported once, on the code of its first repetition.
       val duplicateProblems = filledRows
-        .filter((row, _) => row.code.trim.nn.nonEmpty && parseUuid(row.supplierId).isDefined)
+        .filter((row, _) => row.code.trim.nn.nonEmpty && Uuids.parse(row.supplierId).isDefined)
         .groupBy((row, _) => (row.supplierId.trim.nn, normalizedCode(row.code)))
         .values
         .filter(_.size > 1)
@@ -129,6 +127,9 @@ object MaterialForm:
     /** Every validation problem, each tied to its field: the fields first, then the MPN rows, then the repeated MPNs. */
     def issues: List[FieldIssue[Field]] = problems.map(_._1)
 
+    /** [[issues]] and the [[inlineError]] of every field, validated once (what the page derives each field's error from). */
+    def checked: Checked[Field] = Checked.of(problems)
+
     /** The inline message of `field` (without the row position of an MPN row), if it has a problem. */
     def inlineError(field: Field): Option[String] = problems.collectFirst { case (issue, message) if issue.field == field => message }
 
@@ -142,14 +143,14 @@ object MaterialForm:
       yield MaterialRequest(
         internalCode.trim.nn,
         description.trim.nn,
-        SupplierForm.opt(materialType),
-        SupplierForm.opt(notes),
+        FormText.optional(materialType),
+        FormText.optional(notes),
         unit,
         price,
         filledRows.flatMap((row, _) =>
-          parseUuid(row.supplierId).map(id =>
-            MpnDto(row.code.trim.nn, id, SupplierForm.opt(row.description), row.parsedExpectedCost.toOption.flatten),
-          ),
+          Uuids
+            .parse(row.supplierId)
+            .map(id => MpnDto(row.code.trim.nn, id, FormText.optional(row.description), row.parsedExpectedCost.toOption.flatten)),
         ),
       )
 
@@ -198,9 +199,4 @@ object MaterialForm:
       .flatMap(_.headOption)
       .toList
       .sortBy(_.toLowerCase.nn)
-
-  /** Codes are compared as the server stores them: trimmed and upper case. */
-  private def normalizedCode(code: String): String = code.trim.nn.toUpperCase.nn
-
-  private def parseUuid(value: String): Option[UUID] = Try(UUID.fromString(value.trim).nn).toOption
 end MaterialForm

@@ -78,13 +78,14 @@ class WarehouseConsumptionReconcilerTest extends AnyFlatSpecLike:
       orders: Ref[IO, Map[OrderId, Order]],
       materials: Ref[IO, Map[MaterialId, MaterialRecord]],
       sent: Ref[IO, List[String]],
+      reads: Ref[IO, Int],
       broken: Set[MaterialId],
   ) extends WarehouseConsumptionGateway:
     override def orderIds: IO[List[OrderId]] = orders.get.map(_.keys.toList)
 
     override def loadOrder(id: OrderId): IO[Option[Order]] = orders.get.map(_.get(id))
 
-    override def listMaterials: IO[List[MaterialRecord]] = materials.get.map(_.values.toList.sortBy(_.info.id.value.toString))
+    override def listMaterials: IO[List[MaterialRecord]] = reads.update(_ + 1) >> materials.get.map(_.values.toList.sortBy(_.info.id.value.toString))
 
     override def setConsumption(
         materialId: MaterialId,
@@ -109,6 +110,7 @@ class WarehouseConsumptionReconcilerTest extends AnyFlatSpecLike:
       orders: Ref[IO, Map[OrderId, Order]],
       materials: Ref[IO, Map[MaterialId, MaterialRecord]],
       sent: Ref[IO, List[String]],
+      reads: Ref[IO, Int],
   ):
     def consumed(materialId: MaterialId): Long = materials.get.unsafeRunSync().get(materialId).fold(-1L)(_.ledger.consumedBy(ref).value)
 
@@ -118,8 +120,9 @@ class WarehouseConsumptionReconcilerTest extends AnyFlatSpecLike:
         orders <- Ref.of[IO, Map[OrderId, Order]](Map(orderId -> initial))
         materials <- Ref.of[IO, Map[MaterialId, MaterialRecord]](Map(profile -> material(profile, "PRF-1"), glass -> material(glass, "VET-1")))
         sent <- Ref.of[IO, List[String]](Nil)
-        reconciler <- WarehouseConsumptionReconciler.make(FakeGateway(orders, materials, sent, broken), IO.pure(now))
-      yield Fixture(reconciler, orders, materials, sent)
+        reads <- Ref.of[IO, Int](0)
+        reconciler <- WarehouseConsumptionReconciler.make(FakeGateway(orders, materials, sent, reads, broken), IO.pure(now))
+      yield Fixture(reconciler, orders, materials, sent, reads)
     ).unsafeRunSync()
 
   private val materials = List(material(profile, 2500L), material(glass, 2000L), material(missing, 1000L))
@@ -171,6 +174,24 @@ class WarehouseConsumptionReconcilerTest extends AnyFlatSpecLike:
       s"warehouse-consumption-$orderId-$profile-$manufacturingId-2-2.500-2026-10-22",
     )
     f.consumed(profile) shouldEqual 2500L
+
+  it should "reconcile a batch of orders against one read of the materials, each order once" in:
+    val f = fixture(order(materials, done = true), Set.empty)
+    val unknown = OrderId(UUID.fromString("00000000-0000-0000-0000-000000000806").nn)
+
+    f.reconciler.reconcileOrders(List(orderId, unknown, orderId)).unsafeRunSync() shouldEqual ReconciliationSummary(2, 1, 0)
+    f.reads.get.unsafeRunSync() shouldEqual 1
+    f.consumed(profile) shouldEqual 2500L
+    f.reconciler.reconcileAll.unsafeRunSync() shouldEqual ReconciliationSummary(0, 1, 0)
+    f.reads.get.unsafeRunSync() shouldEqual 2
+
+  it should "index the materials by the orders they hold consumptions of" in:
+    val f = fixture(order(materials, done = true), Set.empty)
+    f.reconciler.reconcileOrder(orderId).unsafeRunSync()
+    val records = f.materials.get.unsafeRunSync().values.toList.sortBy(_.info.id.value.toString)
+
+    WarehouseConsumptionReconciler.consumersByOrder(material(missing, "NEW-1") :: records).view.mapValues(_.map(_.info.id)).toMap shouldEqual
+      Map(orderId -> List(profile, glass))
 
   "PlanningServerConfig" should "read the hour of the daily consumption reconciliation" in:
     PlanningServerConfig.fromEnv(Map.empty).map(_.dailyConsumptionReconcileHour) shouldEqual Right(WarehouseDailyReconciler.defaultReconcileHour)

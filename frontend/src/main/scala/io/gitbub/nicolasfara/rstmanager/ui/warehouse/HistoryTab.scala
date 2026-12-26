@@ -6,7 +6,7 @@ import com.raquo.laminar.api.L.*
 import io.gitbub.nicolasfara.rstmanager.api.ApiClient
 import io.gitbub.nicolasfara.rstmanager.api.Dtos.*
 import io.gitbub.nicolasfara.rstmanager.auth.Role
-import io.gitbub.nicolasfara.rstmanager.ui.{ AppBus, Pagination, Paging, TableSort, WarehouseFormats }
+import io.gitbub.nicolasfara.rstmanager.ui.{ AppBus, BusinessDay, IsoDay, ListSearch, Pagination, Paging, SearchTerms, TableSort, WarehouseFormats }
 import io.gitbub.nicolasfara.rstmanager.ui.Components.*
 import io.gitbub.nicolasfara.rstmanager.ui.Sorting.Column
 
@@ -21,7 +21,7 @@ object HistoryTab:
   private val navBtn = s"$btnGhost px-2.5 disabled:opacity-40"
 
   def apply(): HtmlElement =
-    val today = WarehousePage.today()
+    val today = BusinessDay.today()
     val selected = Var(today)
     val search = Var("")
     val pager = Pagination(Paging.defaultPageSize)
@@ -42,6 +42,8 @@ object HistoryTab:
     val state = loadable(AppBus.warehouseTicks.combineWith(applied.signal.distinct))(() => ApiClient.warehouseState(applied.now()))
     val exporting = Var(false)
     val exportError = Var(Option.empty[ApiError])
+    // The layout on screen: the compact table from `xl` up, the cards below; only that one is built.
+    val wide = mediaMatches("(min-width: 1280px)")
 
     // Exports the day whose state is on screen (`applied`), never an invalid selection.
     def exportDay(): Unit =
@@ -50,7 +52,7 @@ object HistoryTab:
         exportError.set(None)
         ApiClient.exportWarehouse(applied.now()).foreach { result =>
           exporting.set(false)
-          result.left.foreach(showError(exportError, "Esportazione Excel")(_))
+          result.left.foreach(showBannerError(exportError, "Esportazione Excel")(_))
         }
 
     def exportButton: HtmlElement =
@@ -150,14 +152,20 @@ object HistoryTab:
       )
 
     def rowsTable(report: WarehouseStateResponse): HtmlElement =
+      // The rows matching the search, in the current sort: sorted when the sort changes, filtered once per keystroke against a text built once per
+      // day loaded; the count and the pages follow the same list.
+      val texts = report.rows.map(row => row.materialId -> SearchTerms.haystack(ListSearch.stateRow(row))).toMap
+      val shown: Signal[List[StateRowResponse]] = sort.sorted(report.rows).combineWith(search.signal).map { (rows, typed) =>
+        val matches = SearchTerms.haystackMatcher(typed)
+        rows.filter(row => texts.get(row.materialId).exists(matches))
+      }
       card(
         cls := "overflow-hidden",
         div(
           cls := "flex flex-wrap items-center justify-between gap-x-3 gap-y-1 border-b border-slate-100 px-4 py-2 text-xs text-slate-500",
           span(s"Situazione a fine giornata del ${IsoDay.display(report.at)}"),
-          child.text <-- search.signal.map { query =>
-            val shown = WarehouseViews.filterRows(report.rows, query).size
-            if shown == report.rows.size then s"${report.rows.size} materiali" else s"$shown di ${report.rows.size} materiali"
+          child.text <-- shown.map { rows =>
+            if rows.size == report.rows.size then s"${report.rows.size} materiali" else s"${rows.size} di ${report.rows.size} materiali"
           },
         ),
         Option.when(report.rows.nonEmpty)(
@@ -178,33 +186,37 @@ object HistoryTab:
             ),
           ),
         ),
-        pager.view(sort.sorted(search.signal.map(WarehouseViews.filterRows(report.rows, _)))) { rows =>
+        pager.view(shown) { rows =>
           if report.rows.isEmpty then div(cls := "p-4", emptyState("Nessun materiale esistente in questa data."))
           else if rows.isEmpty then div(cls := "p-4", emptyState("Nessun materiale corrisponde alla ricerca."))
           else
             div(
               // Below xl: stacked cards. From xl: the compact table, laid out like the materials tab.
-              div(cls := "divide-y divide-slate-100 xl:hidden", rows.map(renderCard)),
-              div(
-                cls := "hidden overflow-x-auto xl:block",
-                table(
-                  cls := "w-full text-sm",
-                  thead(
-                    cls := "border-b border-slate-200 bg-slate-50 text-left text-xs uppercase tracking-wide text-slate-500",
-                    tr(
-                      sort.header("px-3 py-2", "code" -> "Codice", "description" -> "Descrizione", "type" -> "Tipo", "unit" -> "UdM"),
-                      sort.header("quantity", "Giacenza", "px-3 py-2 text-right"),
-                      sort.header("maxCost", "Costo unit. max", "px-3 py-2 text-right"),
-                      sort.header("px-3 py-2 text-right", "value" -> "Valore", "price" -> "Prezzo"),
-                      sort.header("suppliers", "Fornitori", "px-3 py-2"),
+              child <-- wide.map { onWide =>
+                if !onWide then div(cls := "divide-y divide-slate-100 xl:hidden", rows.map(renderCard))
+                else
+                  div(
+                    cls := "hidden overflow-x-auto xl:block",
+                    table(
+                      cls := "w-full text-sm",
+                      thead(
+                        cls := "border-b border-slate-200 bg-slate-50 text-left text-xs uppercase tracking-wide text-slate-500",
+                        tr(
+                          sort.header("px-3 py-2", "code" -> "Codice", "description" -> "Descrizione", "type" -> "Tipo", "unit" -> "UdM"),
+                          sort.header("quantity", "Giacenza", "px-3 py-2 text-right"),
+                          sort.header("maxCost", "Costo unit. max", "px-3 py-2 text-right"),
+                          sort.header("px-3 py-2 text-right", "value" -> "Valore", "price" -> "Prezzo"),
+                          sort.header("suppliers", "Fornitori", "px-3 py-2"),
+                        ),
+                      ),
+                      tbody(rows.map(renderRow)),
                     ),
-                  ),
-                  tbody(rows.map(renderRow)),
-                ),
-              ),
+                  )
+              },
             )
         },
       )
+    end rowsTable
 
     div(
       cls := "space-y-4",

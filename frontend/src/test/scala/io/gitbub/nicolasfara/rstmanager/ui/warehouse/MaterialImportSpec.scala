@@ -122,4 +122,14 @@ final class MaterialImportSpec extends AnyFunSuite with Matchers:
     confirmationText(one) shouldBe
       "Caricati 2 materiali (3 MPN). Creato 1 fornitore. 1 codice già presente saltato. 1 materiale ignorato per errori."
     confirmationText(many) shouldBe "Caricato 1 materiale (1 MPN). 3 materiali ignorati per errori."
+
+  test("statusText explains each phase, and why «Carica» is disabled"):
+    statusText(Phase.Idle) shouldBe "Scegli un file .xlsx da verificare."
+    statusText(Phase.Checking) shouldBe "Verifica del file in corso…"
+    statusText(Phase.Checked(summary)) shouldBe "Pronto: 2 materiali da caricare."
+    statusText(Phase.Checked(summary.copy(created = List("A")))) shouldBe "Pronto: 1 materiale da caricare."
+    statusText(Phase.Checked(summary.copy(created = Nil))) shouldBe "Nessun materiale nuovo da caricare."
+    statusText(Phase.Importing(summary)) shouldBe "Caricamento in corso…"
+    statusText(Phase.Imported(summary)) shouldBe "Caricamento completato."
+    statusText(Phase.Rejected(ApiError("import-rejected", "File non valido", Nil))) shouldBe "File non caricabile: correggilo e sceglilo di nuovo."
 end MaterialImportSpec

@@ -457,6 +457,30 @@ class OrderServiceTest extends AnyFlatSpecLike:
         }
       case other => fail(s"Unexpected result: $other")
 
+  it should "keep the completion instant of a completed manufacturing when a task is removed or a completed task corrected later" in:
+    val done = ScheduledTask.CompletedTask(taskId, templateTaskId, TaskDuration(8), TaskDuration(8), day)
+    val alsoDone = ScheduledTask.CompletedTask(otherTaskId, templateTaskId, TaskDuration(4), TaskDuration(6), day)
+    val completed = ScheduledManufacturing.CompletedManufacturing(manufacturing(NonEmptyList.of(done, alsoDone)).info, day, day)
+    val open = manufacturing(secondManufacturingId, NonEmptyList.one(task(pendingTaskId)))
+    val state = InProgressOrder(orderData(NonEmptyList.of(completed, open)), nextDay)
+    List(
+      Command.RemoveManufacturingTask(manufacturingId, otherTaskId),
+      Command.ChangeTaskExpectedHours(manufacturingId, otherTaskId, TaskDuration(5)),
+      Command.SetTaskProgress(manufacturingId, taskId, TaskDuration(9)),
+    ).foreach { command =>
+      withClue(s"$command: ") {
+        run(command, state) match
+          case EdomatonResult.Accepted(newState: InProgressOrder, events, _) =>
+            events.toChain.toList should have size 1
+            newState.data.setOfManufacturing.head match
+              case ScheduledManufacturing.CompletedManufacturing(_, startedAt, completedAt) =>
+                startedAt shouldEqual day
+                completedAt shouldEqual day
+              case other => fail(s"Expected a completed manufacturing, got $other")
+          case other => fail(s"Unexpected result: $other")
+      }
+    }
+
   it should "not complete again, on any later edit, an order reopened with all its work done" in:
     val reopened = run(Command.CompleteTask(manufacturingId, taskId, TaskDuration(8)), InProgressOrder(orderData(), nextDay)) match
       case EdomatonResult.Accepted(completed: CompletedOrder, _, _) =>

@@ -5,7 +5,7 @@ import scala.concurrent.ExecutionContext.Implicits.global
 import com.raquo.laminar.api.L.*
 import io.gitbub.nicolasfara.rstmanager.api.ApiClient
 import io.gitbub.nicolasfara.rstmanager.api.Dtos.*
-import io.gitbub.nicolasfara.rstmanager.ui.{ AppBus, ErrorCenter, NavigationGuard, Pagination, Paging }
+import io.gitbub.nicolasfara.rstmanager.ui.{ AppBus, ErrorCenter, ListSearch, NavigationGuard, Pagination, Paging }
 import io.gitbub.nicolasfara.rstmanager.ui.Components.*
 import io.gitbub.nicolasfara.rstmanager.ui.warehouse.MaterialBulkUpdate.Phase
 import org.scalajs.dom
@@ -80,7 +80,7 @@ object MaterialBulkUpdateView:
           div(aria.live := "polite", child <-- state.signal.map(_.phase).distinct.map(renderPhase(_, query, pager))),
         ),
         stickyActionBar(
-          p(aria.live := "polite", cls := "text-xs", child.text <-- state.signal.map(s => statusText(s.phase))),
+          p(aria.live := "polite", cls := "text-xs", child.text <-- state.signal.map(s => MaterialBulkUpdate.statusText(s.phase))),
           applyActions(state.signal, leave, () => upload()),
         ),
       ),
@@ -90,17 +90,6 @@ object MaterialBulkUpdateView:
   /** A refused file is expected feedback, shown on the page; anything else also goes to the error center. */
   private def reportUnexpected(context: String)(err: ApiError): Unit =
     if err.code != MaterialBulkUpdate.rejectedCode then ErrorCenter.report(context, err)
-
-  /** The one-line state of the page next to the buttons, which explains a disabled "Applica". */
-  private[warehouse] def statusText(phase: Phase): String = phase match
-    case Phase.Idle => "Scegli un file .xlsx da verificare."
-    case Phase.Checking => "Verifica del file in corso…"
-    case Phase.Checked(summary) if summary.updated == 0 => "Nessun materiale da aggiornare."
-    case Phase.Checked(summary) =>
-      if summary.updated == 1 then "Pronto: 1 materiale da aggiornare." else s"Pronto: ${summary.updated} materiali da aggiornare."
-    case Phase.Applying(_) => "Aggiornamento in corso…"
-    case Phase.Applied(_) => "Aggiornamento completato."
-    case Phase.Rejected(_) => "File non caricabile: correggilo e sceglilo di nuovo."
 
   /** "Annulla" (disabled during the upload) and "Applica N aggiornamenti" (enabled only once a check found something to update). */
   private def applyActions(state: Signal[MaterialBulkUpdate.State[dom.File]], onCancel: () => Unit, onApply: () => Unit): HtmlElement =
@@ -118,12 +107,7 @@ object MaterialBulkUpdateView:
         cls := s"$btnPrimary justify-center",
         disabled <-- state.map(s => !s.canApply || s.busy),
         aria.busy <-- state.map(_.applying),
-        child.text <-- state.map(s =>
-          s.phase match
-            case Phase.Applying(_) => "Aggiornamento…"
-            case Phase.Checked(summary) if summary.updated > 0 => MaterialBulkUpdate.applyLabel(summary.updated)
-            case _ => "Applica",
-        ),
+        child.text <-- state.map(s => MaterialBulkUpdate.applyButtonText(s.phase)),
         onClick --> (_ => onApply()),
       ),
     )
@@ -255,7 +239,7 @@ object MaterialBulkUpdateView:
         div(cls := "text-xs font-medium text-slate-600", s"Modifiche per materiale (${changes.size})"),
         div(cls := "w-full sm:w-80", searchBox(query, "Cerca per codice, descrizione, modifica…", pager)),
       ),
-      searchedPages(Signal.fromValue(changes), query.signal, MaterialBulkUpdate.searchFields, pager, "Nessuna modifica corrisponde alla ricerca.") {
+      searchedPages(Signal.fromValue(changes), query.signal, ListSearch.materialChange, pager, "Nessuna modifica corrisponde alla ricerca.") {
         shown =>
           ul(
             cls := "divide-y divide-slate-100",

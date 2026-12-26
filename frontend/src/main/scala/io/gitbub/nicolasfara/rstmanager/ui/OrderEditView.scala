@@ -5,7 +5,6 @@ import java.util.UUID
 import scala.collection.mutable
 import scala.concurrent.ExecutionContext.Implicits.global
 import scala.concurrent.Future
-import scala.scalajs.js
 
 import com.raquo.laminar.api.L.*
 import io.gitbub.nicolasfara.rstmanager.Equality.given
@@ -41,9 +40,6 @@ object OrderEditView:
   private def addTaskId(mfgId: UUID): String = s"oe-mfg-$mfgId-add-task"
   private def newTaskIds(mfgId: UUID): OrderMfgDraftCard.TaskRowIds =
     OrderMfgDraftCard.TaskRowIds(s"oe-mfg-$mfgId-new-task", s"oe-mfg-$mfgId-new-employee", s"oe-mfg-$mfgId-new-duration")
-
-  /** `java.util.UUID.randomUUID` is unavailable on Scala.js (needs SecureRandom); use the Web Crypto API. */
-  private def randomUuid(): UUID = UUID.fromString(js.Dynamic.global.crypto.randomUUID().toString).nn
 
   /** A removal from the saved order awaiting confirmation: a whole manufacturing, or one task of it (scheduled task id, template task id). */
   private final case class PendingRemoval(mfgId: UUID, mfgCode: String, task: Option[(UUID, UUID)])
@@ -156,7 +152,9 @@ object OrderEditView:
     // Errors of the structural operations, shown in their card: "s-<id>" for a saved manufacturing, "n-<key>" for a new one.
     val cardErrors = Var(Map.empty[String, ApiError])
     // One card open at a time, saved or new.
-    val savedOpen = Var(Option.when(initial.manufacturings.size == 1)(initial.manufacturings.map(_.id)).flatMap(_.headOption))
+    val savedOpen = Var(initial.manufacturings match
+      case single :: Nil => Some(single.id)
+      case _ => None)
     val newOpen = Var(Option.empty[Int])
     val newSeen = Var(Set.empty[Int])
     val newMfgs = Var(List.empty[MfgDraft])
@@ -166,8 +164,9 @@ object OrderEditView:
     val materialContexts = Var(Map.empty[UUID, MaterialDrafts.Context])
     val newMaterialsContext = Var(MaterialDrafts.Context.empty)
     // Synchronous mirrors of the loaded catalogs, read by event handlers.
-    val catalogs = Var(List.empty[ManufacturingCatalogResponse])
-    val tasksById = Var(Map.empty[String, TaskResponse])
+    val mirrors = OrderFormView.CatalogMirrors(deps)
+    val catalogs = mirrors.catalogs
+    val tasksById = mirrors.tasksById
     val cardTouches = mutable.Map.empty[Int, FormTouch]
 
     // Sticky for this opening (see DraftGuard.trackGone).
@@ -197,8 +196,10 @@ object OrderEditView:
       val d = draft.now()
       OrderEditDraft.issues(d, taskNameNow, contextOf(materialContexts.now(), d.mfgs))
 
-    def rawFor(field: EditField): Signal[Option[String]] =
-      issues.map(_.collectFirst { case issue if issue.field == field => issue.message }).distinct
+    // The message of the first issue of each field, indexed once per change, so each field looks its own up.
+    val messageByField: Signal[Map[EditField, String]] = issues.map(_.groupMapReduce(_.field)(_.message)((first, _) => first))
+
+    def rawFor(field: EditField): Signal[Option[String]] = messageByField.map(_.get(field)).distinct
 
     def spec(labelText: String, field: EditField, required: Boolean): FieldSpec =
       touch.spec(labelText, OrderEditDraft.domId(field), required, rawFor(field))
@@ -216,15 +217,7 @@ object OrderEditView:
     val newRows: Signal[List[MaterialDrafts.Row]] = newSnapshots.map(_.flatMap(_.materials))
     val hasMaterials =
       draft.signal.combineWith(newRows).map((d, rows) => (OrderEditDraft.demandRows(d) ++ rows).exists(row => !MaterialDrafts.isBlank(row))).distinct
-    val requirements: Signal[List[MaterialRequirementResponse]] =
-      hasMaterials.flatMapSwitch { any =>
-        if any then
-          loadable(AppBus.ordersTicks.combineWith(AppBus.warehouseTicks))(() => ApiClient.materialRequirements(Some(orderId))).map {
-            case Some(Right(response)) => response.materials
-            case _ => Nil
-          }
-        else Signal.fromValue(Nil)
-      }
+    val requirements: Signal[List[MaterialRequirementResponse]] = OrderFormView.stockRequirements(hasMaterials, Some(orderId))
     val stockWarnings: Signal[Map[UUID, OrderDrafts.StockWarning]] =
       draft.signal.combineWith(newRows, requirements).map(OrderEditDraft.stockWarnings).distinct
     val stockWarningList: Signal[List[OrderDrafts.StockWarning]] = stockWarnings.map(_.values.toList.sortBy(_.internalCode))
@@ -382,11 +375,12 @@ object OrderEditView:
         }
         .distinct
 
+    // The inline message of the first issue of each target of the new manufacturings, indexed once per change.
+    val newMessageByTarget: Signal[Map[IssueTarget, String]] =
+      newIssues.map(_.groupMapReduce(_.target)(issue => OrderCreateModel.inlineMessage(issue.message))((first, _) => first))
+
     def newRawAt(target: Signal[IssueTarget]): Signal[Option[String]] =
-      newIssues
-        .combineWith(target)
-        .map((list, at) => list.collectFirst { case issue if issue.target == at => OrderCreateModel.inlineMessage(issue.message) })
-        .distinct
+      newMessageByTarget.combineWith(target).map((byTarget, at) => byTarget.get(at)).distinct
 
     def newTaskKeyAt(key: Int, index: Int): Option[Int] = newMfgs.now().find(_.key == key).flatMap(_.tasks.now().lift(index)).map(_.key)
 
@@ -422,7 +416,7 @@ object OrderEditView:
           openNew(m.key)
           FormFocus.focus(newIds.domId(first.target, newTaskKeyAt, _ => addMfgId, addMfgId))
         case Nil =>
-          OrderDrafts.manufacturingFromDraft(snapshot, fallbackDeadline(), catalogById, newMaterialsContext.now(), () => randomUuid()) match
+          OrderDrafts.manufacturingFromDraft(snapshot, fallbackDeadline(), catalogById, newMaterialsContext.now(), () => Uuids.random()) match
             case Left(err) => reportCard(s"n-${m.key}", "Aggiunta lavorazione")(err)
             case Right(dto) =>
               structural(s"n-${m.key}", "Aggiunta lavorazione")(ApiClient.addManufacturing(orderId, dto)) { before =>
@@ -1005,7 +999,7 @@ object OrderEditView:
           recap,
           child.maybe <-- stockWarningList.map(list => OrderFormView.stockWarningsBox(list, stockFootnote).map(box => div(cls := "mt-3", box))),
           div(cls := "space-y-4 lg:hidden", changesBlock, issuesBlock),
-          child.maybe <-- submitError.signal.map(_.map(err => div(idAttr := submitErrorId, errorBanner(err)))),
+          RegistryPage.submitError(submitError.signal, submitErrorId),
           div(
             cls := "flex justify-end border-t border-slate-100 pt-3 lg:hidden",
             button(tpe := "button", cls := s"$btnGhost min-h-10 justify-center", "Annulla", onClick --> (_ => requestLeave())),
@@ -1015,6 +1009,11 @@ object OrderEditView:
 
     // ---- Sidebar & mobile bar ----------------------------------------------------------------------
 
+    // The order totals (planned minutes, materials cost) shown in the summary: the provisional ones while a new ×N is unsaved, computed once per change.
+    val orderTotals: Signal[(Int, String)] = draft.signal.map { d =>
+      OrderEditDraft.provisionalOrderTotals(d).getOrElse((d.order.manufacturings.flatMap(_.tasks).map(_.expectedMinutes).sum, d.order.materialsCost))
+    }
+
     val summary = OrderFormView.Summary(
       Signal.fromValue(number),
       customerName,
@@ -1022,8 +1021,8 @@ object OrderEditView:
       draft.signal.map(d => orDash(DayText.long(d.header.deadline))),
       draft.signal.map(d => OrderFormView.priorityLabel(d.header.priority)),
       draft.signal.map(_.order.manufacturings.size),
-      draft.signal.map(d => OrderEditDraft.provisionalOrderTotals(d).fold(d.order.manufacturings.flatMap(_.tasks).map(_.expectedMinutes).sum)(_._1)),
-      draft.signal.map(d => OrderEditDraft.provisionalOrderTotals(d).fold(d.order.materialsCost)(_._2)),
+      orderTotals.map(_._1),
+      orderTotals.map(_._2),
       draft.signal.map(_.mfgs.exists(_.targetQuantity.isDefined)).distinct,
     )
 
@@ -1145,8 +1144,7 @@ object OrderEditView:
       ),
     )(
       DraftGuard.trackGone(deps.knownOrderIds.map(_.exists(ids => !ids.contains(orderId))), goneFlag)(() => ()),
-      deps.catalogs --> catalogs.writer,
-      deps.tasks --> (list => tasksById.set(list.map(task => task.id.toString -> task).toMap)),
+      mirrors.bind,
       if editable then
         List(
           NavigationGuard.guard(DraftGuard.discardTitle(Some(number), ""), "Le modifiche non salvate all'ordine andranno perse.", () => isDirty()),

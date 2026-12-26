@@ -18,7 +18,7 @@ class PlanningFreshnessTest extends AnyFlatSpecLike:
 
   private def planFrom(startOn: DateTime): PlanningFreshness.State =
     val request = PlanningRequest(PlanningRequestId(UUID.randomUUID().nn), startOn, PlanningTrigger.DailyPlanning, startOn, Nil)
-    AggregateState.Valid(Planning.InProgressPlanning(request, Nil, Nil, Nil, Nil, Nil), 2L)
+    AggregateState.Valid(Planning.InProgressPlanning(request, Vector.empty, Vector.empty, Vector.empty, Vector.empty, Vector.empty), 2L)
 
   private def romeMidnight(day: LocalDate): DateTime = day.toDateTimeAtStartOfDay(BusinessCalendar.zone).nn
 
@@ -72,4 +72,5 @@ class PlanningFreshnessTest extends AnyFlatSpecLike:
       recalculate(PlanningRecalculationCause.manual(trigger))
     override def recalculate(cause: PlanningRecalculationCause): IO[PlanningRecalculationResult] =
       seen.update(_ :+ cause).as(PlanningRecalculationResult.skipped)
+    override def serialized[A](attempt: IO[A]): IO[A] = attempt
 end PlanningFreshnessTest

@@ -79,6 +79,12 @@ class CustomerTest extends AnyFlatSpecLike, ScalaCheckPropertyChecks:
       .createFiscalCode("rssmra85t10a562s")
       .foreach(_.toString shouldEqual "RSSMRA85T10A562S")
 
+  it should "accept the letters that replace the digits of a fiscal code reassigned for homocody" in:
+    List("RSSMRA85T10A56NS", "RSSMRAURTMLARMNS", "rssmra8rt1lA562s").map(code => FiscalCode.createFiscalCode(code).isValid) shouldEqual
+      List(true, true, true)
+    List("RSSMRA85T10A56KS", "RSSMRA85T10A562").map(code => FiscalCode.createFiscalCode(code).isValid) shouldEqual List(false, false)
+    "RSSMRAURTMLARMNS".refineEither[TaxCodeRule].isRight shouldBe true
+
   "Customer.createCustomer" should "succeed for valid customer data" in:
     forAll(genValidCustomerInput): input =>
       Customer

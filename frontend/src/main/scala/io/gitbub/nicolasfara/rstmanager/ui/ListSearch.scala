@@ -24,6 +24,15 @@ object ListSearch:
   def material(m: MaterialResponse): List[String] =
     List(m.internalCode, m.description) ++ m.materialType.toList ++ m.mpns.map(_.code) ++ m.suppliers.map(_.name)
 
+  /** A delivery note ("DDT") of the warehouse, by its number. */
+  def deliveryNote(n: DeliveryNoteResponse): List[String] = List(n.number)
+
+  /** A material in the warehouse state of a day ("Storico"): internal code, description, and type. */
+  def stateRow(r: StateRowResponse): List[String] = List(r.internalCode, r.description) ++ r.materialType.toList
+
+  /** The changes a bulk update makes to a material: its code, description, and every change line. */
+  def materialChange(c: MaterialChangeDto): List[String] = c.code :: c.description :: c.changes
+
   def order(o: OrderResponse, customer: Option[String]): List[String] =
     o.number :: (customer.toList ++ o.description.toList ++ o.manufacturings.flatMap(m => m.code :: m.description.toList))
 

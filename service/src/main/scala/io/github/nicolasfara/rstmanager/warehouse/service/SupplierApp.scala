@@ -1,20 +1,14 @@
 package io.github.nicolasfara.rstmanager.warehouse.service
 
-import java.time.Instant
-import java.util.UUID
-
-import scala.concurrent.duration.*
-
 import io.github.nicolasfara.rstmanager.service.codecs.WarehouseCodecs.given
-import io.github.nicolasfara.rstmanager.service.registry.{ RegistryBackend, StreamReader }
+import io.github.nicolasfara.rstmanager.service.registry.{ EntityCommands, RegistryBackend, StreamReader }
 import io.github.nicolasfara.rstmanager.warehouse.domain.supplier.*
 import io.github.nicolasfara.rstmanager.warehouse.domain.supplier.events.SupplierEvent
 
 import cats.effect.{ IO, Resource }
-import cats.syntax.all.*
 import edomata.backend.Backend
 import edomata.backend.eventsourcing.Backend as EventSourcedBackend
-import edomata.core.CommandMessage
+import edomata.core.{ CommandMessage, DomainService }
 import edomata.skunk.{ BackendCodec, CirceCodec, SkunkDriver }
 import skunk.Session
 
@@ -34,7 +28,9 @@ object SupplierApp:
       entity: EntityBackend,
       registry: RegistryBackend.Backend,
       reader: StreamReader[SupplierAggregate, SupplierEvent, SupplierError],
-  )
+  ):
+    /** The supplier service, compiled once. */
+    lazy val service: DomainService[IO, CommandMessage[SupplierService.Command], SupplierError] = entity.compile(SupplierService[IO])
 
   /** A stored supplier, active or (soft) deleted. */
   final case class StoredSupplier(supplier: Supplier, deleted: Boolean)
@@ -45,17 +41,15 @@ object SupplierApp:
         .builder(SupplierService)
         .use(SkunkDriver("suppliers", pool))
         .inMemSnapshot(200)
-        .withRetryConfig(retryInitialDelay = 2.seconds)
+        .withRetryConfig(retryInitialDelay = EntityCommands.retryInitialDelay)
         .build
       registry <- RegistryBackend.build("supplier_index", pool)
       reader <- Resource.eval(StreamReader[SupplierAggregate, SupplierEvent, SupplierError]("suppliers", pool, StreamReader.entityCacheSize))
     yield Store(entity, registry, reader)
 
+  /** Creates the supplier, its id registered first (see [[RegistryBackend.createListed]]). */
   def create(store: Store, supplier: Supplier): IO[Either[SupplierError, Unit]] =
-    dispatch(store, supplier.id, SupplierService.Command.Create(supplier)).flatTap {
-      case Right(_) => RegistryBackend.register(store.registry, supplier.id.value)
-      case Left(_) => IO.unit
-    }
+    RegistryBackend.createListed(store.registry, supplier.id.value)(dispatch(store, supplier.id, SupplierService.Command.Create(supplier)))
 
   def update(store: Store, supplier: Supplier): IO[Either[SupplierError, Unit]] =
     dispatch(store, supplier.id, SupplierService.Command.Update(supplier))
@@ -89,10 +83,5 @@ object SupplierApp:
     }
 
   private def dispatch(store: Store, id: SupplierId, command: SupplierService.Command): IO[Either[SupplierError, Unit]] =
-    val service = store.entity.compile(SupplierService[IO])
-    for
-      commandId <- IO(UUID.randomUUID().nn.toString)
-      now <- IO(Instant.now().nn)
-      result <- service(CommandMessage(commandId, now, id.toString, command))
-    yield result.bimap(_.head, _ => ())
+    EntityCommands.dispatch(store.service, id.toString, command)
 end SupplierApp

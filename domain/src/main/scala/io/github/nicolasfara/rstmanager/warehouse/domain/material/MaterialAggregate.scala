@@ -164,8 +164,7 @@ enum MaterialAggregate derives CanEqual:
    *
    * The event is absolute and decided only when the quantity changes: setting the current quantity again decides nothing (no event). The stock is not
    * checked, so a consumption beyond it leaves a negative balance (an anomaly). `on` may not be after `today`; a day before the material's creation
-   * is moved to the creation day, so the ledger never holds movements from before the material existed (the material was used before the warehouse
-   * tracked the material: it still counts, from its first day).
+   * is kept as it is, like for every other movement (the material was used before the warehouse registered it: it counts from its real day).
    */
   def setConsumption(
       ref: ConsumptionRef,

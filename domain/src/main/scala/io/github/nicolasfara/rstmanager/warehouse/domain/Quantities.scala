@@ -22,7 +22,13 @@ object Quantity extends RefinedType[Long, QuantityRange]:
 
   val zero: Quantity = Quantity(0L)
 
+  /** Largest quantity: one billion units. */
+  val max: Quantity = Quantity(1000000000000L)
+
   given CanEqual[Quantity, Quantity] = CanEqual.derived
+
+  /** `value` clamped into the quantity range: negative values become zero, values beyond [[max]] become [[max]]. */
+  def saturating(value: Long): Quantity = Quantity.applyUnsafe(value.max(0L).min(max.value))
 
   /** Parses a decimal string with at most 3 decimals (`"2.5"` and `"2.500"` are both `2500`). */
   def fromDecimalString(raw: String): Either[String, Quantity] =
@@ -90,7 +96,7 @@ object SignedQuantity extends RefinedType[Long, SignedQuantityRange]:
     def toQuantity: Option[Quantity] = Quantity.option(quantity.value)
 
     /** The magnitude of the delta, clamped into the [[Quantity]] range. */
-    def abs: Quantity = Quantity.applyUnsafe(quantity.value.abs.min(1000000000000L))
+    def abs: Quantity = Quantity.saturating(quantity.value.abs)
 
     /**
      * Whether the quantity is a whole number of units, as required for the units without fractions ([[UnitOfMeasure.Pieces]],

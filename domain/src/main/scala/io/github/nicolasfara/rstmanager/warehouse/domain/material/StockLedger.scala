@@ -3,6 +3,8 @@ package io.github.nicolasfara.rstmanager.warehouse.domain.material
 import java.nio.charset.StandardCharsets
 import java.util.UUID
 
+import scala.annotation.tailrec
+
 import io.github.nicolasfara.rstmanager.warehouse.domain.{ Amount, BusinessCalendar, Quantity, SignedQuantity, UnitPrice, Valuation }
 import io.github.nicolasfara.rstmanager.warehouse.domain.deliverynote.DeliveryNoteId
 import io.github.nicolasfara.rstmanager.warehouse.domain.supplier.SupplierId
@@ -212,11 +214,28 @@ final case class StockLedger(
     recorded.copy(deliveryNotes = applied)
   end deliveryNoteSet
 
-  /** The movements that count: not voided. */
-  def active: Vector[StockMovement] = movements.filterNot(_.voided)
+  /** The movements that count: not voided. Computed once per ledger value (a ledger is immutable). */
+  lazy val active: Vector[StockMovement] = movements.filterNot(_.voided)
 
-  /** Every movement by day, then recording order. */
-  def chronological: Vector[StockMovement] = movements.sortBy(movement => (movement.on, movement.sequence))
+  /** Every movement by day, then recording order. Computed once per ledger value. */
+  lazy val chronological: Vector[StockMovement] = movements.sortBy(movement => (movement.on, movement.sequence))
+
+  /**
+   * The highest unit cost recorded on or before each day a price point was recorded on, by day: `maxCostAt` looks the latest such day up instead of
+   * scanning every movement. Built once per ledger value, on first use.
+   */
+  private lazy val maxCostIndex: Vector[(LocalDate, UnitPrice)] =
+    val highestPerDay = active
+      .flatMap(movement => movement.pricePoint.map(movement.on -> _))
+      .groupMapReduce(_._1)(_._2)((first, second) => if second.value > first.value then second else first)
+      .toVector
+      .sortBy(_._1)
+    highestPerDay
+      .scanLeft(Option.empty[(LocalDate, UnitPrice)]) { (previous, entry) =>
+        val (day, highest) = entry
+        Some(day -> previous.fold(highest)((_, before) => if highest.value > before.value then highest else before))
+      }
+      .flatten
 
   /** The balance at the end of `day`. */
   def balanceAt(day: LocalDate): SignedQuantity = SignedQuantity.saturating(activeUntil(day).map(_.delta.value).sum)
@@ -238,7 +257,16 @@ final case class StockLedger(
   def maxBalanceFrom(day: LocalDate): SignedQuantity = balancesFrom(day).toList.maxBy(_.value)
 
   /** The highest unit cost recorded on or before `day` (purchases and incoming adjustments with a cost). */
-  def maxCostAt(day: LocalDate): Option[UnitPrice] = activeUntil(day).flatMap(_.pricePoint).maxByOption(_.value)
+  def maxCostAt(day: LocalDate): Option[UnitPrice] =
+    // The index of the first indexed day after `day`: the entry before it holds the highest cost up to `day`.
+    @tailrec
+    def firstAfter(low: Int, high: Int): Int =
+      if low >= high then low
+      else
+        val middle = (low + high) >>> 1
+        if maxCostIndex(middle)._1.isAfter(day) then firstAfter(low, middle) else firstAfter(middle + 1, high)
+    val after = firstAfter(0, maxCostIndex.length)
+    Option.when(after > 0)(maxCostIndex(after - 1)._2)
 
   /** What was spent on purchases up to `day`. */
   def purchasedTotalAt(day: LocalDate): Amount =
@@ -276,7 +304,7 @@ object StockLedger:
   val empty: StockLedger = StockLedger(Vector.empty)
 
   /** Largest balance a material may reach: the range of a [[io.github.nicolasfara.rstmanager.warehouse.domain.Quantity]]. */
-  val maxBalance: SignedQuantity = SignedQuantity(1000000000000L)
+  val maxBalance: SignedQuantity = Quantity.max.toSigned
 
   /**
    * Id of the consumption movement of `ref` at position `sequence`: a name-based UUID (version 3), deterministic and distinct from the random ids

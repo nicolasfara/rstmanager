@@ -17,12 +17,6 @@ enum WarehouseTab(val label: String) derives CanEqual:
  */
 object WarehousePage:
 
-  /**
-   * Today as `YYYY-MM-DD` in the business calendar (Europe/Rome, see [[BusinessDay]]): the default and upper bound of the movement, history, and
-   * report days, the same bound the server checks.
-   */
-  def today(): String = BusinessDay.today()
-
   /** Selected tab, kept at module level so it survives navigating away from the page and back within the session. */
   private val currentTab = Var(WarehouseTab.Materials)
 

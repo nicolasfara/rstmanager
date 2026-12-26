@@ -139,9 +139,10 @@ object CustomerHttpApi:
       case "company" => CustomerType.Company.validNec
       case other => s"customerType '$other' is not supported. Use individual or company.".invalidNec
 
-  private def conflict(error: CustomerError): ApiFailure = error match
+  /** The answer to a rejected command on customer `id`. */
+  private[service] def failure(error: CustomerError, id: UUID): ApiFailure = error match
     case CustomerError.CustomerAlreadyExists => ApiError.conflict("customer-already-exists", "A customer with this id already exists.", Nil)
-    case CustomerError.CustomerNotFound => ApiError.notFound("Customer", "")
+    case CustomerError.CustomerNotFound => ApiError.notFound("Customer", id.toString)
     case CustomerError.TaxCodeDoesNotMatchCustomerType(customerType) =>
       ApiError.validation(NonEmptyChain.one(customerType match
         case CustomerType.Individual => "An individual customer needs a valid Italian fiscal code"
@@ -190,44 +191,26 @@ object CustomerHttpApi:
     security.secure(delete, Role.Admin)(deleteLogic(store)),
   )
 
+  // Unexpected failures are answered by the safety net of `ApiSecurity.secure`.
+
   private def createLogic(store: CustomerApp.Store)(request: CustomerRequest): IO[Either[ApiFailure, CustomerResponse]] =
-    IO(UUID.randomUUID().nn).flatMap { id =>
+    IO.randomUUID.flatMap { id =>
       request.toDomain(id).toEither match
         case Left(errors) => IO.pure(ApiError.validation(errors).asLeft)
-        case Right(customer) =>
-          CustomerApp.create(store, customer).attempt.map {
-            case Left(error) => ApiError.internal(error).asLeft
-            case Right(Left(error)) => conflict(error).asLeft
-            case Right(Right(())) => CustomerResponse.fromDomain(customer).asRight
-          }
+        case Right(customer) => CustomerApp.create(store, customer).map(_.bimap(failure(_, id), _ => CustomerResponse.fromDomain(customer)))
     }
 
   private def listLogic(store: CustomerApp.Store): IO[Either[ApiFailure, List[CustomerResponse]]] =
-    CustomerApp.list(store).attempt.map(_.bimap(ApiError.internal, _.map(CustomerResponse.fromDomain)))
+    CustomerApp.list(store).map(_.map(CustomerResponse.fromDomain).asRight)
 
   private def readLogic(store: CustomerApp.Store)(id: UUID): IO[Either[ApiFailure, CustomerResponse]] =
-    CustomerApp.get(store, CustomerId(id)).attempt.map {
-      case Left(error) => ApiError.internal(error).asLeft
-      case Right(Some(customer)) => CustomerResponse.fromDomain(customer).asRight
-      case Right(None) => ApiError.notFound("Customer", id.toString).asLeft
-    }
+    CustomerApp.get(store, CustomerId(id)).map(_.map(CustomerResponse.fromDomain).toRight(ApiError.notFound("Customer", id.toString)))
 
   private def updateLogic(store: CustomerApp.Store)(id: UUID, request: CustomerRequest): IO[Either[ApiFailure, CustomerResponse]] =
     request.toDomain(id).toEither match
       case Left(errors) => IO.pure(ApiError.validation(errors).asLeft)
-      case Right(customer) =>
-        CustomerApp.update(store, customer).attempt.map {
-          case Left(error) => ApiError.internal(error).asLeft
-          case Right(Left(CustomerError.CustomerNotFound)) => ApiError.notFound("Customer", id.toString).asLeft
-          case Right(Left(error)) => conflict(error).asLeft
-          case Right(Right(())) => CustomerResponse.fromDomain(customer).asRight
-        }
+      case Right(customer) => CustomerApp.update(store, customer).map(_.bimap(failure(_, id), _ => CustomerResponse.fromDomain(customer)))
 
   private def deleteLogic(store: CustomerApp.Store)(id: UUID): IO[Either[ApiFailure, Unit]] =
-    CustomerApp.delete(store, CustomerId(id)).attempt.map {
-      case Left(error) => ApiError.internal(error).asLeft
-      case Right(Left(CustomerError.CustomerNotFound)) => ApiError.notFound("Customer", id.toString).asLeft
-      case Right(Left(error)) => conflict(error).asLeft
-      case Right(Right(())) => ().asRight
-    }
+    CustomerApp.delete(store, CustomerId(id)).map(_.leftMap(failure(_, id)))
 end CustomerHttpApi

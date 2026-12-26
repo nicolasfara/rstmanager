@@ -37,6 +37,9 @@ object OrdersPage:
   /** The columns of the orders table (chevron, order, customer, status, priority, delivery, manufacturings, actions): the span of a summary row. */
   private val tableColumns = 8
 
+  /** The banner of a refused lifecycle action, over the list. */
+  private val listErrorId = "order-list-error"
+
   /** A lifecycle transition awaiting an explicit user acknowledgement. */
   private final case class ConfirmData(orderId: UUID, action: String, title: String, message: String)
 
@@ -55,113 +58,61 @@ object OrdersPage:
     // Ids of the orders whose summary is open (several at once).
     val expanded = Var(Set.empty[String])
 
-    val customersMap: Signal[Map[UUID, String]] = customersData.map {
-      case Some(Right(list)) => list.map(c => c.id -> c.businessName.getOrElse(s"${c.name} ${c.surname}")).toMap
-      case _ => Map.empty
-    }
-    val customerOptions: Signal[List[(String, String)]] = customersData.map {
-      case Some(Right(list)) => list.map(c => c.id.toString -> c.businessName.getOrElse(s"${c.name} ${c.surname}"))
-      case _ => Nil
-    }
-    val employeeOptions: Signal[List[(String, String)]] = employeesData.map {
-      case Some(Right(list)) => ("" -> "— auto (pianificazione sceglie) —") :: list.map(e => e.id.toString -> s"${e.name} ${e.surname}")
-      case _ => List("" -> "—")
-    }
+    val customersMap: Signal[Map[UUID, String]] = customersData.loadedOr(Map.empty[UUID, String])(_.map(c => c.id -> Names.customer(c)).toMap)
+    val customerOptions: Signal[List[(String, String)]] =
+      customersData.loadedOr(List.empty[(String, String)])(_.map(c => c.id.toString -> Names.customer(c)))
+    val employeeOptions: Signal[List[(String, String)]] =
+      employeesData.loadedOr(List("" -> "—"))(Names.employeeOptions(_, "— auto (pianificazione sceglie) —"))
 
     // The form pages get the shared loaded data; each opening mounts a fresh page, so it starts from a fresh draft.
     val formDeps = OrderFormView.Deps(
       customerOptions,
-      tasksData.map {
-        case Some(Right(list)) => list
-        case _ => Nil
-      },
+      tasksData.loadedOr(List.empty[TaskResponse])(identity),
       manufacturingCatalogs.signal,
       employeeOptions,
-      ordersData.map {
-        case Some(Right(list)) => Some(list.map(_.id).toSet)
-        case _ => None
-      },
+      ordersData.loadedOr(Option.empty[Set[UUID]])(list => Some(list.map(_.id).toSet)),
     )
 
     // The names the inline summaries show, from the catalogs already loaded.
     val summaryLookups: Signal[OrderSummaryPanel.Lookups] =
-      tasksData.combineWith(manufacturingCatalogs.signal, employeesData).map { (tasks, catalogs, employees) =>
-        OrderSummaryPanel.Lookups(
-          tasks match
-            case Some(Right(list)) => list.map(t => t.id -> t.name).toMap
-            case _ => Map.empty
-          ,
-          catalogs.map(c => c.code -> c.name).toMap,
-          employees match
-            case Some(Right(list)) => list.map(e => e.id -> s"${e.name} ${e.surname}").toMap
-            case _ => Map.empty,
-        )
-      }
+      tasksData
+        .loadedOr(Map.empty[UUID, String])(_.map(t => t.id -> t.name).toMap)
+        .combineWith(manufacturingCatalogs.signal, employeesData.loadedOr(Map.empty[UUID, String])(_.map(e => e.id -> Names.employee(e)).toMap))
+        .map((tasks, catalogs, employees) => OrderSummaryPanel.Lookups(tasks, catalogs.map(c => c.code -> c.name).toMap, employees))
 
     // ---- Row actions -----------------------------------------------------------------------------
     val confirm = Var(Option.empty[ConfirmData])
 
+    /**
+     * The outcome of a lifecycle request: a success refreshes the orders and clears a previous refusal; a refusal shows in a dismissible banner over
+     * the list (the only feedback: no toast) and gets the focus.
+     */
+    def settle(context: String)(result: ApiClient.Result[?]): Unit = result match
+      case Right(_) =>
+        pageError.set(None)
+        AppBus.mutatedOrders()
+      case Left(err) =>
+        showBannerError(pageError, context)(err)
+        FormFocus.focus(listErrorId)
+
     def transition(id: UUID, action: String): Unit =
-      ApiClient.orderTransition(id, TransitionRequest(action, None)).foreach {
-        case Right(_) => AppBus.mutatedOrders()
-        case Left(err) => showError(pageError, "Transizione ordine")(err)
-      }
+      ApiClient.orderTransition(id, TransitionRequest(action, None)).foreach(settle("Transizione ordine"))
 
     def cancelOrder(id: UUID): Unit =
-      ApiClient.deleteOrder(id, None).foreach {
-        case Right(_) => AppBus.mutatedOrders()
-        case Left(err) => showError(pageError, "Annullamento ordine")(err)
-      }
+      ApiClient.deleteOrder(id, None).foreach(settle("Annullamento ordine"))
 
     /** Completing/delivering/cancelling changes the order lifecycle, so it goes through an acknowledgement dialog first. */
-    def requestTransition(order: OrderResponse, action: String): Unit = action match
-      case "complete" =>
-        confirm.set(
-          Some(
-            ConfirmData(
-              order.id,
-              action,
-              "Completare l'ordine?",
-              s"Stai per segnare l'ordine ${order.number} come completato: le lavorazioni e i task ancora aperti verranno completati. Se riapri l'ordine torneranno allo stato attuale.",
-            ),
-          ),
-        )
-      case "deliver" =>
-        confirm.set(
-          Some(
-            ConfirmData(
-              order.id,
-              action,
-              "Confermare la consegna?",
-              s"Stai per segnare l'ordine ${order.number} come consegnato. L'operazione è definitiva.",
-            ),
-          ),
-        )
-      case "cancel" =>
-        confirm.set(
-          Some(
-            ConfirmData(
-              order.id,
-              action,
-              "Annullare l'ordine?",
-              s"Stai per annullare l'ordine ${order.number}: verrà tolto dalla pianificazione. Potrai riaprirlo in seguito con \"Riapri\".",
-            ),
-          ),
-        )
-      case _ => transition(order.id, action)
+    def requestTransition(order: OrderResponse, action: String): Unit =
+      OrderStatus.confirmation(action, order.number) match
+        case Some((title, message)) => confirm.set(Some(ConfirmData(order.id, action, title, message)))
+        case None => transition(order.id, action)
 
     /** Runs an acknowledged action: cancellation goes through the delete endpoint, everything else is a lifecycle transition. */
     def runConfirmed(data: ConfirmData): Unit =
       if data.action == "cancel" then cancelOrder(data.orderId) else transition(data.orderId, data.action)
 
     def transitionButtons(order: OrderResponse): List[HtmlElement] =
-      val actions = order.status match
-        case "in_progress" => List("suspend" -> "Sospendi", "complete" -> "Completa")
-        case "suspended" => List("reactivate" -> "Riattiva", "complete" -> "Completa")
-        case "completed" => List("deliver" -> "Consegna", "reopen" -> "Riapri")
-        case "cancelled" => List("reopen" -> "Riapri")
-        case _ => Nil
-      actions.map { case (action, label) =>
+      OrderStatus.transitions(order.status).map { case (action, label) =>
         button(tpe := "button", cls := btnSmall, label, onClick --> (_ => requestTransition(order, action)))
       }
 
@@ -373,8 +324,11 @@ object OrdersPage:
       customersMap.map(customers => order => ListSearch.order(order, customers.get(order.customerId)))
 
     def ordersTable(orders: List[OrderResponse]): HtmlElement =
-      val filtered = sort.sorted(orders).combineWith(statusFilter.signal, query.signal, searchFields).map { (sorted, filter, typed, fieldsOf) =>
-        sorted.filter(o => (filter.isEmpty || o.status == filter) && SearchTerms.matchesAny(typed, fieldsOf(o)))
+      // The text each order is searched in is built when the orders, their sort or the names change, not on every keystroke.
+      val indexed = sort.sorted(orders).combineWith(searchFields).map((sorted, fieldsOf) => sorted.map(o => o -> SearchTerms.haystack(fieldsOf(o))))
+      val filtered = indexed.combineWith(statusFilter.signal, query.signal).map { (rows, filter, typed) =>
+        val matches = SearchTerms.haystackMatcher(typed)
+        rows.collect { case (o, text) if (filter.isEmpty || o.status == filter) && matches(text) => o }
       }
       pager.view(filtered) { visible =>
         if visible.isEmpty then div(cls := "p-4", emptyState("Nessun ordine corrisponde ai filtri."))
@@ -391,27 +345,31 @@ object OrdersPage:
                 onClick --> (_ => expanded.update(open => if visibleIds.subsetOf(open) then open -- visibleIds else open ++ visibleIds)),
               ),
             ),
-            div(cls := "divide-y divide-slate-100 md:hidden", visible.map(renderOrderCard)),
-            div(
-              cls := "@container hidden overflow-x-auto md:block",
-              table(
-                cls := "w-full text-sm",
-                thead(
-                  cls := "border-b border-slate-200 bg-slate-50 text-left text-xs uppercase tracking-wide text-slate-500",
-                  tr(
-                    th(cls := "w-12 py-2 pl-2 pr-0", span(cls := "sr-only", "Riepilogo")),
-                    sort.header("number", "Ordine", "px-4 py-2"),
-                    sort.header("customer", "Cliente", "px-4 py-2"),
-                    sort.header("status", "Stato", "px-4 py-2"),
-                    sort.header("priority", "Priorità", "px-4 py-2"),
-                    sort.header("delivery", "Consegna", "px-4 py-2"),
-                    sort.header("manufacturings", "Lavorazioni", "px-4 py-2"),
-                    th(cls := "px-4 py-2"),
+            // Only the layout on screen is built: the cards below `md`, the table from `md` up.
+            child <-- desktop.map { onDesktop =>
+              if !onDesktop then div(cls := "divide-y divide-slate-100 md:hidden", visible.map(renderOrderCard))
+              else
+                div(
+                  cls := "@container hidden overflow-x-auto md:block",
+                  table(
+                    cls := "w-full text-sm",
+                    thead(
+                      cls := "border-b border-slate-200 bg-slate-50 text-left text-xs uppercase tracking-wide text-slate-500",
+                      tr(
+                        th(cls := "w-12 py-2 pl-2 pr-0", span(cls := "sr-only", "Riepilogo")),
+                        sort.header("number", "Ordine", "px-4 py-2"),
+                        sort.header("customer", "Cliente", "px-4 py-2"),
+                        sort.header("status", "Stato", "px-4 py-2"),
+                        sort.header("priority", "Priorità", "px-4 py-2"),
+                        sort.header("delivery", "Consegna", "px-4 py-2"),
+                        sort.header("manufacturings", "Lavorazioni", "px-4 py-2"),
+                        th(cls := "px-4 py-2"),
+                      ),
+                    ),
+                    visible.map(renderRow),
                   ),
-                ),
-                visible.map(renderRow),
-              ),
-            ),
+                )
+            },
           )
         end if
       }
@@ -437,7 +395,7 @@ object OrdersPage:
             ),
           ),
         ),
-        child.maybe <-- pageError.signal.map(_.map(e => div(cls := "mb-4", errorBanner(e)))),
+        RegistryPage.listError(pageError, listErrorId),
         filterBar,
         card(
           cls := "overflow-hidden",

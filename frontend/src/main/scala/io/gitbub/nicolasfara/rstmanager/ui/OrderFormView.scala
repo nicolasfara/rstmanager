@@ -3,6 +3,7 @@ package io.gitbub.nicolasfara.rstmanager.ui
 import java.util.UUID
 
 import com.raquo.laminar.api.L.*
+import io.gitbub.nicolasfara.rstmanager.api.ApiClient
 import io.gitbub.nicolasfara.rstmanager.api.Dtos.*
 import io.gitbub.nicolasfara.rstmanager.auth.{ AuthService, Role }
 import io.gitbub.nicolasfara.rstmanager.ui.Components.*
@@ -27,6 +28,31 @@ object OrderFormView:
       employeeOptions: Signal[List[(String, String)]],
       knownOrderIds: Signal[Option[Set[UUID]]],
   )
+
+  /**
+   * Synchronous mirrors of the catalogs of [[Deps]], read by the event handlers and the submit of a form page: the manufacturing templates and the
+   * task catalog by id (as text). Mount [[bind]] on the page to keep them in sync while it is shown.
+   */
+  final class CatalogMirrors(deps: Deps):
+    val catalogs: Var[List[ManufacturingCatalogResponse]] = Var(Nil)
+    val tasksById: Var[Map[String, TaskResponse]] = Var(Map.empty)
+    val bind: Modifier[HtmlElement] = List(
+      deps.catalogs --> catalogs.writer,
+      deps.tasks --> (list => tasksById.set(list.map(task => task.id.toString -> task).toMap)),
+    )
+
+  /**
+   * The stock, open-order commitment and availability of the warehouse materials, for the stock warnings of a form page: loaded once `hasMaterials`
+   * turns true (a material line exists) and refreshed on order and warehouse changes; `excludeOrder` leaves the edited order out of the demand (the
+   * page adds its lines back). Empty while none is needed, loading or after a failure.
+   */
+  def stockRequirements(hasMaterials: Signal[Boolean], excludeOrder: Option[UUID]): Signal[List[MaterialRequirementResponse]] =
+    hasMaterials.flatMapSwitch { any =>
+      if any then
+        loadable(AppBus.ordersTicks.combineWith(AppBus.warehouseTicks))(() => ApiClient.materialRequirements(excludeOrder))
+          .loadedOr(List.empty[MaterialRequirementResponse])(_.materials)
+      else Signal.fromValue(Nil)
+    }
 
   /** `Edit` for an in-progress or suspended order and an Operator, `Detail` otherwise (the server enforces both). */
   def targetFor(order: OrderResponse): OrderTarget =

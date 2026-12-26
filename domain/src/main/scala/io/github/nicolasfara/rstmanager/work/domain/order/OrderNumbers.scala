@@ -17,7 +17,7 @@ object OrderNumbers:
   /** The number following the highest one of `year` among `existing` (numbers of other years or formats are ignored). */
   def next(year: Int, existing: Iterable[String]): String :| OrderNumber =
     val sequence = existing.flatMap(sequenceIn(year, _)).foldLeft(0)(math.max) + 1
-    val padded = sequence.toString.reverse.padTo(3, '0').reverse
+    val padded = f"$sequence%03d"
     // Never empty: it starts with the prefix.
     s"$prefix-$year-$padded".assume[OrderNumber]
 end OrderNumbers

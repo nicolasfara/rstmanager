@@ -1,21 +1,15 @@
 package io.github.nicolasfara.rstmanager.work.service
 
-import java.time.Instant
-import java.util.UUID
-
-import scala.concurrent.duration.*
-
 import io.github.nicolasfara.rstmanager.service.codecs.WorkCodecs.given
-import io.github.nicolasfara.rstmanager.service.registry.{ RegistryBackend, StreamReader }
+import io.github.nicolasfara.rstmanager.service.registry.{ EntityCommands, RegistryBackend, StreamReader }
 import io.github.nicolasfara.rstmanager.work.domain.manufacturing.*
 import io.github.nicolasfara.rstmanager.work.domain.manufacturing.events.ManufacturingEvent
 import io.github.nicolasfara.rstmanager.work.domain.task.TaskId
 
 import cats.effect.{ IO, Resource }
-import cats.syntax.all.*
 import edomata.backend.Backend
 import edomata.backend.eventsourcing.Backend as EventSourcedBackend
-import edomata.core.CommandMessage
+import edomata.core.{ CommandMessage, DomainService }
 import edomata.skunk.{ BackendCodec, CirceCodec, SkunkDriver }
 import skunk.Session
 
@@ -30,7 +24,10 @@ object ManufacturingApp:
       entity: EntityBackend,
       registry: RegistryBackend.Backend,
       reader: StreamReader[ManufacturingAggregate, ManufacturingEvent, ManufacturingError],
-  )
+  ):
+    /** The manufacturing catalog service, compiled once. */
+    lazy val service: DomainService[IO, CommandMessage[ManufacturingService.Command], ManufacturingError] =
+      entity.compile(ManufacturingService[IO])
 
   def build(pool: Resource[IO, Session[IO]]): Resource[IO, Store] =
     for
@@ -38,7 +35,7 @@ object ManufacturingApp:
         .builder(ManufacturingService)
         .use(SkunkDriver("manufacturings", pool))
         .inMemSnapshot(200)
-        .withRetryConfig(retryInitialDelay = 2.seconds)
+        .withRetryConfig(retryInitialDelay = EntityCommands.retryInitialDelay)
         .build
       registry <- RegistryBackend.build("manufacturing_index", pool)
       reader <- Resource.eval(
@@ -46,11 +43,11 @@ object ManufacturingApp:
       )
     yield Store(entity, registry, reader)
 
+  /** Creates the template, its id registered first (see [[RegistryBackend.createListed]]). */
   def create(store: Store, manufacturing: Manufacturing): IO[Either[ManufacturingError, Unit]] =
-    dispatch(store, manufacturing.id, ManufacturingService.Command.Create(manufacturing)).flatTap {
-      case Right(_) => RegistryBackend.register(store.registry, manufacturing.id.value)
-      case Left(_) => IO.unit
-    }
+    RegistryBackend.createListed(store.registry, manufacturing.id.value)(
+      dispatch(store, manufacturing.id, ManufacturingService.Command.Create(manufacturing)),
+    )
 
   def update(store: Store, manufacturing: Manufacturing): IO[Either[ManufacturingError, Unit]] =
     dispatch(store, manufacturing.id, ManufacturingService.Command.Update(manufacturing))
@@ -76,10 +73,5 @@ object ManufacturingApp:
     list(store).map(_.filter(_.taskIds.exists(_.equals(taskId))))
 
   private def dispatch(store: Store, id: ManufacturingId, command: ManufacturingService.Command): IO[Either[ManufacturingError, Unit]] =
-    val service = store.entity.compile(ManufacturingService[IO])
-    for
-      commandId <- IO(UUID.randomUUID().nn.toString)
-      now <- IO(Instant.now().nn)
-      result <- service(CommandMessage(commandId, now, id.toString, command))
-    yield result.bimap(_.head, _ => ())
+    EntityCommands.dispatch(store.service, id.toString, command)
 end ManufacturingApp

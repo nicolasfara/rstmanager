@@ -2,8 +2,6 @@ package io.gitbub.nicolasfara.rstmanager.ui
 
 import java.util.UUID
 
-import scala.util.Try
-
 import com.raquo.laminar.api.L.*
 import io.gitbub.nicolasfara.rstmanager.Equality.given
 import io.gitbub.nicolasfara.rstmanager.api.Dtos.*
@@ -27,8 +25,6 @@ private[ui] object OrderMfgDraftCard:
   private val modeOptions = List("catalog" -> "Da catalogo", "custom" -> "Personalizzata")
 
   private val labelCls = "mb-1 block text-xs font-medium text-slate-500"
-
-  private def parseUuid(value: String): Option[UUID] = Try(UUID.fromString(value).nn).toOption
 
   /** A label over a control that is not a labelable element (a segmented group). */
   private[ui] def labelled(text: String, control: HtmlElement): HtmlElement = div(div(cls := labelCls, text), control)
@@ -141,7 +137,7 @@ private[ui] object OrderMfgDraftCard:
   // ---- Catalog helpers ---------------------------------------------------------------------------
 
   def catalogLookup(list: List[ManufacturingCatalogResponse])(rawId: String): Option[ManufacturingCatalogResponse] =
-    parseUuid(rawId).flatMap(id => list.find(_.id == id))
+    Uuids.parse(rawId).flatMap(id => list.find(_.id == id))
 
   /** Effective minutes of each template task: the template override, else the task-catalog duration. */
   private def effectiveMinutes(template: ManufacturingCatalogResponse): List[(TaskResponse, Int)] =
@@ -349,7 +345,9 @@ private[ui] object OrderMfgDraftCard:
 
   private def catalogBody(ctx: Context, m: MfgDraft): HtmlElement =
     val k = m.key
-    val catalogIdSignal = m.state.signal.map(_.catalogId)
+    // `.distinct` is required: the template blocks below (and the per-task employee selects) would otherwise be rebuilt on every change of the
+    // draft, the employee picked in one of them included, losing its focus.
+    val catalogIdSignal = m.state.signal.map(_.catalogId).distinct
     div(
       cls := "space-y-3",
       field(

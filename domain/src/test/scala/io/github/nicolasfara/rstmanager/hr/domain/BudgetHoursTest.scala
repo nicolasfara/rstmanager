@@ -47,15 +47,4 @@ class BudgetHoursTest extends AnyFlatSpecLike:
       val budgetHours = validOrFail(BudgetHours.createBudgetHours(defaultHours, overrides))
       budgetHours.getWorkingHoursForDay(today.plusDays(1)) shouldEqual DailyHours.applyUnsafe(3)
       budgetHours.getWorkingHoursForDay(today) shouldEqual DailyHours.applyUnsafe(0)
-
-  it should "replace a working-day override when a new one is set for the same day" in:
-    val overrideDate = today
-    val firstOverride = validOrFail(WorkingDayOverride.createWorkingDayOverride(2, Some("Morning only"), overrideDate))
-    val secondOverride = validOrFail(WorkingDayOverride.createWorkingDayOverride(6, Some("Recovered hours"), overrideDate))
-    val budgetHours = validOrFail(BudgetHours.createBudgetHours(defaultHours, List(firstOverride)))
-
-    val updated = budgetHours.setOverride(secondOverride)
-
-    updated.overrides should contain only secondOverride
-    updated.getWorkingHoursForDay(overrideDate) shouldEqual DailyHours.applyUnsafe(6)
 end BudgetHoursTest

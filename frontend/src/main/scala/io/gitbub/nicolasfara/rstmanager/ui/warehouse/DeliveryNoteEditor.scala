@@ -7,7 +7,17 @@ import scala.concurrent.ExecutionContext.Implicits.global
 import com.raquo.laminar.api.L.*
 import io.gitbub.nicolasfara.rstmanager.api.ApiClient
 import io.gitbub.nicolasfara.rstmanager.api.Dtos.*
-import io.gitbub.nicolasfara.rstmanager.ui.{ AppBus, DirtyTracker, DraftGuard, FormFocus, FormTouch, MaterialDrafts, Notifications, WarehouseFormats }
+import io.gitbub.nicolasfara.rstmanager.ui.{
+  AppBus,
+  BusinessDay,
+  DraftGuard,
+  FormFocus,
+  FormTouch,
+  IsoDay,
+  Notifications,
+  RegistryPage,
+  WarehouseFormats,
+}
 import io.gitbub.nicolasfara.rstmanager.ui.Components.*
 import io.gitbub.nicolasfara.rstmanager.ui.FormValidation.FieldIssue
 import io.gitbub.nicolasfara.rstmanager.ui.warehouse.DeliveryNoteForm.{ Context, Field, Row, RowField }
@@ -101,12 +111,11 @@ object DeliveryNoteEditor:
       onSaved: UUID => Unit,
       cancelled: Signal[Boolean],
   ): HtmlElement =
-    val today = WarehousePage.today()
+    val today = BusinessDay.today()
     val initial = target match
       case Target.New => DeliveryNoteForm.empty(today)
       case Target.Edit(note) => DeliveryNoteForm.fromResponse(note, context.now(), today)
     val state = Var(initial)
-    val tracker = DirtyTracker(initial, state)
     val (leaveTitle, leaveMessage) = target match
       case Target.New => (DraftGuard.discardTitle(None, "il nuovo DDT"), "Il DDT non è stato registrato: i dati inseriti andranno persi.")
       case Target.Edit(note) => (DraftGuard.discardTitle(Some(s"DDT n. ${note.number}"), "il nuovo DDT"), "Le modifiche non salvate andranno perse.")
@@ -118,7 +127,9 @@ object DeliveryNoteEditor:
     val error = Var(Option.empty[ApiError])
     val submitting = Var(false)
     val withContext = state.signal.combineWith(context.signal)
-    val issues = withContext.map((s, ctx) => s.issues(ctx)).distinct
+    // The whole note is validated once per change; every field's error and the "Da completare" list derive from it.
+    val checked = withContext.map((s, ctx) => s.checked(ctx)).distinct
+    val issues = checked.map(_.issues).distinct
     val totalText = withContext.map((s, ctx) => WarehouseFormats.formatEuro(s.total(ctx))).distinct
     val linesText = state.signal.map(s => DeliveryNoteForm.linesText(s.filledCount)).distinct
     val blocked: Signal[Option[String]] = gone.signal.map(isGone => Option.when(isGone)("DDT annullato: le modifiche non si possono salvare."))
@@ -127,7 +138,7 @@ object DeliveryNoteEditor:
     val busyLabel = if editing then "Salvataggio…" else "Registrazione…"
 
     /** The raw (ungated) inline error of `field`. */
-    def rawError(field: Field): Signal[Option[String]] = withContext.map((s, ctx) => s.inlineError(field, ctx)).distinct
+    def rawError(field: Field): Signal[Option[String]] = checked.map(_.inline.get(field)).distinct
 
     /** The [[FieldSpec]] of `field`, its error shown once the field was left or a submit was attempted. */
     def spec(labelText: String, field: Field, required: Boolean): FieldSpec =
@@ -149,10 +160,8 @@ object DeliveryNoteEditor:
     val currentSupplier: Option[(UUID, String)] = target match
       case Target.New => None
       case Target.Edit(note) => Some(note.supplierId -> note.supplierName)
-    val supplierOptions: Signal[List[(String, String)]] = suppliers.map {
-      case Some(Right(list)) => DeliveryNoteForm.supplierOptions(list, currentSupplier)
-      case _ => currentSupplier.toList.map((id, name) => id.toString -> name)
-    }
+    val supplierOptions: Signal[List[(String, String)]] =
+      suppliers.loadedOr(currentSupplier.toList.map((id, name) => id.toString -> name))(DeliveryNoteForm.supplierOptions(_, currentSupplier))
     val lineOptions: Signal[List[(String, String, String)]] =
       state.signal.map(_.supplierId).distinct.combineWith(context.signal).map((supplierId, ctx) => ctx.selectOptions(supplierId))
 
@@ -165,7 +174,7 @@ object DeliveryNoteEditor:
             touch.attemptSubmit()
             current.issues(ctx).headOption.foreach(reveal)
           // An unchanged note has nothing to save: sending it again would only void and record the same loads.
-          case Right(_) if current.editingId.isDefined && !tracker.isDirtyNow => onExit()
+          case Right(_) if current.editingId.isDefined && !draft.isDirtyNow => onExit()
           case Right(request) =>
             submitting.set(true)
             error.set(None)
@@ -242,7 +251,7 @@ object DeliveryNoteEditor:
             div(
               cls := "mt-1 text-xs text-slate-400",
               child.text <-- selected.map(
-                _.fold("")(o => WarehouseFormats.unitLabel(o.unit) + (if MaterialDrafts.isPieces(o.unit) then " (interi)" else "")),
+                _.fold("")(o => WarehouseFormats.unitHint(o.unit)),
               ),
             ),
           ),
@@ -340,7 +349,7 @@ object DeliveryNoteEditor:
             div(cls := "text-sm text-slate-600", "Totale DDT: ", span(cls := "font-semibold tabular-nums text-slate-800", child.text <-- totalText)),
           ),
         ),
-        child.maybe <-- error.signal.map(_.map(err => div(idAttr := submitErrorId, errorBanner(err)))),
+        RegistryPage.submitError(error.signal, submitErrorId),
       )
 
     def issuesHeading: HtmlElement =
@@ -382,7 +391,7 @@ object DeliveryNoteEditor:
         ),
         div(cls := "space-y-2 border-t border-slate-100 pt-3", issuesHeading, issueList(issues, _.message, emphasized, reveal)),
         editHint,
-        dirtyNote(tracker.isDirty),
+        dirtyNote(state.signal.map(_ => draft.isDirtyNow)),
         formActions(submitLabel, busyLabel, submitting.signal, blocked, Some(leave), () => submit()),
       )
 

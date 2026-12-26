@@ -2,8 +2,6 @@ package io.gitbub.nicolasfara.rstmanager.ui
 
 import java.util.UUID
 
-import scala.util.Try
-
 import io.gitbub.nicolasfara.rstmanager.api.Dtos.{ ScheduledTaskDto, TaskProgressUpdateRequest }
 import io.gitbub.nicolasfara.rstmanager.ui.FormValidation.FieldIssue
 
@@ -96,7 +94,7 @@ object TaskProgressForm:
     val expected = changed(_.expected)
     val task = Option.when(completed.isDefined || expected.isDefined)(TaskProgressUpdateRequest(completed, expected))
     val employee = Option.when(mode == Mode.Progress && state.employeeId != baseline.employeeId)(
-      Try(UUID.fromString(state.employeeId).nn).toOption,
+      Uuids.parse(state.employeeId),
     )
     Submission(task, employee)
   end submission

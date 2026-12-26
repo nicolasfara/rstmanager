@@ -134,4 +134,24 @@ final class EmployeeFormSpec extends AnyFunSuite with Matchers:
       HoursOverrideDto("vacation", None, None, None, Some("2026-05-04T00:00:00.000Z"), Some("2026-05-04T00:00:00.000Z")),
     ) shouldBe
       "Ferie il 04/05/2026"
+
+  test("contracts are described with their calendar days as dd/mm/yyyy, without a time-zone shift"):
+    EmployeeForm.describeContract(stored.contract) shouldBe "Determinato · 05/01/2026 → 31/12/2026"
+    EmployeeForm.describeContract(EmployeeContractDto("full_time", "2026-01-01T00:00:00.000Z", None, None)) shouldBe "Tempo pieno · dal 01/01/2026"
+    EmployeeForm.describeContract(EmployeeContractDto("part_time", "2026-02-01T00:00:00.000Z", None, Some(24))) shouldBe
+      "Part-time · 24h/sett · dal 01/02/2026"
+    EmployeeForm.describeContract(EmployeeContractDto("fixed_term", "2026-02-01T00:00:00.000Z", None, None)) shouldBe "Determinato · 01/02/2026 → ?"
+    EmployeeForm.describeContract(EmployeeContractDto("seasonal", "2026-02-01T00:00:00.000Z", None, None)) shouldBe "seasonal"
+
+  test("the form refuses what the server refuses: a fixed term ending before it starts, hours outside 0–168"):
+    val base = EmployeeForm.empty.copy(name = "A", surname = "B", startDate = "2026-02-01")
+    base.copy(contractKind = "fixed_term", endDate = "2026-01-31").issues.map(_.field) shouldBe List(EmployeeForm.Field.EndDate)
+    base.copy(contractKind = "fixed_term", endDate = "2026-01-31").errors shouldBe List("La data fine precede la data inizio")
+    base.copy(contractKind = "fixed_term", endDate = "2026-02-01").errors shouldBe Nil
+    base.copy(budget = "-1").errors shouldBe List("Budget non valido (da 0 a 168 ore)")
+    base.copy(budget = "169").errors shouldBe List("Budget non valido (da 0 a 168 ore)")
+    base.copy(budget = "0").errors shouldBe Nil
+    base.copy(budget = "168").errors shouldBe Nil
+    base.copy(contractKind = "part_time", weeklyHours = "169").errors shouldBe List("Ore settimanali non valide (al massimo 168)")
+    base.copy(contractKind = "part_time", weeklyHours = "168").errors shouldBe Nil
 end EmployeeFormSpec

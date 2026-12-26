@@ -1,5 +1,7 @@
 package io.github.nicolasfara.rstmanager.customer.domain
 
+import io.github.nicolasfara.rstmanager.TextInput
+
 import cats.data.{ Validated, ValidatedNec }
 import cats.syntax.all.*
 import io.github.iltotore.iron.*
@@ -45,29 +47,12 @@ final case class Customer(
     notes: Option[String] = None,
     boat: BoatInfo = BoatInfo.empty,
 ) derives CanEqual:
-  /** Returns a copy with updated contact details. */
-  def updateContactInfo(contactInfo: ContactInfo): Customer = this.focus(_.contactInfo).replace(contactInfo)
-
-  /** Returns a copy with an updated postal address. */
-  def updateAddress(address: Address): Customer = this.focus(_.address).replace(address)
-
-  /** Returns a copy with an updated fiscal identifier. */
-  def updateFiscalCode(fiscalCode: Option[TaxCode]): Customer = this.focus(_.fiscalCode).replace(fiscalCode)
 
   /** Returns a copy with an updated customer classification. */
   def updateCustomerType(customerType: CustomerType): Customer = this.focus(_.customerType).replace(customerType)
 
   /** Returns a copy with an updated contact email. */
   def updateEmail(email: Option[String :| Email]): Customer = this.focus(_.contactInfo.email).replace(email)
-
-  /** Returns a copy with an updated contact phone number. */
-  def updatePhone(phone: Option[String :| PhoneNumber]): Customer = this.focus(_.contactInfo.phone).replace(phone)
-
-  /** Returns a copy with an updated postal code. */
-  def updatePostalCode(postalCode: Option[String :| PostalCode]): Customer = this.focus(_.address.postalCode).replace(postalCode)
-
-  /** Returns a copy with updated boat details. */
-  def updateBoat(boat: BoatInfo): Customer = this.focus(_.boat).replace(boat)
 
   /**
    * Rules every customer must satisfy however it was built (smart constructor, `copy`, update helpers): a fiscal identifier, when present, must be an
@@ -151,11 +136,11 @@ object Customer:
       Validated.validNec(id),
       ContactInfo.createContactInfo(name, surname, email, phone),
       Address.createAddress(street, city, postalCode, country),
-      normalized(fiscalCode).traverse(validateTaxCode(_, customerType)),
+      TextInput.normalized(fiscalCode).traverse(validateTaxCode(_, customerType)),
       Validated.validNec(customerType),
-      normalized(businessName).traverse(_.refineValidatedNec[BusinessName]),
-      normalized(pec).traverse(_.refineValidatedNec[Email]),
-      Validated.validNec(normalized(notes)),
+      TextInput.normalized(businessName).traverse(_.refineValidatedNec[BusinessName]),
+      TextInput.normalized(pec).traverse(_.refineValidatedNec[Email]),
+      Validated.validNec(TextInput.normalized(notes)),
       Validated.validNec(BoatInfo.createBoatInfo(boatModel, boatName, boatBerth, port)),
     ).mapN(Customer.apply)
 
@@ -165,5 +150,4 @@ object Customer:
       case CustomerType.Company => VatNumber.createVatNumber(raw)
     perType.andThen(_.refineValidatedNec[TaxCodeRule])
 
-  private def normalized(value: Option[String]): Option[String] = value.map(_.trim.nn).filter(_.nonEmpty)
 end Customer

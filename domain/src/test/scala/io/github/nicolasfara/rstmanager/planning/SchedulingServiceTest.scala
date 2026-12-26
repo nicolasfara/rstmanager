@@ -369,9 +369,12 @@ class SchedulingServiceTest extends AnyFlatSpecLike:
     val planned = scheduleWith(closedMonday, request(monday, List(orderId)), List(theOrder), List(twoOverrides))
     planned.slices.map(_.day) shouldEqual List(tuesday)
 
-  it should "list only the working days of the company calendar as production days" in:
+  it should "plan only on the working days of the company calendar" in:
     val calendar = CompanyCalendar(List(period(tuesday, wednesday, "Ponte")))
-    SchedulingService.productionDays(monday, calendar).take(3).toList shouldEqual List(monday, monday.plusDays(3).nn, friday)
+    val task = pendingTask(TaskId(UUID.randomUUID().nn), 24)
+    val theOrder = order(orderId, friday, NonEmptyList.one(manufacturing(manufacturingId, friday, NonEmptyList.one(task))))
+    val outcome = scheduleWith(calendar, request(monday, List(orderId)), List(theOrder), List(employee(employeeA)))
+    outcome.slices.map(_.day) shouldEqual List(monday, monday.plusDays(3).nn, friday)
 
   it should "apply a working-day override whatever the time zone it was entered in" in:
     // Days entered in the UI arrive as UTC midnights, while planning days are midnights in the server zone: only the calendar day matters.
@@ -507,6 +510,24 @@ class SchedulingServiceTest extends AnyFlatSpecLike:
     val sliceByManufacturing = outcome.slices.groupBy(_.manufacturingId)
     sliceByManufacturing(prerequisiteId).map(_.day) shouldEqual List(monday)
     sliceByManufacturing(manufacturingId).map(_.day) shouldEqual List(tuesday)
+
+  it should "plan a manufacturing outside the dependency graph by its completion date, before a later-due dependent chain" in:
+    val urgentId: ScheduledManufacturingId = ScheduledManufacturingId(UUID.randomUUID().nn)
+    val prerequisiteId: ScheduledManufacturingId = ScheduledManufacturingId(UUID.randomUUID().nn)
+    val later = monday.plusMonths(2).nn
+    val urgent = manufacturing(urgentId, tuesday, NonEmptyList.one(pendingTask(TaskId(UUID.randomUUID().nn), 16)))
+    val prerequisite = manufacturing(prerequisiteId, later, NonEmptyList.one(pendingTask(TaskId(UUID.randomUUID().nn), 24)))
+    val dependent = manufacturing(manufacturingId, later, NonEmptyList.one(pendingTask(TaskId(UUID.randomUUID().nn), 16)))
+    val base = order(orderId, later, NonEmptyList.of(prerequisite, dependent, urgent))
+    val dependencies = OrderDependencies.empty.addManufacturingDependencies(manufacturingId, Set(prerequisiteId))
+    val theOrder = base.copy(data = base.data.withDependencies(dependencies))
+    val outcome = scheduleOrFail(request(monday, List(orderId)), List(theOrder), List(employee(employeeA)))
+
+    val daysByManufacturing = outcome.slices.groupBy(_.manufacturingId).view.mapValues(_.map(_.day)).toMap
+    daysByManufacturing(urgentId) shouldEqual List(monday, tuesday)
+    daysByManufacturing(prerequisiteId) shouldEqual List(wednesday, monday.plusDays(3).nn, friday)
+    daysByManufacturing(manufacturingId) shouldEqual List(monday.plusDays(7).nn, monday.plusDays(8).nn)
+    outcome.delayedManufacturings shouldBe empty
 
   it should "treat dependencies on manufacturings without remaining work as already satisfied" in:
     val completedId: ScheduledManufacturingId = ScheduledManufacturingId(UUID.randomUUID().nn)

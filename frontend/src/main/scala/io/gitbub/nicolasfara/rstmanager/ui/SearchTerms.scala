@@ -3,6 +3,9 @@ package io.gitbub.nicolasfara.rstmanager.ui
 /**
  * Pure (DOM-free) multi-term text search shared by the searchable selects and the client-side filters: the query is split at blanks, and a text
  * matches when every term appears in it, case-insensitively. A blank query matches everything.
+ *
+ * A list filtered on every keystroke splits the query once ([[matcher]], [[haystackMatcher]]) instead of once per row, and can build the text of each
+ * row once per load ([[haystack]]) instead of lowering its fields on every keystroke.
  */
 object SearchTerms:
 
@@ -10,10 +13,28 @@ object SearchTerms:
   def terms(query: String): List[String] =
     query.trim.nn.toLowerCase.nn.split("\\s+").nn.toList.map(_.nn).filter(_.nonEmpty)
 
+  /** [[matchesAny]] with `query` split once: the test of the fields of one row. A blank query matches every row without reading its fields. */
+  def matcher(query: String): List[String] => Boolean =
+    val wanted = terms(query)
+    if wanted.isEmpty then _ => true
+    else
+      fields =>
+        val lowered = fields.map(_.toLowerCase.nn)
+        wanted.forall(term => lowered.exists(_.contains(term)))
+
+  /**
+   * The lower-case text a row is searched in: its `fields` joined by line breaks. A term never holds a blank, so it never spans two fields: matching
+   * the terms against this text ([[haystackMatcher]]) is the same as [[matchesAny]] on the fields.
+   */
+  def haystack(fields: List[String]): String = fields.mkString("\n").toLowerCase.nn
+
+  /** The test of `query` against a [[haystack]], with `query` split once; a blank query matches everything. */
+  def haystackMatcher(query: String): String => Boolean =
+    val wanted = terms(query)
+    if wanted.isEmpty then _ => true else text => wanted.forall(text.contains)
+
   /** True when every term of `query` appears in at least one of `fields` (case-insensitive). */
-  def matchesAny(query: String, fields: List[String]): Boolean =
-    val haystack = fields.map(_.toLowerCase.nn)
-    terms(query).forall(term => haystack.exists(_.contains(term)))
+  def matchesAny(query: String, fields: List[String]): Boolean = matcher(query)(fields)
 
   /** True when every term of `query` appears in `text` (case-insensitive). */
   def matches(query: String, text: String): Boolean = matchesAny(query, List(text))

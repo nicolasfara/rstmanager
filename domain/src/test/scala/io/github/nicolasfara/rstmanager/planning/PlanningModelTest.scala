@@ -163,7 +163,7 @@ class PlanningModelTest extends AnyFlatSpecLike:
     val result = validOrFail {
       warned match
         case Planning.InProgressPlanning(_, slices, delayedOrders, delayedManufacturings, unplannedOrders, warnings) =>
-          PlanningResult.fromSlices(slices, delayedOrders, delayedManufacturings, unplannedOrders, warnings)
+          PlanningResult.fromSlices(slices.toList, delayedOrders.toList, delayedManufacturings.toList, unplannedOrders.toList, warnings.toList)
         case _ => PlanningError.PlanningMustBeInProgress.invalidNec
     }
 

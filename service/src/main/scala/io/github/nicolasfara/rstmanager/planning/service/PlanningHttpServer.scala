@@ -52,6 +52,12 @@ final case class PlanningServerConfig(
 )
 
 object PlanningServerConfig:
+  /**
+   * Database sessions of the pool when `RSTMANAGER_DB_POOL_SIZE` is not set. Besides the HTTP requests, the three outbox relays, the daily runs and
+   * the planning recalculations they trigger each take a session while they read or write.
+   */
+  val defaultPoolSize: Int = 10
+
   def load: IO[PlanningServerConfig] =
     IO.fromEither(fromEnv(sys.env).left.map(new IllegalArgumentException(_)))
 
@@ -59,7 +65,7 @@ object PlanningServerConfig:
     for
       httpPort <- intValue(env, "RSTMANAGER_HTTP_PORT", 8080)
       databasePort <- intValue(env, "RSTMANAGER_DB_PORT", 5432)
-      poolSize <- intValue(env, "RSTMANAGER_DB_POOL_SIZE", 4)
+      poolSize <- intValue(env, "RSTMANAGER_DB_POOL_SIZE", defaultPoolSize)
       dailyRecalculationHour <- hourValue(env, "RSTMANAGER_PLANNING_DAILY_RECALC_HOUR", PlanningDailyScheduler.defaultRecalculationHour)
       dailyConsumptionReconcileHour <-
         hourValue(env, "RSTMANAGER_WAREHOUSE_DAILY_RECONCILE_HOUR", WarehouseDailyReconciler.defaultReconcileHour)
@@ -119,7 +125,7 @@ object PlanningHttpServer:
       deliveryNotes <- DeliveryNoteApp.build(pool)
       planningGateway = PlanningEntityGateway.fromStores(orders, employees, calendar)
       planningClock = PlanningClock.business
-      planningRecalculator = PlanningRecalculationService(planningBackend, planningGateway, planningClock)
+      planningRecalculator <- Resource.eval(PlanningRecalculationService(planningBackend, planningGateway, planningClock))
       planningFreshness = PlanningFreshnessGuard(planningBackend.current, planningRecalculator, planningClock)
       consumptionReconciler <- Resource.eval(WarehouseConsumptionReconciler.live(orders, materials))
       deliveryNoteReconciler <- Resource.eval(WarehouseDeliveryNoteReconciler.live(deliveryNotes, materials))
@@ -128,6 +134,8 @@ object PlanningHttpServer:
       _ <- WarehouseDailyReconciler.resource(consumptionReconciler, deliveryNoteReconciler, config.dailyConsumptionReconcileHour)
       routes = ApiServer.routes(
         planningBackend,
+        planningGateway,
+        planningRecalculator,
         planningFreshness,
         planningClock,
         employees,
@@ -164,13 +172,16 @@ object PlanningHttpServer:
   private def originFromUri(uri: Uri): Option[org.http4s.headers.Origin.Host] =
     (uri.scheme, uri.host).mapN((scheme, host) => org.http4s.headers.Origin.Host(scheme, host, uri.port))
 
-  /** Builds the JWKS-backed validator, retrying the initial key fetch so a race with Keycloak startup does not kill the service. */
+  /**
+   * Builds the JWKS-backed validator. The initial key fetch runs in the background, retried while Keycloak starts: the service does not wait for it
+   * to come up (a request arriving before the keys fetches them itself, see [[JwksClient.keyFor]]).
+   */
   private def apiSecurity(keycloak: KeycloakConfig): Resource[IO, ApiSecurity] =
     for
       client <- EmberClientBuilder.default[IO].build
       jwksUri <- Resource.eval(IO.fromEither(Uri.fromString(keycloak.jwksUrl)))
       jwks <- Resource.eval(JwksClient.build(client, jwksUri, minRefetchInterval = 30.seconds))
-      _ <- Resource.eval(initialJwksFetch(jwks, attempts = 30))
+      _ <- initialJwksFetch(jwks, attempts = 30).background
     yield ApiSecurity(new JwtValidator(jwks.keyFor, AuthConfig(keycloak.issuer, keycloak.clientId)))
 
   private def initialJwksFetch(jwks: JwksClient, attempts: Int): IO[Unit] =

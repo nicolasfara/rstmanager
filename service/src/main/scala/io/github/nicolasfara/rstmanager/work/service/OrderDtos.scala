@@ -4,6 +4,12 @@ import java.util.{ Locale, UUID }
 
 import io.github.nicolasfara.rstmanager.customer.domain.CustomerId
 import io.github.nicolasfara.rstmanager.hr.domain.EmployeeId
+import io.github.nicolasfara.rstmanager.service.http.RequestParsing.{
+  formatDateTime as formatDate,
+  normalizeKind,
+  parseDateTime as parseDate,
+  required,
+}
 import io.github.nicolasfara.rstmanager.warehouse.domain.{ Quantity, UnitPrice }
 import io.github.nicolasfara.rstmanager.warehouse.domain.material.MaterialId
 import io.github.nicolasfara.rstmanager.warehouse.service.MaterialApp.StoredMaterial
@@ -385,9 +391,7 @@ object OrderDtos:
     /** The warehouse materials named by the material lines of every manufacturing. */
     def materialIds: List[MaterialId] = manufacturings.flatMap(_.materialIds).distinct
 
-    def toDomain(id: UUID, number: String :| OrderNumber, catalog: MaterialCatalog): ValidatedNec[String, (OrderData, DateTime)] =
-      toDomain(id, number, () => UUID.randomUUID().nn, catalog)
-
+    /** The order `id` numbered `number`; each manufacturing gets the id `nextManufacturingId` draws (the caller suspends it in `IO`). */
     def toDomain(
         id: UUID,
         number: String :| OrderNumber,
@@ -713,15 +717,6 @@ object OrderDtos:
 
   private def manufacturingCode(value: String): ValidatedNec[String, String :| ManufacturingCode] =
     value.refineValidatedNec[ManufacturingCode]
-
-  private def parseDate(value: String, path: String): ValidatedNec[String, DateTime] =
-    Either.catchNonFatal(DateTime.parse(value)).leftMap(_ => s"$path must be an ISO-8601 date-time.").toValidatedNec
-
-  private def required[A](value: Option[A], path: String): ValidatedNec[String, A] = value.toValidNec(s"$path is required.")
-
-  private def normalizeKind(value: String): String = value.trim.nn.toLowerCase(Locale.ROOT).nn.replace('-', '_').nn
-
-  private def formatDate(value: DateTime): String = value.toString
 
   given Codec[TaskDependencyDto] = deriveCodec
   given Codec[ManufacturingDependencyDto] = deriveCodec

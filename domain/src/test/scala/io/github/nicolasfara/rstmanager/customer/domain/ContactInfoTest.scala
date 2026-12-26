@@ -24,6 +24,12 @@ class ContactInfoTest extends AnyFlatSpecLike, ScalaCheckPropertyChecks:
     forAll(genNonEmptyString, genNonEmptyString, genEmail, genPhoneNumber): (name, surname, email, phone) =>
       ContactInfo.createContactInfo(name, surname, Some(email), Some(phone)).isValid shouldEqual true
 
+  it should "drop the surrounding blanks of the name and surname, rejecting blank ones" in:
+    forAll(genNonEmptyString, genNonEmptyString): (name, surname) =>
+      ContactInfo.createContactInfo(s" $name  ", s"\t$surname ", None, None).map(c => (c.name: String, c.surname: String)).toOption shouldEqual
+        Some((name, surname))
+    ContactInfo.createContactInfo("   ", " ", None, None).swap.map(_.length).toOption shouldEqual Some(2L)
+
   it should "accept a contact without email and phone" in:
     forAll(genNonEmptyString, genNonEmptyString): (name, surname) =>
       ContactInfo.createContactInfo(name, surname, None, Some(" ")).map(c => (c.email, c.phone)).toOption shouldEqual Some((None, None))

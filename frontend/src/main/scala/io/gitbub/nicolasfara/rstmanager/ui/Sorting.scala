@@ -12,30 +12,33 @@ object Sorting:
   /** The sorted `column` (its key in the table's column map) and the `direction`. */
   final case class SortBy(column: String, direction: Direction) derives CanEqual
 
-  /** How a column orders the rows: `compare` orders two rows that both have a value; `hasValue` tells the rows without one apart. */
-  final class Column[A](val compare: (A, A) => Int, val hasValue: A => Boolean)
+  /**
+   * How a column orders the rows, ascending or descending: the rows without a value go last in both directions, ties keep their order. Each row's
+   * sort key is read once per sort (not once per comparison), so an expensive key (see [[naturalText]]) costs O(n) rather than O(n log n).
+   */
+  final class Column[A] private (private[ui] val order: (List[A], Direction) => List[A])
 
   object Column:
 
-    /** Orders the rows by `key`, which every row has. */
-    def by[A, K](key: A => K)(using ord: Ordering[K]): Column[A] = Column((x, y) => ord.compare(key(x), key(y)), _ => true)
-
     /** Orders the rows by `key`; the rows where it is `None` go last. */
     def optional[A, K](key: A => Option[K])(using ord: Ordering[K]): Column[A] =
-      Column(
-        (x, y) =>
-          (key(x), key(y)) match
-            case (Some(a), Some(b)) => ord.compare(a, b)
-            case _ => 0,
-        key(_).isDefined,
-      )
+      Column { (rows, direction) =>
+        val keyed = rows.map(row => row -> key(row))
+        val valued = keyed.collect { case (row, Some(value)) => (row, value) }
+        val missing = keyed.collect { case (row, None) => row }
+        val ordering = if direction == Direction.Ascending then ord else ord.reverse
+        valued.sortBy(_._2)(using ordering).map(_._1) ++ missing
+      }
+
+    /** Orders the rows by `key`, which every row has. */
+    def by[A, K](key: A => K)(using ord: Ordering[K]): Column[A] = optional[A, K](row => Some(key(row)))
 
     /** Orders the rows by the text `key` (see [[naturalText]]); blank texts go last. */
     def text[A](key: A => String): Column[A] = optionalText(row => Some(key(row)))
 
     /** Orders the rows by the text `key` (see [[naturalText]]); missing or blank texts go last. */
     def optionalText[A](key: A => Option[String]): Column[A] =
-      optional[A, String]((row: A) => key(row).map(_.trim.nn).filter(_.nonEmpty))(using naturalText)
+      optional[A, NaturalKey]((row: A) => key(row).map(_.trim.nn).filter(_.nonEmpty).map(NaturalKey.of))(using NaturalKey.ordering)
 
     /** Orders the rows by the decimal `key` (an API amount such as `"18.5000"`, possibly signed); unparsable amounts go last. */
     def decimal[A](key: A => String): Column[A] = optionalDecimal(row => Some(key(row)))
@@ -44,14 +47,23 @@ object Sorting:
     def optionalDecimal[A](key: A => Option[String]): Column[A] = optional[A, Double]((row: A) => key(row).flatMap(_.trim.nn.toDoubleOption))
   end Column
 
+  /** A text with its [[naturalText]] chunks computed once, so sorting compares the chunks without splitting the text again. */
+  private final case class NaturalKey(chunks: List[String], raw: String)
+
+  private object NaturalKey:
+    def of(text: String): NaturalKey = NaturalKey(chunks(text), text)
+
+    val ordering: Ordering[NaturalKey] = new Ordering[NaturalKey]:
+      def compare(x: NaturalKey, y: NaturalKey): Int =
+        val byChunks = compareChunks(x.chunks, y.chunks)
+        if byChunks != 0 then byChunks else x.raw.compareTo(y.raw)
+
   /**
    * Case-insensitive text order where runs of digits compare as numbers, so codes sort as people expect (`"ORD-9"` before `"ORD-10"`). ISO dates keep
    * their chronological order.
    */
   val naturalText: Ordering[String] = new Ordering[String]:
-    def compare(x: String, y: String): Int =
-      val byChunks = compareChunks(chunks(x), chunks(y))
-      if byChunks != 0 then byChunks else x.compareTo(y)
+    def compare(x: String, y: String): Int = NaturalKey.ordering.compare(NaturalKey.of(x), NaturalKey.of(y))
 
   private val chunkPattern = "\\d+|\\D+".r
 
@@ -79,11 +91,5 @@ object Sorting:
 
   /** `rows` sorted by `current` (stable: ties keep their order); unchanged when unsorted or when the column is not in `columns`. */
   def sort[A](rows: List[A], current: Option[SortBy], columns: Map[String, Column[A]]): List[A] =
-    current.flatMap(sortBy => columns.get(sortBy.column).map(sortBy.direction -> _)) match
-      case None => rows
-      case Some((direction, column)) =>
-        val (valued, missing) = rows.partition(column.hasValue)
-        val ordering = new Ordering[A]:
-          def compare(x: A, y: A): Int = if direction == Direction.Ascending then column.compare(x, y) else column.compare(y, x)
-        valued.sorted(using ordering) ++ missing
+    current.flatMap(sortBy => columns.get(sortBy.column).map(_.order(rows, sortBy.direction))).getOrElse(rows)
 end Sorting

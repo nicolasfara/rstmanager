@@ -2,19 +2,19 @@ package io.gitbub.nicolasfara.rstmanager.ui
 
 import java.util.UUID
 
-import scala.concurrent.ExecutionContext
-import scala.concurrent.ExecutionContext.Implicits.global
 import scala.scalajs.js.timers.{ clearInterval, setInterval, SetIntervalHandle }
 
 import com.raquo.laminar.api.L.*
+import com.raquo.laminar.nodes.ChildNode
 import io.gitbub.nicolasfara.rstmanager.Equality.given
 import io.gitbub.nicolasfara.rstmanager.api.ApiClient
 import io.gitbub.nicolasfara.rstmanager.api.Dtos.*
 import io.gitbub.nicolasfara.rstmanager.auth.{ AuthService, Role }
 import io.gitbub.nicolasfara.rstmanager.ui.Components.*
 import io.gitbub.nicolasfara.rstmanager.ui.ManufacturingDetailView.ManufacturingTarget
+import io.gitbub.nicolasfara.rstmanager.ui.PlanningBoard.{ delayAmount, diagnostics, urgencyFor, CompletedRow, Urgency }
+import io.gitbub.nicolasfara.rstmanager.ui.PlanningLookups.ManufacturingContext
 import io.gitbub.nicolasfara.rstmanager.ui.PlanningTaskView.TaskTarget
-import io.gitbub.nicolasfara.rstmanager.ui.Sorting.Column
 import io.gitbub.nicolasfara.rstmanager.ui.employees.CompanyCalendarView
 
 /**
@@ -22,44 +22,13 @@ import io.gitbub.nicolasfara.rstmanager.ui.employees.CompanyCalendarView
  * planning. This is the focus screen of the app.
  *
  * There is no manual "recalculate" control: the backend recomputes the plan on every order/workforce change, and this page converges on the new plan
- * through the global [[AppBus]] refreshes and a silent poll while it stays mounted.
+ * through the global [[AppBus]] refreshes and a silent poll while it stays mounted. A refreshed plan updates the board in place: the filter bar is
+ * built once (it keeps the focus while the user types) and the day columns keep the cards of the slices still shown.
  */
 object PlanningPage:
 
   /** Interval of the silent background poll that keeps the plan fresh while the page is open. */
   private val pollIntervalMs = 15000
-
-  /** Visual treatment for a planned task slice based on how close its day is to the manufacturing deadline. */
-  private[ui] final case class Urgency(cardCls: String, label: String, labelCls: String)
-
-  /**
-   * Maps the days between a slice's scheduled day and its manufacturing deadline to a colour scale: red = late, orange = due today, yellow = due
-   * tomorrow, sky = due soon, blue = on time.
-   */
-  private[ui] def urgencyFor(daysToDeadline: Option[Int]): Urgency = daysToDeadline match
-    case Some(d) if d < 0 => Urgency("border-rose-300 border-l-rose-500 bg-rose-50", "In ritardo", "bg-rose-100 text-rose-700")
-    case Some(0) => Urgency("border-orange-300 border-l-orange-500 bg-orange-50", "Scade oggi", "bg-orange-100 text-orange-700")
-    case Some(1) => Urgency("border-amber-300 border-l-amber-500 bg-amber-50", "Scade domani", "bg-amber-100 text-amber-700")
-    case Some(d) if d <= 3 => Urgency("border-sky-300 border-l-sky-500 bg-sky-50", s"Tra $d giorni", "bg-sky-100 text-sky-700")
-    case Some(_) => Urgency("border-blue-300 border-l-blue-500 bg-blue-50", "In tempo", "bg-blue-100 text-blue-700")
-    case None => Urgency("border-slate-200 border-l-slate-300 bg-white", "", "bg-slate-100 text-slate-600")
-
-  /** Groups every slice of the attempt by day, whether the attempt is in progress or completed. */
-  private def slicesByDay(state: PlanningStateDto): List[(String, List[ScheduledTaskSliceDto])] =
-    state.result match
-      case Some(result) => result.schedules.sortBy(_.day).map(schedule => schedule.day -> schedule.slices)
-      case None =>
-        state.inProgress match
-          case Some(inProgress) => inProgress.slices.groupBy(_.day).toList.sortBy(_._1)
-          case None => Nil
-
-  private def diagnostics(
-      state: PlanningStateDto,
-  ): (List[DelayedOrderDto], List[DelayedManufacturingDto], List[UnplannedOrderDto], List[PlanningWarningDto]) =
-    state.result
-      .map(r => (r.delayedOrders, r.delayedManufacturings, r.unplannedOrders, r.warnings))
-      .orElse(state.inProgress.map(ip => (ip.delayedOrders, ip.delayedManufacturings, ip.unplannedOrders, ip.warnings)))
-      .getOrElse((Nil, Nil, Nil, Nil))
 
   /** The page shown in place of the board: one planning task, or a whole manufacturing with its task graph. */
   private enum Detail derives CanEqual:
@@ -69,31 +38,6 @@ object PlanningPage:
   /** The manufacturing page of the task page's manufacturing (same labels, so its header is complete at once). */
   private def manufacturingOf(context: PlanningTaskView.TaskContext): ManufacturingTarget =
     ManufacturingTarget(context.orderId, context.manufacturingId, context.orderNumber, context.manufacturingCode, context.customerName)
-
-  /** A completed scheduled task flattened with its order/manufacturing context, for the completed-tasks section. */
-  private final case class CompletedRow(order: OrderResponse, manufacturing: ManufacturingResponse, task: ScheduledTaskDto)
-
-  /** Human context for diagnostics that only carry ids. */
-  private final case class ManufacturingContext(order: OrderResponse, manufacturing: ManufacturingResponse)
-
-  /** Completed tasks across all non-cancelled orders, most recently completed first. */
-  private def completedRows(orders: List[OrderResponse]): List[CompletedRow] =
-    val rows =
-      for
-        order <- orders if order.status != "cancelled"
-        manufacturing <- order.manufacturings
-        task <- manufacturing.tasks if task.status == "completed"
-      yield CompletedRow(order, manufacturing, task)
-    rows.sortBy(_.task.completionDate.getOrElse(""))(using Ordering[String].reverse)
-
-  /** Human phrasing for how much a manufacturing's completion date slips between two ISO instants. */
-  private def delayAmount(fromIso: String, toIso: String): String =
-    Formats.daysUntil(fromIso, toIso) match
-      case Some(1) => "Slitta di 1 giorno"
-      case Some(days) if days > 1 => s"Slitta di $days giorni"
-      case Some(0) => "Data invariata"
-      case Some(days) => s"Anticipa di ${math.abs(days)} giorni"
-      case None => "Date da verificare"
 
   def apply(): HtmlElement =
     // ---- Task / manufacturing page: shown in place of the board, which stays mounted (week, filters and scroll are kept) ---
@@ -114,88 +58,50 @@ object PlanningPage:
     val employeesData = loadable(AppBus.employeesTicks)(() => ApiClient.listEmployees())
     val customersData = loadable(AppBus.customersTicks)(() => ApiClient.listCustomers())
     val tasksData = loadable(AppBus.tasksTicks)(() => ApiClient.listTasks())
+    val catalogData = loadable(AppBus.manufacturingsTicks)(() => ApiClient.listManufacturingCatalog())
     // Material requirements of the open orders: they change with the orders (demand) and with the warehouse (stock, consumption of completed work).
     val requirementsData =
       loadable(AppBus.ordersTicks.combineWith(AppBus.warehouseTicks))(() => ApiClient.materialRequirements(None))
-    val shortagesBySlice: Signal[Map[(UUID, UUID), List[MaterialShortages.SliceShortage]]] = requirementsData.map {
-      case Some(Right(response)) => MaterialShortages.bySlice(response)
-      case _ => Map.empty
-    }
-    val closuresList: Signal[List[ClosureResponse]] = loadable(AppBus.calendarTicks)(() => ApiClient.listClosures()).map {
-      case Some(Right(list)) => list
-      case _ => Nil
-    }
+    val shortagesBySlice: Signal[Map[(UUID, UUID), List[MaterialShortages.SliceShortage]]] =
+      requirementsData.loadedOr(Map.empty[(UUID, UUID), List[MaterialShortages.SliceShortage]])(MaterialShortages.bySlice)
+    val closuresList: Signal[List[ClosureResponse]] =
+      loadable(AppBus.calendarTicks)(() => ApiClient.listClosures()).loadedOr(List.empty[ClosureResponse])(identity)
 
-    val orderNames: Signal[Map[UUID, String]] = ordersData.map {
-      case Some(Right(list)) => list.map(o => o.id -> o.number).toMap
-      case _ => Map.empty
-    }
-    val employeeNames: Signal[Map[UUID, String]] = employeesData.map {
-      case Some(Right(list)) => list.map(e => e.id -> s"${e.name} ${e.surname}").toMap
-      case _ => Map.empty
-    }
-    val employeeOptions: Signal[List[(String, String)]] = employeesData.map {
-      case Some(Right(list)) => ("" -> "— auto (pianificazione sceglie) —") :: list.map(e => e.id.toString -> s"${e.name} ${e.surname}")
-      case _ => List("" -> "—")
-    }
-    val ordersList: Signal[List[OrderResponse]] = ordersData.map {
-      case Some(Right(list)) => list
-      case _ => Nil
-    }
-    val ordersById: Signal[Map[UUID, OrderResponse]] =
-      ordersList.map(_.map(order => order.id -> order).toMap)
-    // Order id -> "Nome Cognome" of the customer the order belongs to.
-    val orderCustomerNames: Signal[Map[UUID, String]] = ordersList.combineWith(customersData).map {
-      case (orders, Some(Right(customers))) =>
-        val names = customers.map(c => c.id -> s"${c.name} ${c.surname}").toMap
-        orders.flatMap(order => names.get(order.customerId).map(order.id -> _)).toMap
-      case _ => Map.empty
-    }
-    val manufacturingContexts: Signal[Map[UUID, ManufacturingContext]] =
-      ordersList.map { orders =>
-        orders.flatMap(order => order.manufacturings.map(manufacturing => manufacturing.id -> ManufacturingContext(order, manufacturing))).toMap
-      }
+    val ordersList: Signal[List[OrderResponse]] = ordersData.loadedOr(List.empty[OrderResponse])(identity)
+    val employeeNames: Signal[Map[UUID, String]] = employeesData.loadedOr(Map.empty[UUID, String])(_.map(e => e.id -> Names.employee(e)).toMap)
+    val employeeOptions: Signal[List[(String, String)]] =
+      employeesData.loadedOr(List("" -> "—"))(Names.employeeOptions(_, "— auto (pianificazione sceglie) —"))
+    // Customer id -> "Nome Cognome" (the planning names the person, also for a business customer).
+    val customerNames: Signal[Map[UUID, String]] =
+      customersData.loadedOr(Map.empty[UUID, String])(_.map(c => c.id -> s"${c.name} ${c.surname}").toMap)
     // Catalog task id -> task name (from the task catalog).
-    val catalogNames: Signal[Map[UUID, String]] = tasksData.map {
-      case Some(Right(list)) => list.map(t => t.id -> t.name).toMap
-      case _ => Map.empty
-    }
-    // A slice's `manufacturingId` is a scheduled-manufacturing id; its human label is the manufacturing code.
-    val manufacturingCodes: Signal[Map[UUID, String]] =
-      ordersList.map(orders => orders.flatMap(_.manufacturings.map(m => m.id -> m.code)).toMap)
-    // Target completion date per scheduled manufacturing, used to colour its task slices by urgency.
-    val manufacturingDeadlines: Signal[Map[UUID, String]] =
-      ordersList.map(orders => orders.flatMap(_.manufacturings.map(m => m.id -> m.completionDate)).toMap)
-    // A slice's `taskId` is a scheduled-task instance id; resolve it to the catalog task name.
-    val scheduledTaskNames: Signal[Map[UUID, String]] =
-      Signal.combine(ordersList, catalogNames).map { case (orders, names) =>
-        orders.flatMap(_.manufacturings.flatMap(_.tasks.map(t => t.id -> names.getOrElse(t.taskId, Formats.shortId(t.taskId))))).toMap
-      }
-    // Resolve a slice's scheduled-task instance id to its current progress/estimate.
-    val scheduledTaskById: Signal[Map[UUID, ScheduledTaskDto]] =
-      ordersList.map(_.flatMap(_.manufacturings.flatMap(_.tasks.map(t => t.id -> t))).toMap)
-    // What the task page needs to describe a task, sampled when it opens (the page keeps that snapshot).
-    val taskContextLookup: Signal[
-      (Map[UUID, ManufacturingContext], Map[UUID, String], Map[UUID, String], Map[(UUID, UUID), List[MaterialShortages.SliceShortage]]),
-    ] =
-      Signal.combine(manufacturingContexts, orderCustomerNames, catalogNames, shortagesBySlice)
+    val catalogNames: Signal[Map[UUID, String]] = tasksData.loadedOr(Map.empty[UUID, String])(_.map(t => t.id -> t.name).toMap)
+    // What the cards resolve the ids of a slice with, built in one pass when the orders or the names change.
+    val lookups: Signal[PlanningLookups] =
+      ordersList
+        .combineWith(customerNames, catalogNames, employeeNames)
+        .map((orders, customers, names, employees) => PlanningLookups.build(orders, customers, names, employees))
+        .distinct
+    // Order id -> "Nome Cognome" of the customer the order belongs to.
+    val orderCustomerNames: Signal[Map[UUID, String]] = lookups.map(_.customerNames).distinct
+
+    /** What the task page needs to describe a task, sampled when it opens (the page keeps that snapshot). */
     def taskContext(
         ctx: ManufacturingContext,
         task: ScheduledTaskDto,
-        customers: Map[UUID, String],
-        names: Map[UUID, String],
+        lk: PlanningLookups,
         shortages: Map[(UUID, UUID), List[MaterialShortages.SliceShortage]],
     ): PlanningTaskView.TaskContext =
       PlanningTaskView.TaskContext(
         ctx.order.id,
         ctx.order.number,
-        customers.get(ctx.order.id),
+        lk.customerNames.get(ctx.order.id),
         ctx.manufacturing.id,
         ctx.manufacturing.code,
         ctx.manufacturing.description.map(_.trim.nn).filter(_.nonEmpty),
         ctx.manufacturing.completionDate,
         task,
-        names.getOrElse(task.taskId, Formats.shortId(task.taskId)),
+        lk.catalogNames.getOrElse(task.taskId, Formats.shortId(task.taskId)),
         ctx.manufacturing.quantity,
         shortages.get((ctx.order.id, ctx.manufacturing.id)).map(MaterialShortages.sliceTitle),
       )
@@ -206,36 +112,41 @@ object PlanningPage:
         tpe := "button",
         cls := s"$btnSmall $extraCls",
         "Riattiva",
-        onClick.compose(_.sample(taskContextLookup)) --> { case (_, customers, names, shortages) =>
-          openTask(TaskTarget.Reactivate(taskContext(ManufacturingContext(row.order, row.manufacturing), row.task, customers, names, shortages)))
+        onClick.compose(_.sample(lookups, shortagesBySlice)) --> { (lk, shortages) =>
+          openTask(TaskTarget.Reactivate(taskContext(ManufacturingContext(row.order, row.manufacturing), row.task, lk, shortages)))
         },
       )
-    val catalogData = loadable(AppBus.manufacturingsTicks)(() => ApiClient.listManufacturingCatalog())
-    val catalogList: Signal[List[ManufacturingCatalogResponse]] = catalogData.map {
-      case Some(Right(list)) => list
-      case _ => Nil
-    }
+
+    // ---- The plan --------------------------------------------------------------------------------
+    // The day columns of the latest loaded plan (none while loading or after a failure), and the weeks they fall in: weeks come from the whole plan,
+    // so filtering never removes a week from the navigation.
+    val planDays: Signal[List[(String, List[ScheduledTaskSliceDto])]] =
+      planningData.loadedOr(List.empty[(String, List[ScheduledTaskSliceDto])])(PlanningBoard.dayColumns).distinct
+    val planSize: Signal[Int] = planDays.map(_.map(_._2.size).sum).distinct
+    val weeks: Signal[List[String]] = planDays.map(days => PlanningBoard.weeksOf(days.map(_._1))).distinct
 
     // ---- Board filters ---------------------------------------------------------------------------
     val boardFilter = Var(PlanningFilter.empty)
-    // Resolves what a slice is filtered on: its employee, its catalog task, its manufacturing template code and the texts the search box matches.
-    val sliceKeys: Signal[ScheduledTaskSliceDto => PlanningFilter.Keys] =
-      Signal.combine(scheduledTaskById, manufacturingContexts, orderCustomerNames, scheduledTaskNames, employeeNames).map {
-        (byId, contexts, customers, taskNames, employees) => slice =>
-          val context = contexts.get(slice.manufacturingId)
-          PlanningFilter.Keys(
-            slice.candidateEmployee.employeeId.toString,
-            byId.get(slice.taskId).map(_.taskId.toString).getOrElse(""),
-            context.fold("")(_.manufacturing.code),
-            context.toList.flatMap(ctx => ctx.order.number :: ctx.manufacturing.code :: ctx.manufacturing.description.toList) ++
-              customers.get(slice.orderId) ++ taskNames.get(slice.taskId) ++ employees.get(slice.candidateEmployee.employeeId),
-          )
-      }
+    // Every slice with what it is filtered on (see [[PlanningLookups.keysOf]]), computed when the plan or the lookups change, not on every keystroke.
+    val keyedDays: Signal[List[(String, List[(ScheduledTaskSliceDto, PlanningFilter.Keys)])]] =
+      planDays.combineWith(lookups).map((days, lk) => days.map((day, slices) => day -> slices.map(slice => slice -> lk.keysOf(slice))))
+    val planKeys: Signal[List[PlanningFilter.Keys]] = keyedDays.map(_.flatMap(_._2.map(_._2)))
+    val filteredByDate: Signal[Map[String, List[ScheduledTaskSliceDto]]] =
+      keyedDays
+        .combineWith(boardFilter.signal)
+        .map { (days, filter) =>
+          val matches = filter.matcher
+          days.map((day, keyed) => day -> keyed.collect { case (slice, keys) if matches(keys) => slice }).toMap
+        }
+        .distinct
+    val matching: Signal[Int] = filteredByDate.map(_.values.map(_.size).sum)
     val catalogTaskLabels: Signal[Map[String, String]] = catalogNames.map(_.map((id, name) => id.toString -> name))
     val employeeLabels: Signal[Map[String, String]] = employeeNames.map(_.map((id, name) => id.toString -> name))
-    val manufacturingLabels: Signal[Map[String, String]] = catalogList.map(_.map(entry => entry.code -> s"${entry.code} · ${entry.name}").toMap)
+    val manufacturingLabels: Signal[Map[String, String]] =
+      catalogData.loadedOr(Map.empty[String, String])(_.map(entry => entry.code -> s"${entry.code} · ${entry.name}").toMap)
 
     // ---- Board -----------------------------------------------------------------------------------
+
     /** The "material to order" cart icon of a slice short of material, `label` naming the materials and what is missing. */
     def cartIcon(label: String): HtmlElement =
       span(
@@ -259,33 +170,29 @@ object PlanningPage:
       )
 
     def sliceCard(slice: ScheduledTaskSliceDto): HtmlElement =
+      val context: Signal[Option[ManufacturingContext]] = lookups.map(_.contexts.get(slice.manufacturingId))
       // Urgency (card colour + badge) derived from the slice day vs its manufacturing deadline.
       val urgency: Signal[Urgency] =
-        manufacturingDeadlines.map(deadlines =>
-          urgencyFor(deadlines.get(slice.manufacturingId).flatMap(deadline => Formats.daysUntil(slice.day, deadline))),
-        )
+        context.map(ctx => urgencyFor(ctx.flatMap(c => Formats.daysUntil(slice.day, c.manufacturing.completionDate))))
       // The task's overall progress: (completed, expected) hours.
       val progress: Signal[Option[(Int, Int)]] =
-        scheduledTaskById.map(_.get(slice.taskId).map(task => (task.completedMinutes.getOrElse(0), task.expectedMinutes)))
-      val manufacturingCode: Signal[String] =
-        manufacturingCodes.map(_.getOrElse(slice.manufacturingId, Formats.shortId(slice.manufacturingId)))
+        lookups.map(_.tasks.get(slice.taskId).map(task => (task.completedMinutes.getOrElse(0), task.expectedMinutes)))
+      val manufacturingCode: Signal[String] = context.map(_.fold(Formats.shortId(slice.manufacturingId))(_.manufacturing.code))
       val manufacturingDescription: Signal[Option[String]] =
-        manufacturingContexts.map(_.get(slice.manufacturingId).flatMap(_.manufacturing.description).map(_.trim.nn).filter(_.nonEmpty))
-      val taskName: Signal[String] = scheduledTaskNames.map(_.getOrElse(slice.taskId, Formats.shortId(slice.taskId)))
-      val customerName: Signal[Option[String]] = orderCustomerNames.map(_.get(slice.orderId))
+        context.map(_.flatMap(_.manufacturing.description).map(_.trim.nn).filter(_.nonEmpty))
+      val taskName: Signal[String] = lookups.map(_.taskNames.getOrElse(slice.taskId, Formats.shortId(slice.taskId)))
+      val customerName: Signal[Option[String]] = lookups.map(_.customerNames.get(slice.orderId))
       val employeeName: Signal[String] =
-        employeeNames.map(_.getOrElse(slice.candidateEmployee.employeeId, Formats.shortId(slice.candidateEmployee.employeeId)))
-      val deadlineHint: Signal[String] = manufacturingDeadlines.map(
-        _.get(slice.manufacturingId).fold("Consegna lavorazione non disponibile")(d => s"Consegna lavorazione: ${Formats.date(d)}"),
+        lookups.map(_.employeeNames.getOrElse(slice.candidateEmployee.employeeId, Formats.shortId(slice.candidateEmployee.employeeId)))
+      val deadlineHint: Signal[String] = context.map(
+        _.fold("Consegna lavorazione non disponibile")(c => s"Consegna lavorazione: ${Formats.date(c.manufacturing.completionDate)}"),
       )
       val shortages: Signal[Option[List[MaterialShortages.SliceShortage]]] = shortagesBySlice.map(_.get((slice.orderId, slice.manufacturingId)))
-      val openSlice = Observer[
-        (Map[UUID, ManufacturingContext], Map[UUID, String], Map[UUID, String], Map[(UUID, UUID), List[MaterialShortages.SliceShortage]]),
-      ] { case (contexts, customers, names, missing) =>
+      val openSlice = Observer[(PlanningLookups, Map[(UUID, UUID), List[MaterialShortages.SliceShortage]])] { (lk, missing) =>
         for
-          ctx <- contexts.get(slice.manufacturingId)
+          ctx <- lk.contexts.get(slice.manufacturingId)
           task <- ctx.manufacturing.tasks.find(_.id == slice.taskId)
-        do openTask(TaskTarget.Progress(taskContext(ctx, task, customers, names, missing), ctx.manufacturing.preferredEmployeeId, slice.day))
+        do openTask(TaskTarget.Progress(taskContext(ctx, task, lk, missing), ctx.manufacturing.preferredEmployeeId, slice.day))
       }
       // Only an Operator can update a task: for a Viewer the card is plain content (UI gating is cosmetic, the server enforces it). The whole
       // card opens the task page on a click; for the keyboard and screen readers the button is the task row below (a card with role "button"
@@ -296,7 +203,7 @@ object PlanningPage:
         else
           List(
             cls := "cursor-pointer transition hover:shadow-md hover:ring-1 hover:ring-slate-300",
-            onClick.compose(_.sample(taskContextLookup)) --> openSlice,
+            onClick.compose(_.sample(lookups, shortagesBySlice)) --> openSlice,
           )
       val taskRowContent: Modifier[HtmlElement] = List(
         cls := "mt-2 flex w-full items-center justify-between gap-2 rounded-md bg-white/70 px-2 py-1 text-left text-xs",
@@ -333,7 +240,7 @@ object PlanningPage:
           cls := "flex items-center justify-between gap-2",
           span(
             cls := "truncate text-[11px] font-medium uppercase tracking-wide text-slate-500",
-            child.text <-- orderNames.map(names => s"Ordine ${names.getOrElse(slice.orderId, Formats.shortId(slice.orderId))}"),
+            child.text <-- lookups.map(lk => s"Ordine ${lk.orderNumber(slice.orderId)}"),
           ),
           span(
             cls := "flex shrink-0 items-center gap-1",
@@ -356,10 +263,10 @@ object PlanningPage:
           cls := "hover:underline focus:outline-none focus-visible:ring-2 focus-visible:ring-slate-500",
           title <-- manufacturingCode.map(code => s"Apri la lavorazione $code"),
           child.text <-- manufacturingCode,
-          onClick.stopPropagation.compose(_.sample(manufacturingContexts, orderCustomerNames)) --> { (contexts, customers) =>
-            contexts.get(slice.manufacturingId).foreach { ctx =>
+          onClick.stopPropagation.compose(_.sample(lookups)) --> { lk =>
+            lk.contexts.get(slice.manufacturingId).foreach { ctx =>
               openManufacturing(
-                ManufacturingTarget(ctx.order.id, ctx.manufacturing.id, ctx.order.number, ctx.manufacturing.code, customers.get(ctx.order.id)),
+                ManufacturingTarget(ctx.order.id, ctx.manufacturing.id, ctx.order.number, ctx.manufacturing.code, lk.customerNames.get(ctx.order.id)),
               )
             }
           },
@@ -387,8 +294,9 @@ object PlanningPage:
       )
     end sliceCard
 
-    // A company closure day is dimmed and labelled with its reason; the planner leaves it empty (the closure wins over any override).
-    def dayColumn(day: String, slices: List[ScheduledTaskSliceDto]): HtmlElement =
+    // A company closure day is dimmed and labelled with its reason; the planner leaves it empty (the closure wins over any override). The cards are
+    // keyed by slice, so a refresh or a filter keeps the cards still shown and only adds or removes the others.
+    def dayColumn(day: String, slices: Signal[List[ScheduledTaskSliceDto]]): HtmlElement =
       val closure: Signal[Option[ClosureResponse]] = closuresList.map(CompanyCalendarView.closureOn(day, _)).distinct
       div(
         cls := "min-w-0 rounded-md",
@@ -396,22 +304,28 @@ object PlanningPage:
         div(
           cls := "mb-2 flex items-baseline justify-between border-b border-slate-200 pb-1",
           span(cls := "text-sm font-semibold text-slate-700", Formats.date(day)),
-          if slices.nonEmpty then span(cls := "text-xs text-slate-400", s"${slices.size}") else emptyNode,
+          child.maybe <-- slices.map(_.size).distinct.map(count => Option.when(count > 0)(span(cls := "text-xs text-slate-400", s"$count"))),
         ),
         child.maybe <-- closure.map(
           _.map(c => div(cls := "px-1 py-2 text-center", badge(s"Chiusura aziendale · ${c.reason}", "bg-slate-200 text-slate-600 border-slate-300"))),
         ),
-        if slices.isEmpty then
-          div(child.maybe <-- closure.map(c => Option.when(c.isEmpty)(div(cls := "py-4 text-center text-xs text-slate-300", "—"))))
-        else div(cls := "space-y-2", slices.map(sliceCard)),
+        div(
+          cls := "space-y-2",
+          children <-- slices.map(PlanningBoard.withOccurrence).split(keyed => keyed)((keyed, _, _) => sliceCard(keyed._1)),
+        ),
+        child.maybe <-- slices
+          .map(_.isEmpty)
+          .distinct
+          .combineWith(closure)
+          .map((none, c) => Option.when(none && c.isEmpty)(div(cls := "py-4 text-center text-xs text-slate-300", "—"))),
       )
+    end dayColumn
 
     /**
      * Free-text search plus searchable employee / task / manufacturing selects over the values present in the plan, with a reset and a count of the
-     * matching slices.
+     * matching slices. Built once for the page: a refreshed plan updates its options and count, never the controls themselves.
      */
-    def filterBar(slices: List[ScheduledTaskSliceDto], matching: Signal[Int]): HtmlElement =
-      val planKeys: Signal[List[PlanningFilter.Keys]] = sliceKeys.map(slices.map)
+    def filterBar(): HtmlElement =
       def filterSelect(
           labelText: String,
           anyLabel: String,
@@ -466,7 +380,7 @@ object PlanningPage:
               span(
                 cls := "text-xs tabular-nums text-slate-500",
                 aria.live := "polite",
-                child.text <-- matching.map(n => s"$n di ${slices.size} task pianificati"),
+                child.text <-- matching.combineWith(planSize).map((n, total) => s"$n di $total task pianificati"),
               ),
               button(tpe := "button", cls := btnGhost, "Azzera filtri", onClick --> (_ => boardFilter.set(PlanningFilter.empty))),
             )
@@ -474,221 +388,84 @@ object PlanningPage:
       )
     end filterBar
 
-    def board(state: PlanningStateDto): HtmlElement =
-      val days = slicesByDay(state)
-      if days.isEmpty then
-        emptyState("Nessun task pianificato. La pianificazione si ricalcola automaticamente quando ordini, task o forza lavoro cambiano.")
-      else
-        // Normalize each day to a YYYY-MM-DD key so that weekKey and weekDays align regardless of the
-        // timezone or time component in the backend-produced datetime strings.
-        val byDate: List[(String, List[ScheduledTaskSliceDto])] = days.map { case (day, slices) => Formats.dateKey(day) -> slices }
-        // Weeks come from the whole plan, so filtering never removes a week from the navigation.
-        val weeks: List[String] = byDate.map { case (dk, _) => Formats.weekKey(dk) }.distinct.sorted
-        val filteredByDate: Signal[Map[String, List[ScheduledTaskSliceDto]]] =
-          boardFilter.signal
-            .combineWith(sliceKeys)
-            .map { (filter, keysOf) =>
-              byDate.map { case (dk, slices) => dk -> slices.filter(slice => filter.matches(keysOf(slice))) }.toMap
-            }
-            .distinct
-        val matching: Signal[Int] = filteredByDate.map(_.values.map(_.size).sum)
+    // The week shown: the one picked, clamped into the weeks of the plan.
+    val shownIndex: Signal[Int] = weekIndex.signal.combineWith(weeks.map(_.size)).map((i, total) => math.max(0, math.min(i, total - 1))).distinct
+    val shownWeek: Signal[Option[String]] = weeks.combineWith(shownIndex).map((all, i) => all.lift(i)).distinct
 
-        def renderWeekGrid(wk: String, slicesByDate: Map[String, List[ScheduledTaskSliceDto]]): HtmlElement =
-          div(
-            cls := "grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-4",
-            Formats.weekDays(wk).map(dk => dayColumn(dk, slicesByDate.getOrElse(dk, Nil))),
-          )
-
-        val noMatch: HtmlElement = div(
-          cls := "space-y-2",
-          emptyState("Nessun task pianificato corrisponde ai filtri o alla ricerca."),
-          div(
-            cls := "text-center",
-            button(tpe := "button", cls := btnGhost, "Azzera filtri", onClick --> (_ => boardFilter.set(PlanningFilter.empty))),
-          ),
-        )
-
-        div(
-          filterBar(byDate.flatMap(_._2), matching),
-          child <-- matching.map(_ == 0).distinct.map { empty =>
-            if empty then noMatch else weekNavigation(weeks, filteredByDate, renderWeekGrid)
-          },
-        )
-      end if
-    end board
-
-    def weekNavigation(
-        weeks: List[String],
-        filteredByDate: Signal[Map[String, List[ScheduledTaskSliceDto]]],
-        renderWeekGrid: (String, Map[String, List[ScheduledTaskSliceDto]]) => HtmlElement,
-    ): HtmlElement =
-      if weeks.size <= 1 then div(child <-- filteredByDate.map(renderWeekGrid(weeks.head, _)))
-      else
-        val totalWeeks = weeks.size
-        val clampedIdx: Signal[Int] = weekIndex.signal.map(i => math.min(i, totalWeeks - 1))
-        val weekRangeLabel: Signal[String] = clampedIdx.map { i =>
-          val wd = Formats.weekDays(weeks(i))
-          s"${Formats.date(wd.head)} – ${Formats.date(wd.last)}"
-        }
-        div(
-          cls := "space-y-3",
-          div(
-            cls := "flex items-center justify-between gap-4",
-            button(
-              tpe := "button",
-              cls := s"$btnSmall disabled:opacity-40 disabled:cursor-not-allowed",
-              "← Settimana prec.",
-              disabled <-- clampedIdx.map(_ <= 0),
-              onClick --> (_ => weekIndex.update(i => math.max(0, i - 1))),
-            ),
-            div(
-              cls := "flex flex-col items-center gap-0.5",
-              span(cls := "text-sm font-semibold text-slate-700", child.text <-- weekRangeLabel),
-              span(
-                cls := "text-xs text-slate-400",
-                child.text <-- clampedIdx.map(i => s"Settimana ${i + 1} di $totalWeeks"),
-              ),
-            ),
-            button(
-              tpe := "button",
-              cls := s"$btnSmall disabled:opacity-40 disabled:cursor-not-allowed",
-              "Settimana succ. →",
-              disabled <-- clampedIdx.map(_ >= totalWeeks - 1),
-              onClick --> (_ => weekIndex.update(i => math.min(totalWeeks - 1, i + 1))),
-            ),
-          ),
-          child <-- clampedIdx.combineWith(filteredByDate).map((i, slicesByDate) => renderWeekGrid(weeks(i), slicesByDate)),
-        )
-      end if
-    end weekNavigation
-
-    // ---- Completed tasks -------------------------------------------------------------------------
-    def completedRow(row: CompletedRow): HtmlElement =
-      tr(
-        cls := "border-b border-slate-100 last:border-0",
-        td(
-          cls := "px-4 py-2 font-medium text-slate-800",
-          child.text <-- catalogNames.map(_.getOrElse(row.task.taskId, Formats.shortId(row.task.taskId))),
-        ),
-        td(cls := "px-4 py-2 text-slate-600", row.order.number),
-        td(cls := "px-4 py-2 text-slate-500", row.manufacturing.code),
-        td(
-          cls := "px-4 py-2 tabular-nums text-slate-600",
-          s"${Formats.duration(row.task.completedMinutes.getOrElse(0))}/${Formats.duration(row.task.expectedMinutes)}h",
-        ),
-        td(cls := "px-4 py-2 text-slate-500", row.task.completionDate.map(Formats.date).getOrElse("—")),
-        td(
-          cls := "px-4 py-2 text-right",
-          if !AuthService.currentHasRole(Role.Operator) then emptyNode
-          else if OrderStatus.isEditable(row.order.status) then reactivateButton(row, "")
-          else span(cls := "text-xs text-slate-400", "ordine non modificabile"),
-        ),
-      )
-
-    def completedCard(row: CompletedRow): HtmlElement =
+    /** The day columns (Monday to Friday) of the shown week, each one kept while the week stays the same. */
+    def weekGrid(): HtmlElement =
       div(
-        cls := "border-b border-slate-100 last:border-0 px-4 py-3 space-y-1.5",
-        div(
-          cls := "text-sm font-medium text-slate-800",
-          child.text <-- catalogNames.map(_.getOrElse(row.task.taskId, Formats.shortId(row.task.taskId))),
-        ),
-        div(
-          cls := "flex flex-wrap gap-x-4 gap-y-0.5 text-xs",
-          span(span(cls := "text-slate-400", "Ordine "), span(cls := "text-slate-600", row.order.number)),
-          span(span(cls := "text-slate-400", "Lavorazione "), span(cls := "text-slate-600", row.manufacturing.code)),
-        ),
-        div(
-          cls := "flex flex-wrap gap-x-4 gap-y-0.5 text-xs",
-          span(
-            span(cls := "text-slate-400", "Ore "),
-            span(
-              cls := "tabular-nums text-slate-600",
-              s"${Formats.duration(row.task.completedMinutes.getOrElse(0))}/${Formats.duration(row.task.expectedMinutes)}h",
-            ),
-          ),
-          span(
-            span(cls := "text-slate-400", "Completato "),
-            span(cls := "text-slate-600", row.task.completionDate.map(Formats.date).getOrElse("—")),
-          ),
-        ),
-        if !AuthService.currentHasRole(Role.Operator) then emptyNode
-        else if OrderStatus.isEditable(row.order.status) then reactivateButton(row, "min-h-10") // the card only shows below `sm`: touch target
-        else span(cls := "text-xs text-slate-400", "ordine non modificabile"),
+        cls := "grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-4",
+        children <-- shownWeek
+          .map(_.fold(List.empty[String])(Formats.weekDays))
+          .split(day => day)((day, _, _) => dayColumn(day, filteredByDate.map(_.getOrElse(day, Nil)).distinct)),
       )
 
-    val completedQuery = Var("")
-    val completedPager = Pagination(Paging.defaultPageSize)
-    val completedSearchFields: Signal[CompletedRow => List[String]] =
-      catalogNames.map(names => row => row.order.number :: row.manufacturing.code :: names.get(row.task.taskId).toList)
-    val completedSort = TableSort[CompletedRow](
-      catalogNames.map { names =>
-        Map(
-          "task" -> Column.optionalText(row => names.get(row.task.taskId)),
-          "order" -> Column.text(_.order.number),
-          "manufacturing" -> Column.text(_.manufacturing.code),
-          "hours" -> Column.by(_.task.completedMinutes.getOrElse(0)),
-          "completed" -> Column.optionalText(_.task.completionDate),
-        )
-      },
-      completedPager,
-    )
-
-    def completedSection(orders: List[OrderResponse]): HtmlElement =
-      val all = completedRows(orders)
-      card(
-        div(
-          cls := "flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 px-4 py-3",
-          div(
-            div(cls := "text-sm font-semibold text-slate-800", s"Task completati (${all.size})"),
-            div(cls := "text-xs text-slate-400", "Un task completato per errore può essere riattivato: torna tra i task pianificati."),
-          ),
-          Option.when(all.nonEmpty)(
-            div(cls := "w-full sm:w-72", searchBox(completedQuery, "Cerca per task, ordine, lavorazione…", completedPager)),
-          ),
-          Option.when(all.nonEmpty)(
+    /** The week grid, with the navigation between the weeks when the plan spans more than one. */
+    def weekNavigation(): HtmlElement =
+      val totalWeeks = weeks.map(_.size).distinct
+      val weekRangeLabel: Signal[String] = shownWeek.map(_.fold("") { week =>
+        val wd = Formats.weekDays(week)
+        s"${Formats.date(wd.head)} – ${Formats.date(wd.last)}"
+      })
+      div(
+        cls := "space-y-3",
+        child.maybe <-- totalWeeks.map(_ > 1).distinct.map { several =>
+          Option.when(several)(
             div(
-              cls := "w-full sm:hidden",
-              completedSort.picker(
-                List("task" -> "Task", "order" -> "Ordine", "manufacturing" -> "Lavorazione", "hours" -> "Ore", "completed" -> "Completato il"),
+              cls := "flex items-center justify-between gap-4",
+              button(
+                tpe := "button",
+                cls := s"$btnSmall disabled:opacity-40 disabled:cursor-not-allowed",
+                "← Settimana prec.",
+                disabled <-- shownIndex.map(_ <= 0),
+                onClick --> (_ => weekIndex.update(i => math.max(0, i - 1))),
               ),
-            ),
-          ),
-        ),
-        if all.isEmpty then div(cls := "p-4", emptyState("Nessun task completato."))
-        else
-          searchedPages(
-            completedSort.sorted(all),
-            completedQuery.signal,
-            completedSearchFields,
-            completedPager,
-            "Nessun task completato corrisponde alla ricerca.",
-          ) { rows =>
-            div(
-              // Mobile: card per ogni riga
-              div(cls := "sm:hidden", rows.map(completedCard)),
-              // Desktop: tabella
               div(
-                cls := "hidden sm:block overflow-x-auto",
-                table(
-                  cls := "w-full text-sm",
-                  thead(
-                    cls := "border-b border-slate-200 bg-slate-50 text-left text-xs uppercase tracking-wide text-slate-500",
-                    tr(
-                      completedSort.header("task", "Task", "px-4 py-2"),
-                      completedSort.header("order", "Ordine", "px-4 py-2"),
-                      completedSort.header("manufacturing", "Lavorazione", "px-4 py-2"),
-                      completedSort.header("hours", "Ore", "px-4 py-2"),
-                      completedSort.header("completed", "Completato il", "px-4 py-2"),
-                      th(cls := "px-4 py-2"),
-                    ),
-                  ),
-                  tbody(rows.map(completedRow)),
+                cls := "flex flex-col items-center gap-0.5",
+                span(cls := "text-sm font-semibold text-slate-700", child.text <-- weekRangeLabel),
+                span(
+                  cls := "text-xs text-slate-400",
+                  child.text <-- shownIndex.combineWith(totalWeeks).map((i, total) => s"Settimana ${i + 1} di $total"),
                 ),
               ),
-            )
-          },
+              button(
+                tpe := "button",
+                cls := s"$btnSmall disabled:opacity-40 disabled:cursor-not-allowed",
+                "Settimana succ. →",
+                disabled <-- shownIndex.combineWith(totalWeeks).map((i, total) => i >= total - 1),
+                onClick.compose(_.sample(totalWeeks)) --> (total => weekIndex.update(i => math.min(total - 1, i + 1))),
+              ),
+            ),
+          )
+        },
+        weekGrid(),
       )
-    end completedSection
+    end weekNavigation
+
+    def noMatch(): HtmlElement =
+      div(
+        cls := "space-y-2",
+        emptyState("Nessun task pianificato corrisponde ai filtri o alla ricerca."),
+        div(
+          cls := "text-center",
+          button(tpe := "button", cls := btnGhost, "Azzera filtri", onClick --> (_ => boardFilter.set(PlanningFilter.empty))),
+        ),
+      )
+
+    /** The board of the loaded plan: the filters, then the week grid (or why nothing is shown). */
+    def boardView(): HtmlElement =
+      div(
+        child <-- planDays.map(_.isEmpty).distinct.map { none =>
+          if none then
+            emptyState("Nessun task pianificato. La pianificazione si ricalcola automaticamente quando ordini, task o forza lavoro cambiano.")
+          else
+            div(
+              filterBar(),
+              child <-- matching.map(_ == 0).distinct.map(empty => if empty then noMatch() else weekNavigation()),
+            )
+        },
+      )
 
     // ---- Diagnostics -----------------------------------------------------------------------------
     def delayMetric(label: String, value: String): HtmlElement =
@@ -708,15 +485,14 @@ object PlanningPage:
         span(cls := "tabular-nums font-semibold text-slate-900", Formats.date(toIso)),
       )
 
-    // Delays of the current plan, grouped by order (see [[PlanningDelays]]); outside `renderResult`, so the search keeps its focus across reloads.
+    // Delays of the current plan, grouped by order (see [[PlanningDelays]]); outside the plan's reloads, so the search keeps its focus across them.
     val delayGroups: Signal[List[PlanningDelays.DelayGroup]] =
-      planningData.map {
-        case Some(Right(state)) =>
+      planningData
+        .loadedOr((List.empty[DelayedOrderDto], List.empty[DelayedManufacturingDto])) { state =>
           val (orderDelays, manufacturingDelays, _, _) = diagnostics(state)
           (orderDelays, manufacturingDelays)
-        case _ => (Nil, Nil)
-      }
-        .combineWith(ordersById)
+        }
+        .combineWith(lookups.map(_.orders).distinct)
         .map((orderDelays, manufacturingDelays, orders) => PlanningDelays.groups(orderDelays, manufacturingDelays, orders))
         .distinct
     val delayQuery = Var("")
@@ -839,7 +615,7 @@ object PlanningPage:
         },
       )
 
-    def panel(title: String, items: List[String], tone: String): com.raquo.laminar.nodes.ChildNode.Base =
+    def panel(title: String, items: List[String], tone: String): ChildNode.Base =
       if items.isEmpty then emptyNode
       else
         card(
@@ -855,295 +631,37 @@ object PlanningPage:
         cls := "grid gap-3 md:grid-cols-2",
         panel("Task non pianificabili", unplannedItems, "text-rose-600"),
         panel("Avvisi", warnings.map(_.message), "text-slate-500"),
-        child <-- requirementsData.map {
-          case Some(Right(response)) =>
-            panel(
-              "Materiali da ordinare",
-              MaterialShortages.toOrder(response).map(MaterialShortages.toOrderText) ++ MaterialShortages.unknownTexts(response),
-              "text-amber-700",
-            )
-          case _ => emptyNode
+        child <-- requirementsData.loadedOr[ChildNode.Base](emptyNode) { response =>
+          panel(
+            "Materiali da ordinare",
+            MaterialShortages.toOrder(response).map(MaterialShortages.toOrderText) ++ MaterialShortages.unknownTexts(response),
+            "text-amber-700",
+          )
         },
       )
 
-    // ---- Order simulator ---------------------------------------------------------------------------
-    // Estimates the first feasible completion date for a hypothetical order (by total hours or by catalog
-    // manufacturings) without persisting anything: existing commitments keep their capacity.
-    val simOpen = Var(false)
-    val simMode = Var("hours")
-    val simHours = Var("")
-    // Ordered selection of catalog manufacturing ids; the same template may appear multiple times.
-    val simSelected = Var(List.empty[UUID])
-    val simRunning = Var(false)
-    val simResult = Var(Option.empty[ApiClient.Result[OrderSimulationResponse]])
-    // Selection grouped per template with its occurrence count, for the selected-items list.
-    val simRows: Signal[List[(ManufacturingCatalogResponse, Int)]] =
-      catalogList.combineWith(simSelected.signal).map { case (catalog, selected) =>
-        val byId = catalog.map(entry => entry.id -> entry).toMap
-        selected.groupBy(identity).toList.flatMap { case (id, occurrences) => byId.get(id).map(_ -> occurrences.size) }.sortBy(_._1.name)
-      }
-    // Client-side preview of the selected templates' default hours (the backend recomputes them authoritatively).
-    val simSelectedMinutes: Signal[Int] = simRows.map(_.map((entry, count) => entry.totalRequiredMinutes * count).sum)
+    // ---- Plan section ------------------------------------------------------------------------------
+    // Loading, failed or loaded: the loaded plan stays mounted across its refreshes (the poll, the settle ticks), which update it in place.
+    val planStatus: Signal[Option[Either[ApiError, Unit]]] = planningData.map(_.map(_.map(_ => ()))).distinct
+    val planState: Signal[Option[PlanningStateDto]] = planningData.map(_.flatMap(_.toOption))
 
-    def simAdd(id: UUID): Unit =
-      simSelected.update(_ :+ id)
-      simResult.set(None)
-
-    /** Removes one occurrence of the template from the selection. */
-    def simRemoveOne(id: UUID): Unit =
-      simSelected.update { selected =>
-        val index = selected.indexOf(id)
-        if index < 0 then selected else selected.patch(index, Nil, 1)
-      }
-      simResult.set(None)
-
-    /** Removes every occurrence of the template from the selection. */
-    def simRemoveAll(id: UUID): Unit =
-      simSelected.update(_.filterNot(_.equals(id)))
-      simResult.set(None)
-
-    def runSimulation(): Unit =
-      def invalid(message: String): Unit = simResult.set(Some(Left(ApiError("invalid", message, Nil))))
-      val request = simMode.now() match
-        case "hours" =>
-          Formats.parseDuration(simHours.now()) match
-            case Some(minutes) if minutes >= 1 => Some(OrderSimulationRequest(Some(minutes), None))
-            case _ =>
-              invalid("Inserisci una durata valida nel formato h:mm (es. 40:00).")
-              None
-        case _ =>
-          val ids = simSelected.now().toList
-          if ids.isEmpty then
-            invalid("Seleziona almeno una lavorazione.")
-            None
-          else Some(OrderSimulationRequest(None, Some(ids)))
-      request.foreach { req =>
-        simRunning.set(true)
-        simResult.set(None)
-        ApiClient.simulateOrder(req).foreach { result =>
-          simRunning.set(false)
-          simResult.set(Some(result))
-        }
-      }
-    end runSimulation
-
-    def simModeButton(mode: String, labelText: String): HtmlElement =
-      button(
-        tpe := "button",
-        cls := "rounded-md px-3 py-1.5 text-sm font-medium transition",
-        cls <-- simMode.signal.map(current =>
-          if current == mode then "bg-slate-900 text-white" else "border border-slate-300 text-slate-600 hover:bg-slate-100",
-        ),
-        labelText,
-        onClick --> { _ =>
-          simMode.set(mode)
-          simResult.set(None)
-        },
-      )
-
-    /**
-     * Search box over the manufacturing catalog: typing filters by code, name or description (term by term, see [[SearchTerms]]), clicking a match
-     * appends one occurrence to the selection. The dropdown stays open after an add (the click keeps the input focused), so the same template can be
-     * added multiple times in a row.
-     */
-    def simCatalogPicker(catalog: List[ManufacturingCatalogResponse]): HtmlElement =
-      val maxResults = 8
-      val query = Var("")
-      val open = Var(false)
-      val filtered: Signal[(List[ManufacturingCatalogResponse], Int)] = query.signal.map { typed =>
-        val matches = catalog.filter(entry => SearchTerms.matchesAny(typed, List(entry.code, entry.name) ++ entry.description.toList))
-        (matches.take(maxResults), (matches.size - maxResults).max(0))
-      }
+    def loadedPlan(): HtmlElement =
       div(
-        cls := "relative max-w-md",
-        input(
-          typ := "text",
-          cls := "w-full rounded-md border border-slate-300 px-2.5 py-1.5 text-sm text-slate-800 focus:border-slate-500 focus:outline-none focus:ring-1 focus:ring-slate-500",
-          placeholder := "Cerca una lavorazione per nome o codice…",
-          controlled(value <-- query.signal, onInput.mapToValue --> { text => query.set(text); open.set(true) }),
-          onFocus --> { _ => open.set(true) },
-          // Adds happen on the options' mousedown, which fires before this blur.
-          onBlur --> { _ => open.set(false) },
-          onKeyDown.filter(_.key == "Escape") --> { _ => open.set(false) },
+        cls := "space-y-4",
+        child <-- planState.map(
+          _.fold[ChildNode.Base](emptyNode)(state => panel("Errori di dominio", state.errors.map(e => e.message), "text-rose-600")),
         ),
-        child <-- open.signal.combineWith(filtered).map { case (isOpen, options, hiddenCount) =>
-          if !isOpen then emptyNode
-          else
-            div(
-              cls := "absolute z-30 mt-1 max-h-56 w-full overflow-y-auto rounded-md border border-slate-200 bg-white shadow-lg",
-              if options.isEmpty then div(cls := "px-2.5 py-2 text-sm text-slate-400", "Nessun risultato")
-              else
-                options.map { entry =>
-                  div(
-                    cls := "flex cursor-pointer items-center justify-between gap-2 px-2.5 py-1.5 hover:bg-slate-100",
-                    div(
-                      cls := "min-w-0",
-                      div(cls := "truncate text-sm text-slate-700", entry.name),
-                      div(cls := "truncate text-xs text-slate-400", entry.code),
-                    ),
-                    span(cls := "shrink-0 text-xs tabular-nums text-slate-500", s"${Formats.duration(entry.totalRequiredMinutes)}h"),
-                    // `mousedown` (not `click`) so it wins over the input's blur; preventDefault keeps the input focused.
-                    onMouseDown.preventDefault --> { _ => simAdd(entry.id) },
-                  )
-                }
-              ,
-              if hiddenCount > 0 then
-                div(
-                  cls := "border-t border-slate-100 px-2.5 py-1.5 text-xs text-slate-400",
-                  s"… e altri $hiddenCount risultati — continua a digitare per affinare la ricerca",
-                )
-              else emptyNode,
-            )
-        },
-      )
-    end simCatalogPicker
-
-    /** One selected template with its occurrence count: − removes one occurrence, + adds one, ✕ removes them all. */
-    def simSelectedRow(entry: ManufacturingCatalogResponse, count: Int): HtmlElement =
-      div(
-        cls := "flex items-center justify-between gap-2 rounded-md border border-slate-200 bg-slate-50 px-2.5 py-1.5",
-        div(
-          cls := "min-w-0",
+        card(
           div(
-            cls := "flex items-baseline gap-1.5",
-            span(cls := "truncate text-sm font-medium text-slate-800", entry.name),
-            if count > 1 then span(cls := "shrink-0 rounded bg-slate-200 px-1.5 text-xs font-semibold tabular-nums text-slate-700", s"×$count")
-            else emptyNode,
-          ),
-          div(cls := "truncate text-xs text-slate-400", s"${entry.code} · ${Formats.duration(entry.totalRequiredMinutes)}h cad."),
-        ),
-        div(
-          cls := "flex shrink-0 items-center gap-1",
-          button(
-            tpe := "button",
-            cls := btnSmall,
-            aria.label := "Togli un'occorrenza",
-            title := "Togli un'occorrenza",
-            "−",
-            onClick --> (_ => simRemoveOne(entry.id)),
-          ),
-          button(
-            tpe := "button",
-            cls := btnSmall,
-            aria.label := "Aggiungi un'occorrenza",
-            title := "Aggiungi un'occorrenza",
-            "+",
-            onClick --> (_ => simAdd(entry.id)),
-          ),
-          button(
-            tpe := "button",
-            cls := btnDanger,
-            aria.label := "Rimuovi dalla simulazione",
-            title := "Rimuovi dalla simulazione",
-            "✕",
-            onClick --> (_ => simRemoveAll(entry.id)),
-          ),
-        ),
-      )
-
-    def simResultBanner(response: OrderSimulationResponse): HtmlElement =
-      if response.feasible then
-        div(
-          cls := "rounded-md border border-emerald-200 bg-emerald-50 p-3",
-          div(
-            cls := "flex flex-wrap items-baseline gap-x-2 gap-y-1",
-            span(cls := "text-sm font-semibold text-emerald-800", "Prima data utile:"),
-            span(
-              cls := "text-base font-bold tabular-nums text-emerald-900",
-              response.estimatedCompletionDate.map(Formats.date).getOrElse("—"),
+            cls := "border-b border-slate-100 px-4 py-3",
+            div(cls := "text-sm font-semibold text-slate-800", "Pianificazione attuale"),
+            roleGated(Role.Operator)(
+              div(cls := "text-xs text-slate-400", "Clicca un task per aggiornare ore svolte e ore totali, o per segnarlo completato."),
             ),
           ),
-          div(
-            cls := "mt-1 flex flex-wrap gap-x-4 gap-y-0.5 text-xs text-emerald-700",
-            response.startDate.map(start => span(s"Inizio lavori: ${Formats.date(start)}")).getOrElse(emptyNode),
-            span(s"Ore da pianificare: ${Formats.duration(response.totalMinutes)}h"),
-          ),
-          p(
-            cls := "mt-1.5 text-xs text-emerald-600",
-            "Stima calcolata con la capacità residua: gli ordini già pianificati mantengono le loro assegnazioni.",
-          ),
-        )
-      else
-        div(
-          cls := "rounded-md border border-rose-200 bg-rose-50 p-3",
-          div(cls := "text-sm font-semibold text-rose-800", "Non pianificabile con la forza lavoro attuale"),
-          if response.reasons.nonEmpty then ul(cls := "mt-1 list-disc pl-5 text-xs text-rose-700", response.reasons.map(reason => li(reason.message)))
-          else emptyNode,
-        )
-
-    val simulatorSection: HtmlElement =
-      card(
-        div(
-          cls := "flex cursor-pointer items-center justify-between px-4 py-3",
-          cls <-- simOpen.signal.map(open => if open then "border-b border-slate-100" else ""),
-          onClick --> (_ => simOpen.update(!_)),
-          div(
-            div(cls := "text-sm font-semibold text-slate-800", "Simulatore ordine"),
-            div(
-              cls := "text-xs text-slate-400",
-              "Stima la prima data utile di consegna per un nuovo ordine, senza modificare la pianificazione.",
-            ),
-          ),
-          span(cls := "text-slate-400", child.text <-- simOpen.signal.map(open => if open then "▲" else "▼")),
+          div(cls := "p-4", boardView()),
         ),
-        child <-- simOpen.signal.map { open =>
-          if !open then emptyNode
-          else
-            div(
-              cls := "space-y-3 p-4",
-              div(cls := "flex gap-2", simModeButton("hours", "Ore totali"), simModeButton("manufacturings", "Lavorazioni dal catalogo")),
-              child <-- simMode.signal.map {
-                case "hours" =>
-                  div(
-                    cls := "max-w-xs",
-                    field("Ore complessive stimate (h:mm)", textInput(simHours, "es. 40:00")),
-                  )
-                case _ =>
-                  div(
-                    child <-- catalogData.map {
-                      case None => spinner
-                      case Some(Left(err)) => errorBanner(err)
-                      case Some(Right(Nil)) => emptyState("Nessuna lavorazione a catalogo.")
-                      case Some(Right(catalog)) =>
-                        div(
-                          cls := "space-y-2",
-                          simCatalogPicker(catalog.sortBy(_.name)),
-                          child <-- simRows.map { rows =>
-                            if rows.isEmpty then
-                              div(cls := "text-xs text-slate-400", "Nessuna lavorazione selezionata: cerca e clicca per aggiungerla.")
-                            else
-                              div(
-                                cls := "grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3",
-                                rows.map((entry, count) => simSelectedRow(entry, count)),
-                              )
-                          },
-                          div(
-                            cls := "text-xs text-slate-500",
-                            child.text <-- simSelected.signal.combineWith(simSelectedMinutes).map { case (selected, minutes) =>
-                              if selected.isEmpty then ""
-                              else s"${selected.size} lavorazioni selezionate · ${Formats.duration(minutes)}h stimate da catalogo"
-                            },
-                          ),
-                        )
-                    },
-                  )
-              },
-              div(
-                button(
-                  tpe := "button",
-                  cls := btnPrimary,
-                  disabled <-- simRunning.signal,
-                  child.text <-- simRunning.signal.map(running => if running then "Simulazione…" else "Simula"),
-                  onClick --> (_ => runSimulation()),
-                ),
-              ),
-              child <-- simResult.signal.map {
-                case None => emptyNode
-                case Some(Left(err)) => errorBanner(err)
-                case Some(Right(response)) => simResultBanner(response)
-              },
-            )
-        },
+        child <-- planState.map(_.fold[ChildNode.Base](emptyNode)(diagnosticsSection)),
       )
 
     // Silent background poll: only planningData is refreshed (via pollTick, not AppBus.refresh),
@@ -1160,26 +678,16 @@ object PlanningPage:
         cls := "space-y-4",
         detailView.listMods,
         sectionTitle("Pianificazione dei lavori"),
-        simulatorSection,
+        PlanningSimulator(catalogData),
         delaysSection,
-        renderResult(planningData) { state =>
-          div(
-            cls := "space-y-4",
-            panel("Errori di dominio", state.errors.map(e => e.message), "text-rose-600"),
-            card(
-              div(
-                cls := "border-b border-slate-100 px-4 py-3",
-                div(cls := "text-sm font-semibold text-slate-800", "Pianificazione attuale"),
-                roleGated(Role.Operator)(
-                  div(cls := "text-xs text-slate-400", "Clicca un task per aggiornare ore svolte e ore totali, o per segnarlo completato."),
-                ),
-              ),
-              div(cls := "p-4", board(state)),
-            ),
-            diagnosticsSection(state),
-          )
-        },
-        child <-- ordersList.map(completedSection),
+        div(
+          child <-- planStatus.map {
+            case None => spinner
+            case Some(Left(err)) => errorBanner(err)
+            case Some(Right(_)) => loadedPlan()
+          },
+        ),
+        PlanningCompletedTasks(ordersList, catalogNames, reactivateButton),
       ),
       detailView.page {
         case Detail.Task(target) =>

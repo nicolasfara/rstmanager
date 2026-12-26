@@ -3,6 +3,7 @@ package io.gitbub.nicolasfara.rstmanager.ui
 import java.util.UUID
 
 import io.gitbub.nicolasfara.rstmanager.api.Dtos.{ CustomerRequest, CustomerResponse }
+import io.gitbub.nicolasfara.rstmanager.ui.FormText.optional
 import io.gitbub.nicolasfara.rstmanager.ui.FormValidation.{ messages, FieldIssue }
 
 /**
@@ -21,6 +22,12 @@ object CustomerForm:
   /** The Italian label of a stored customer type ("Privato"/"Azienda"); an unknown value is shown as is. */
   def typeLabel(customerType: String): String = typeOptions.collectFirst { case (`customerType`, label) => label }.getOrElse(customerType)
 
+  /** The city and country of a stored customer for the list ("Rimini, Italia"); `None` when both are missing. */
+  def locationLine(c: CustomerResponse): Option[String] = Some(List(c.city, c.country).flatten.mkString(", ")).filter(_.nonEmpty)
+
+  /** Where the customer's boat is moored for the list ("Rimini, posto B12"); empty when neither port nor berth is known. */
+  def mooring(c: CustomerResponse): String = List(c.port, c.boatBerth.map(b => s"posto $b")).flatten.mkString(", ")
+
   /** The fields that can carry a validation issue. */
   enum Field derives CanEqual:
     case Name, Surname, Email, Phone, PostalCode, FiscalCode, Pec
@@ -35,12 +42,23 @@ object CustomerForm:
     case Field.FiscalCode => "cust-fiscal-code"
     case Field.Pec => "cust-pec"
 
-  // Same shapes as the domain (`Email`, `PhoneNumber`, `PostalCode`, `FiscalCodeRule`, `VatNumberRule`).
+  // Same shapes as the domain (`Email`, `PhoneNumber`, `PostalCode`, `FiscalCodeRule`, `VatNumberRule`, `TaxCodeRule`). The digit positions of a
+  // fiscal code also accept the letters `LMNPQRSTUV` that replace them in the codes reassigned for homocody ("omocodia").
   private val emailPattern = "^[A-Za-z0-9+_.-]+@[A-Za-z0-9.-]+$".r
   private val phonePattern = "\\+?[0-9]{8,15}".r
   private val postalCodePattern = "[0-9]{5}".r
-  private val fiscalCodePattern = "[A-Z]{6}[0-9]{2}[A-Z][0-9]{2}[A-Z][0-9]{3}[A-Z]".r
+  private val fiscalCodePattern = "[A-Z]{6}[0-9LMNPQRSTUV]{2}[A-Z][0-9LMNPQRSTUV]{2}[A-Z][0-9LMNPQRSTUV]{3}[A-Z]".r
   private val vatNumberPattern = "[0-9]{11}".r
+  private val taxCodePattern = "[A-Z]{6}[0-9LMNPQRSTUV]{2}[A-Z][0-9LMNPQRSTUV]{2}[A-Z][0-9LMNPQRSTUV]{3}[A-Z]|[0-9]{11}".r
+
+  /** True for an Italian fiscal code in the shape the server accepts (`FiscalCodeRule`, omocodia included), compared upper case like the server. */
+  def isFiscalCode(raw: String): Boolean = fiscalCodePattern.matches(raw.toUpperCase.nn)
+
+  /**
+   * True for a fiscal identifier the server stores on a customer (`TaxCodeRule`): a fiscal code or an 11-digit VAT number. The form checks the shape
+   * of the customer's type ([[isFiscalCode]] for an individual, a VAT number for a company), which always satisfies this one.
+   */
+  def isTaxCode(raw: String): Boolean = taxCodePattern.matches(raw.toUpperCase.nn)
 
   /** The Italian VAT number check digit (Luhn-like), as verified by the server. */
   private def vatCheckDigitValid(vat: String): Boolean =
@@ -56,8 +74,6 @@ object CustomerForm:
       }
       .sum
     (10 - total % 10) % 10 == digits(10)
-
-  private def opt(value: String): Option[String] = Some(value.trim.nn).filter(_.nonEmpty)
 
   final case class State(
       editingId: Option[UUID],
@@ -93,28 +109,28 @@ object CustomerForm:
       CustomerRequest(
         name.trim.nn,
         surname.trim.nn,
-        opt(email),
-        opt(phone),
-        opt(street),
-        opt(city),
-        opt(postalCode),
-        opt(country),
-        opt(fiscalCode),
+        optional(email),
+        optional(phone),
+        optional(street),
+        optional(city),
+        optional(postalCode),
+        optional(country),
+        optional(fiscalCode),
         customerType,
-        opt(businessName),
-        opt(pec),
-        opt(notes),
-        opt(boatModel),
-        opt(boatName),
-        opt(boatBerth),
-        opt(port),
+        optional(businessName),
+        optional(pec),
+        optional(notes),
+        optional(boatModel),
+        optional(boatName),
+        optional(boatBerth),
+        optional(port),
       )
 
-    private def fiscalCodeIssue: Option[String] = opt(fiscalCode).flatMap { raw =>
+    private def fiscalCodeIssue: Option[String] = optional(fiscalCode).flatMap { raw =>
       if isCompany then
         if !vatNumberPattern.matches(raw) then Some("Partita IVA non valida (11 cifre)")
         else Option.unless(vatCheckDigitValid(raw))("Partita IVA non valida (cifra di controllo errata)")
-      else Option.unless(fiscalCodePattern.matches(raw.toUpperCase.nn))("Codice fiscale non valido (16 caratteri, es. RSSMRA80A01H501U)")
+      else Option.unless(isFiscalCode(raw))("Codice fiscale non valido (16 caratteri, es. RSSMRA80A01H501U)")
     }
 
     /** The issues in form order: name, surname, contacts, postal code, fiscal identifier. */
@@ -122,12 +138,12 @@ object CustomerForm:
       List(
         Option.when(name.trim.nn.isEmpty)(FieldIssue(Field.Name, "Nome obbligatorio")),
         Option.when(surname.trim.nn.isEmpty)(FieldIssue(Field.Surname, "Cognome obbligatorio")),
-        opt(email).filterNot(emailPattern.matches).map(_ => FieldIssue(Field.Email, "Email non valida")),
-        opt(phone)
+        optional(email).filterNot(emailPattern.matches).map(_ => FieldIssue(Field.Email, "Email non valida")),
+        optional(phone)
           .filterNot(phonePattern.matches)
           .map(_ => FieldIssue(Field.Phone, "Telefono non valido (8–15 cifre senza spazi, + iniziale facoltativo)")),
-        opt(pec).filterNot(emailPattern.matches).map(_ => FieldIssue(Field.Pec, "PEC non valida")),
-        opt(postalCode).filterNot(postalCodePattern.matches).map(_ => FieldIssue(Field.PostalCode, "CAP non valido (5 cifre)")),
+        optional(pec).filterNot(emailPattern.matches).map(_ => FieldIssue(Field.Pec, "PEC non valida")),
+        optional(postalCode).filterNot(postalCodePattern.matches).map(_ => FieldIssue(Field.PostalCode, "CAP non valido (5 cifre)")),
         fiscalCodeIssue.map(FieldIssue(Field.FiscalCode, _)),
       ).flatten
 

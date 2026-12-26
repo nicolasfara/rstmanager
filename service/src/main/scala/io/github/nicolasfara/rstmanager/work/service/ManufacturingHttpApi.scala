@@ -25,6 +25,7 @@ import cats.effect.IO
 import cats.syntax.all.*
 import io.circe.Codec
 import io.circe.generic.semiauto.deriveCodec
+import org.typelevel.log4cats.slf4j.Slf4jLogger
 import sttp.model.StatusCode
 import sttp.tapir.*
 import sttp.tapir.json.circe.*
@@ -34,6 +35,8 @@ import sttp.tapir.server.ServerEndpoint
 object ManufacturingHttpApi:
   import ApiError.ApiFailure
   import TaskHttpApi.given
+
+  private val logger = Slf4jLogger.getLogger[IO]
 
   final case class ManufacturingDependencyDto(taskId: UUID, dependsOn: List[UUID])
 
@@ -196,10 +199,11 @@ object ManufacturingHttpApi:
     end fromDomain
   end ManufacturingResponse
 
-  private def conflict(error: ManufacturingError): ApiFailure = error match
+  /** The answer to a rejected command on template `id`. */
+  private[service] def failure(error: ManufacturingError, id: UUID): ApiFailure = error match
     case ManufacturingError.ManufacturingAlreadyExists =>
       ApiError.conflict("manufacturing-already-exists", "A manufacturing with this id already exists.", Nil)
-    case ManufacturingError.ManufacturingNotFound => ApiError.notFound("Manufacturing", "")
+    case ManufacturingError.ManufacturingNotFound => ApiError.notFound("Manufacturing", id.toString)
     case ManufacturingError.ManufacturingIdMismatch =>
       ApiError.conflict("manufacturing-id-mismatch", "The manufacturing id does not match the addressed manufacturing.", Nil)
 
@@ -273,43 +277,48 @@ object ManufacturingHttpApi:
       security.secure(delete, Role.Admin)(deleteLogic(store)),
     )
 
+  // Unexpected failures are answered by the safety net of `ApiSecurity.secure`.
+
   private def createLogic(catalog: Catalog)(request: ManufacturingRequest): IO[Either[ApiFailure, ManufacturingResponse]] =
-    IO(UUID.randomUUID().nn).flatMap { id =>
+    IO.randomUUID.flatMap { id =>
       validated(catalog, request, id, Nil) { manufacturing =>
-        ManufacturingApp.create(catalog.store, manufacturing).attempt.flatMap {
-          case Left(error) => IO.pure(ApiError.internal(error).asLeft)
-          case Right(Left(error)) => IO.pure(conflict(error).asLeft)
-          case Right(Right(())) => hydrate(catalog, manufacturing)
+        ManufacturingApp.create(catalog.store, manufacturing).flatMap {
+          case Left(error) => IO.pure(failure(error, id).asLeft)
+          case Right(()) => hydrate(catalog, manufacturing)
         }
       }
     }
 
+  /**
+   * Every template, read with its tasks and materials in one query each. A task missing from the catalog (deleted while a template still named it) is
+   * left out of its template and logged: one dangling reference must not hide the whole catalog.
+   */
   private def listLogic(catalog: Catalog): IO[Either[ApiFailure, List[ManufacturingResponse]]] =
-    ManufacturingApp.list(catalog.store).attempt.flatMap {
-      case Left(error) => IO.pure(ApiError.internal(error).asLeft)
-      case Right(manufacturings) =>
-        loadMaterials(catalog, manufacturings.flatMap(_.materials.map(_.materialId))).flatMap {
-          case Left(failure) => IO.pure(failure.asLeft)
-          case Right(materials) => manufacturings.traverse(hydrateWith(catalog, _, materials)).map(_.sequence)
-        }
-    }
+    for
+      manufacturings <- ManufacturingApp.list(catalog.store)
+      materials <- loadMaterials(catalog, manufacturings.flatMap(_.materials.map(_.materialId)))
+      tasks <- TaskApp.getMany(catalog.tasks, manufacturings.flatMap(_.taskIds.toList).distinct)
+      missing = manufacturings.flatMap(manufacturing => manufacturing.taskIds.toList.filterNot(tasks.contains).map(manufacturing -> _))
+      _ <- missing.traverse_((manufacturing, taskId) =>
+        logger.warn(s"Manufacturing ${manufacturing.code} (${manufacturing.id}) names task $taskId, which is not in the catalog: listed without it."),
+      )
+    yield manufacturings
+      .map(manufacturing => ManufacturingResponse.fromDomain(manufacturing, manufacturing.taskIds.toList.flatMap(tasks.get), materials))
+      .asRight
 
   private def readLogic(catalog: Catalog)(id: UUID): IO[Either[ApiFailure, ManufacturingResponse]] =
-    ManufacturingApp.get(catalog.store, ManufacturingId(id)).attempt.flatMap {
-      case Left(error) => IO.pure(ApiError.internal(error).asLeft)
-      case Right(Some(manufacturing)) => hydrate(catalog, manufacturing)
-      case Right(None) => IO.pure(ApiError.notFound("Manufacturing", id.toString).asLeft)
+    ManufacturingApp.get(catalog.store, ManufacturingId(id)).flatMap {
+      case Some(manufacturing) => hydrate(catalog, manufacturing)
+      case None => IO.pure(ApiError.notFound("Manufacturing", id.toString).asLeft)
     }
 
   /** Replaces the template; materials it already has may stay archived (see [[ManufacturingRequest.toDomain]]). */
   private def updateLogic(catalog: Catalog)(id: UUID, request: ManufacturingRequest): IO[Either[ApiFailure, ManufacturingResponse]] =
     updateExisting(id, ManufacturingApp.get(catalog.store, ManufacturingId(id))) { current =>
       validated(catalog, request, id, current.materials) { manufacturing =>
-        ManufacturingApp.update(catalog.store, manufacturing).attempt.flatMap {
-          case Left(error) => IO.pure(ApiError.internal(error).asLeft)
-          case Right(Left(ManufacturingError.ManufacturingNotFound)) => IO.pure(ApiError.notFound("Manufacturing", id.toString).asLeft)
-          case Right(Left(error)) => IO.pure(conflict(error).asLeft)
-          case Right(Right(())) => hydrate(catalog, manufacturing)
+        ManufacturingApp.update(catalog.store, manufacturing).flatMap {
+          case Left(error) => IO.pure(failure(error, id).asLeft)
+          case Right(()) => hydrate(catalog, manufacturing)
         }
       }
     }
@@ -328,50 +337,33 @@ object ManufacturingHttpApi:
     }
 
   private def deleteLogic(store: ManufacturingApp.Store)(id: UUID): IO[Either[ApiFailure, Unit]] =
-    ManufacturingApp.delete(store, ManufacturingId(id)).attempt.map {
-      case Left(error) => ApiError.internal(error).asLeft
-      case Right(Left(ManufacturingError.ManufacturingNotFound)) => ApiError.notFound("Manufacturing", id.toString).asLeft
-      case Right(Left(error)) => conflict(error).asLeft
-      case Right(Right(())) => ().asRight
-    }
+    ManufacturingApp.delete(store, ManufacturingId(id)).map(_.leftMap(failure(_, id)))
 
   /** Runs `body` with the template of `request`, once its fields, its materials (against the warehouse) and its task ids are valid. */
   private def validated(catalog: Catalog, request: ManufacturingRequest, id: UUID, current: List[ManufacturingMaterial])(
       body: Manufacturing => IO[Either[ApiFailure, ManufacturingResponse]],
   ): IO[Either[ApiFailure, ManufacturingResponse]] =
-    loadMaterials(catalog, request.materialIds).flatMap {
-      case Left(failure) => IO.pure(failure.asLeft)
-      case Right(materials) =>
-        request.toDomain(id, MaterialCatalog(materials), current).toEither match
-          case Left(errors) => IO.pure(ApiError.validation(errors).asLeft)
-          case Right(manufacturing) =>
-            validateTaskIds(catalog.tasks, manufacturing.taskIds.toList).flatMap {
-              case Some(failure) => IO.pure(failure.asLeft)
-              case None => body(manufacturing)
-            }
+    loadMaterials(catalog, request.materialIds).flatMap { materials =>
+      request.toDomain(id, MaterialCatalog(materials), current).toEither match
+        case Left(errors) => IO.pure(ApiError.validation(errors).asLeft)
+        case Right(manufacturing) =>
+          validateTaskIds(catalog.tasks, manufacturing.taskIds.toList).flatMap {
+            case Some(failure) => IO.pure(failure.asLeft)
+            case None => body(manufacturing)
+          }
     }
 
   /** The warehouse materials with these ids, active or archived; ids of unknown materials are left out. */
-  private def loadMaterials(catalog: Catalog, ids: List[MaterialId]): IO[Either[ApiFailure, Map[MaterialId, StoredMaterial]]] =
-    if ids.isEmpty then IO.pure(Map.empty.asRight)
-    else MaterialApp.findMany(catalog.materials, ids.distinct).attempt.map(_.leftMap(ApiError.internal))
+  private def loadMaterials(catalog: Catalog, ids: List[MaterialId]): IO[Map[MaterialId, StoredMaterial]] =
+    if ids.isEmpty then IO.pure(Map.empty) else MaterialApp.findMany(catalog.materials, ids.distinct)
 
+  /** The response for one template: a task missing from the catalog is a 404. */
   private def hydrate(catalog: Catalog, manufacturing: Manufacturing): IO[Either[ApiFailure, ManufacturingResponse]] =
-    loadMaterials(catalog, manufacturing.materials.map(_.materialId)).flatMap {
-      case Left(failure) => IO.pure(failure.asLeft)
-      case Right(materials) => hydrateWith(catalog, manufacturing, materials)
-    }
-
-  private def hydrateWith(
-      catalog: Catalog,
-      manufacturing: Manufacturing,
-      materials: Map[MaterialId, StoredMaterial],
-  ): IO[Either[ApiFailure, ManufacturingResponse]] =
     val ids = manufacturing.taskIds.toList
-    TaskApp.getMany(catalog.tasks, ids).map(found => ids.map(id => id -> found.get(id))).map { pairs =>
-      val missing = pairs.collect { case (id, None) => id }
+    (loadMaterials(catalog, manufacturing.materials.map(_.materialId)), TaskApp.getMany(catalog.tasks, ids)).mapN { (materials, found) =>
+      val missing = ids.filterNot(found.contains)
       if missing.nonEmpty then ApiError.notFound("Task", missing.mkString(", ")).asLeft
-      else ManufacturingResponse.fromDomain(manufacturing, pairs.collect { case (_, Some(task)) => task }, materials).asRight
+      else ManufacturingResponse.fromDomain(manufacturing, ids.flatMap(found.get), materials).asRight
     }
 
   private def validateTaskIds(tasks: TaskApp.Store, taskIds: List[TaskId]): IO[Option[ApiFailure]] =

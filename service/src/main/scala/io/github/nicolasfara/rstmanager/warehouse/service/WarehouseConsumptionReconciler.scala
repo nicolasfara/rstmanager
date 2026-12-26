@@ -81,10 +81,10 @@ object ReconciliationSummary:
  * the day it was completed, and the consumption is reversed when the manufacturing is reopened or removed (see the pure
  * [[ConsumptionReconciliation]]).
  *
- * It runs after every order notification ([[io.github.nicolasfara.rstmanager.planning.service.PlanningDependencyConsumer]]), once at startup and once
- * a day ([[WarehouseDailyReconciler]]). Reconciliations run one at a time (a mutex), so two of them never plan from the same stale materials. They
- * never fail: an unknown material is skipped with a warning, a rejected or failing step is logged and left to the next reconciliation, and the other
- * steps go on.
+ * It runs after every batch of order notifications ([[io.github.nicolasfara.rstmanager.planning.service.PlanningDependencyConsumer]]), once at
+ * startup and once a day ([[WarehouseDailyReconciler]]). Reconciliations run one at a time (a mutex), so two of them never plan from the same stale
+ * materials. Each reads the materials once and the orders in one batch. They never fail: an unknown material is skipped with a warning, a rejected or
+ * failing step is logged and left to the next reconciliation, and the other steps go on.
  *
  * Each step is sent under a deterministic command id (order, material, manufacturing, ledger size, quantity, day), so a step sent twice for the same
  * ledger is handled once by the material backend, while a later step that sets the same quantity again (completed, reopened, and completed again the
@@ -94,8 +94,16 @@ final class WarehouseConsumptionReconciler private (gateway: WarehouseConsumptio
   import WarehouseConsumptionReconciler.*
 
   /** Reconciles the consumptions of `orderId`; an order that cannot be loaded keeps its consumptions. */
-  def reconcileOrder(orderId: OrderId): IO[ReconciliationSummary] =
-    mutex.lock.surround(gateway.listMaterials.flatMap(reconcileWith(orderId, _))).handleErrorWith(failure(s"order $orderId"))
+  def reconcileOrder(orderId: OrderId): IO[ReconciliationSummary] = reconcileOrders(List(orderId))
+
+  /** Reconciles the consumptions of `orderIds` (each once, in order) against one read of the materials; orders that cannot be loaded keep theirs. */
+  def reconcileOrders(orderIds: List[OrderId]): IO[ReconciliationSummary] =
+    val ids = orderIds.distinct
+    mutex.lock
+      .surround(reconcile(ids))
+      .handleErrorWith(failure(ids match
+        case List(id) => s"order $id"
+        case _ => s"orders ${ids.mkString(", ")}"))
 
   /** Reconciles every order of the registry against one read of the materials. */
   def reconcileAll: IO[ReconciliationSummary] =
@@ -103,9 +111,7 @@ final class WarehouseConsumptionReconciler private (gateway: WarehouseConsumptio
       .surround(
         for
           ids <- gateway.orderIds
-          materials <- gateway.listMaterials
-          summaries <- ids.traverse(id => reconcileWith(id, materials).handleErrorWith(failure(s"order $id")))
-          summary = summaries.combineAll
+          summary <- reconcile(ids)
           _ <- logger.info(
             s"Warehouse consumption reconciliation of ${ids.size} orders: ${summary.applied} applied, ${summary.unknownMaterials} unknown materials, " +
               s"${summary.failed} failed.",
@@ -114,28 +120,44 @@ final class WarehouseConsumptionReconciler private (gateway: WarehouseConsumptio
       )
       .handleErrorWith(failure("every order"))
 
-  private def reconcileWith(orderId: OrderId, materials: List[MaterialRecord]): IO[ReconciliationSummary] =
-    gateway.loadOrder(orderId).flatMap {
-      case None => logger.warn(s"Order $orderId not found: its warehouse consumptions are kept as they are.").as(ReconciliationSummary.empty)
-      case Some(order) =>
-        now.flatMap { instant =>
-          val byId = materials.map(material => material.info.id -> material).toMap
-          val steps = ConsumptionReconciliation.plan(
-            ConsumptionReconciliation.desired(orderId, order),
-            ConsumptionReconciliation.applied(orderId, materials),
-            BusinessCalendar.day(instant),
-          )
-          steps.foldMapM { (materialId, command) =>
-            byId.get(materialId) match
-              case None =>
-                logger
-                  .warn(
-                    s"Order $orderId manufacturing ${command.ref.manufacturingId} uses material $materialId, which is not in the warehouse: skipped.",
-                  )
-                  .as(ReconciliationSummary.oneUnknownMaterial)
-              case Some(material) => send(material, command)
-          }
-        }
+  /**
+   * Reconciles `ids` against one read of the materials and one batched read of the orders. The materials are indexed once: by id, and by the orders
+   * they hold consumptions of, so each order only looks at its own materials.
+   */
+  private def reconcile(ids: List[OrderId]): IO[ReconciliationSummary] =
+    for
+      materials <- gateway.listMaterials
+      orders <- gateway.loadOrders(ids).map(_.toMap)
+      byId = materials.map(material => material.info.id -> material).toMap
+      byOrder = consumersByOrder(materials)
+      summaries <- ids.traverse { id =>
+        orders.get(id) match
+          case None => logger.warn(s"Order $id not found: its warehouse consumptions are kept as they are.").as(ReconciliationSummary.empty)
+          case Some(order) => reconcileWith(id, order, byOrder.getOrElse(id, Nil), byId).handleErrorWith(failure(s"order $id"))
+      }
+    yield summaries.combineAll
+
+  /** Reconciles `order` with the materials holding its consumptions (`consumers`); `byId` names every material it may need. */
+  private def reconcileWith(
+      orderId: OrderId,
+      order: Order,
+      consumers: List[MaterialRecord],
+      byId: Map[MaterialId, MaterialRecord],
+  ): IO[ReconciliationSummary] =
+    now.flatMap { instant =>
+      val steps = ConsumptionReconciliation.plan(
+        ConsumptionReconciliation.desired(orderId, order),
+        ConsumptionReconciliation.applied(orderId, consumers),
+        BusinessCalendar.day(instant),
+      )
+      steps.foldMapM { (materialId, command) =>
+        byId.get(materialId) match
+          case None =>
+            logger
+              .warn(s"Order $orderId manufacturing ${command.ref.manufacturingId} uses material $materialId, which is not in the warehouse: skipped.")
+              .as(ReconciliationSummary.oneUnknownMaterial)
+          case Some(material) => send(material, command)
+      }
     }
 
   private def send(material: MaterialRecord, command: MaterialService.Command.SetConsumption): IO[ReconciliationSummary] =
@@ -164,6 +186,12 @@ object WarehouseConsumptionReconciler:
   /** The command id of one step: the same step on the same ledger always gets the same id. */
   private[service] def commandId(materialId: MaterialId, command: MaterialService.Command.SetConsumption, ledgerSize: Int): String =
     s"warehouse-consumption-${command.ref.orderId}-$materialId-${command.ref.manufacturingId}-$ledgerSize-${command.quantity.toDecimalString}-${command.on}"
+
+  /** The materials holding a consumption of each order: [[ConsumptionReconciliation.applied]] of an order needs no other material. */
+  private[service] def consumersByOrder(materials: List[MaterialRecord]): Map[OrderId, List[MaterialRecord]] =
+    materials
+      .flatMap(material => material.ledger.consumptions.keySet.map(_.orderId).toList.map(_ -> material))
+      .groupMap(_._1)(_._2)
 
   private def failure(scope: String)(error: Throwable): IO[ReconciliationSummary] =
     logger

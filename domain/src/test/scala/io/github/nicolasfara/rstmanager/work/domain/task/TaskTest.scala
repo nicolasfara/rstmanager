@@ -49,17 +49,22 @@ class TaskTest extends AnyFlatSpecLike, ScalaCheckPropertyChecks:
   // createTask – invalid inputs
   // ---------------------------------------------------------------------------
 
-  it should "fail when name is empty" in:
-    forAll(genTaskId, genNonNegativeInt): (id, hours) =>
-      Task.createTask(id, "", None, hours, None).isValid shouldEqual false
+  it should "fail when name is empty or blank" in:
+    forAll(genTaskId, genNonNegativeInt, Gen.oneOf("", " ", "\t  ")): (id, hours, name) =>
+      Task.createTask(id, name, None, hours, None).isValid shouldEqual false
 
   it should "fail when requiredHours is negative" in:
     forAll(genTaskId, genNonEmptyString, genNegativeInt): (id, name, hours) =>
       Task.createTask(id, name, None, hours, None).isValid shouldEqual false
 
-  it should "fail when the description is provided but empty" in:
-    forAll(genTaskId, genNonEmptyString, genNonNegativeInt): (id, name, hours) =>
-      Task.createTask(id, name, Some(""), hours, None).isValid shouldEqual false
+  it should "drop the surrounding blanks of the name and of the description, and a blank description" in:
+    forAll(genTaskId, genNonEmptyString, genNonEmptyString, genNonNegativeInt): (id, name, description, hours) =>
+      val created = Task.createTask(id, s"  $name ", Some(s" $description  "), hours, None).toOption
+      created.map(task => (task.name: String)) shouldEqual Some(name)
+      created.flatMap(_.taskDescription).map(text => text: String) shouldEqual Some(description)
+      List(Some(""), Some("   ")).foreach { blank =>
+        Task.createTask(id, name, blank, hours, None).toOption.map(_.taskDescription) shouldEqual Some(None)
+      }
 
   it should "accumulate multiple errors when both name and hours are invalid" in:
     forAll(genTaskId, genNegativeInt): (id, hours) =>
@@ -82,13 +87,17 @@ class TaskTest extends AnyFlatSpecLike, ScalaCheckPropertyChecks:
       (h + TaskDuration.applyUnsafe(0)) shouldEqual h
 
   it should "satisfy associativity: (a + b) + c == a + (b + c)" in:
-    // Bound values to avoid Int overflow when summing three TaskDuration
-    val genSafeHours = Gen.chooseNum(0, Int.MaxValue / 3)
-    forAll(genSafeHours, genSafeHours, genSafeHours): (a, b, c) =>
+    forAll(genNonNegativeInt, genNonNegativeInt, genNonNegativeInt): (a, b, c) =>
       val ha = TaskDuration.applyUnsafe(a)
       val hb = TaskDuration.applyUnsafe(b)
       val hc = TaskDuration.applyUnsafe(c)
       ((ha + hb) + hc) shouldEqual (ha + (hb + hc))
+
+  it should "saturate at Int.MaxValue instead of overflowing" in:
+    forAll(genNonNegativeInt, genNonNegativeInt): (a, b) =>
+      val sum = TaskDuration.applyUnsafe(a) + TaskDuration.applyUnsafe(b)
+      sum.value.toLong shouldEqual math.min(a.toLong + b.toLong, Int.MaxValue.toLong)
+    (TaskDuration.applyUnsafe(Int.MaxValue) + TaskDuration.applyUnsafe(Int.MaxValue)).value shouldEqual Int.MaxValue
 
   it should "have subtraction return the raw Int difference" in:
     forAll(genNonNegativeInt, genNonNegativeInt): (a, b) =>

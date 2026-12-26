@@ -103,6 +103,17 @@ object MaterialImport:
 
   private def count(n: Int, one: String, many: String): String = if n == 1 then s"1 $one" else s"$n $many"
 
+  /** The one-line state of the page next to the buttons, which explains a disabled "Carica" (the phase panel above has the details). */
+  def statusText(phase: Phase): String = phase match
+    case Phase.Idle => "Scegli un file .xlsx da verificare."
+    case Phase.Checking => "Verifica del file in corso…"
+    case Phase.Checked(summary) if summary.created.isEmpty => "Nessun materiale nuovo da caricare."
+    case Phase.Checked(summary) =>
+      if summary.created.size == 1 then "Pronto: 1 materiale da caricare." else s"Pronto: ${summary.created.size} materiali da caricare."
+    case Phase.Importing(_) => "Caricamento in corso…"
+    case Phase.Imported(_) => "Caricamento completato."
+    case Phase.Rejected(_) => "File non caricabile: correggilo e sceglilo di nuovo."
+
   /** `"359 materiali nuovi, 380 MPN"`. */
   def summaryText(summary: MaterialImportResponse): String =
     s"${count(summary.created.size, "materiale nuovo", "materiali nuovi")}, ${count(summary.mpns, "MPN", "MPN")}"

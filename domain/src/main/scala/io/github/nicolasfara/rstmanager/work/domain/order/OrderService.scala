@@ -73,77 +73,58 @@ object OrderService extends Order.Service[OrderService.Command, OrderService.Not
     case SchedulingRecalculationRequested(orderId: OrderId)
 
   def apply[F[_]: Monad]: App[F, Unit] = App.router {
-    case Command.Create(data, promisedDeliveryDate) =>
-      mustTargetOwnStream(data.id) >> App.state.decide(_.create(data, promisedDeliveryDate)).flatMap(publishSchedulingRecalculation)
-    case Command.Suspend(reason) =>
-      decideAt((order, now) => order.suspend(reason, now)).flatMap(publishSchedulingRecalculation)
-    case Command.Reactivate =>
-      decideAt((order, now) => order.reactivate(now)).flatMap(publishSchedulingRecalculation)
-    case Command.Complete =>
-      decideAt((order, now) => order.complete(now)).flatMap(publishSchedulingRecalculation)
-    case Command.Deliver =>
-      decideAt((order, now) => order.deliver(now)).flatMap(publishSchedulingRecalculation)
-    case Command.Cancel(reason) =>
-      decideAt((order, now) => order.cancel(reason, now)).flatMap(publishSchedulingRecalculation)
-    case Command.UpdatePromisedDeliveryDate(newPromisedDeliveryDate) =>
-      decideAt((order, now) => order.updatePromisedDeliveryDate(newPromisedDeliveryDate, now)).flatMap(publishSchedulingRecalculation)
-    case Command.Reopen =>
-      decideAt((order, now) => order.reopen(now)).flatMap(publishSchedulingRecalculation)
-    case Command.ChangePriority(newPriority) =>
-      decideAt((order, now) => order.changePriority(newPriority, now)).flatMap(publishSchedulingRecalculation)
-    case Command.ChangeDescription(newDescription) =>
-      decideAt((order, now) => order.changeDescription(newDescription, now)).flatMap(publishSchedulingRecalculation)
-    case Command.AddManufacturing(manufacturing) =>
-      decideAt((order, now) => order.addManufacturing(manufacturing, now)).flatMap(publishSchedulingRecalculation)
-    case Command.RemoveManufacturing(manufacturingId) =>
-      decideAt((order, now) => order.removeManufacturing(manufacturingId, now)).flatMap(publishSchedulingRecalculation)
-    case Command.ChangeManufacturingDescription(manufacturingId, newDescription) =>
-      decideAt((order, now) => order.changeManufacturingDescription(manufacturingId, newDescription, now)).flatMap(publishSchedulingRecalculation)
-    case Command.ChangeManufacturingCompletionDate(manufacturingId, newCompletionDate) =>
-      decideAt((order, now) => order.changeManufacturingCompletionDate(manufacturingId, newCompletionDate, now))
-        .flatMap(publishSchedulingRecalculation)
-    case Command.SetPreferredEmployee(manufacturingId, employeeId) =>
-      decideAt((order, now) => order.changeManufacturingPreferredEmployee(manufacturingId, employeeId, now)).flatMap(publishSchedulingRecalculation)
-    case Command.SetTaskPreferredEmployee(manufacturingId, taskId, employeeId) =>
-      decideAt((order, now) => order.changeTaskPreferredEmployee(manufacturingId, taskId, employeeId, now)).flatMap(publishSchedulingRecalculation)
-    case Command.ChangeManufacturingStatus(manufacturingId, newStatus, reason) =>
-      decideAt((order, now) => order.changeManufacturingStatus(manufacturingId, newStatus, reason, now)).flatMap(publishSchedulingRecalculation)
-    case Command.CompleteManufacturing(manufacturingId) =>
-      decideAt((order, now) => order.completeManufacturing(manufacturingId, now)).flatMap(publishSchedulingRecalculation)
-    case Command.CompleteTaskWithDependencies(manufacturingId, taskId) =>
-      decideAt((order, now) => order.completeTaskWithDependencies(manufacturingId, taskId, now)).flatMap(publishSchedulingRecalculation)
-    case Command.AddManufacturingTask(manufacturingId, task, dependsOn, preferredEmployeeId) =>
-      decideAt((order, now) => order.addManufacturingTask(manufacturingId, task, dependsOn, preferredEmployeeId, now))
-        .flatMap(publishSchedulingRecalculation)
-    case Command.RemoveManufacturingTask(manufacturingId, taskId) =>
-      decideAt((order, now) => order.removeManufacturingTask(manufacturingId, taskId, now)).flatMap(publishSchedulingRecalculation)
-    case Command.SetTaskProgress(manufacturingId, taskId, completedDuration) =>
-      decideAt((order, now) => order.setTaskProgress(manufacturingId, taskId, completedDuration, now)).flatMap(publishSchedulingRecalculation)
-    case Command.ChangeTaskExpectedHours(manufacturingId, taskId, expectedDuration) =>
-      decideAt((order, now) => order.changeTaskExpectedDuration(manufacturingId, taskId, expectedDuration, now))
-        .flatMap(publishSchedulingRecalculation)
-    case Command.CompleteTask(manufacturingId, taskId, withDuration) =>
-      decideAt((order, now) => order.completeTask(manufacturingId, taskId, withDuration, now)).flatMap(publishSchedulingRecalculation)
-    case Command.RevertTask(manufacturingId, taskId) =>
-      decideAt((order, now) => order.revertTask(manufacturingId, taskId, now)).flatMap(publishSchedulingRecalculation)
-    case Command.ChangeManufacturingDependencies(dependencies) =>
-      decideAt((order, now) => order.changeManufacturingDependencies(dependencies, now)).flatMap(publishSchedulingRecalculation)
-    case Command.ChangeTaskDependencies(manufacturingId, dependencies) =>
-      decideAt((order, now) => order.changeTaskDependencies(manufacturingId, dependencies, now)).flatMap(publishSchedulingRecalculation)
-    // Materials do not change the schedule, but the same notification is what the warehouse consumption reconciliation reacts to.
-    case Command.SetManufacturingMaterials(manufacturingId, materials) =>
-      decideAt((order, now) => order.changeManufacturingMaterials(manufacturingId, materials, now)).flatMap(publishSchedulingRecalculation)
-    case Command.UpdateDeliveryDate(newDeliveryDate) =>
-      decideAt((order, now) => order.updateDeliveryDate(newDeliveryDate, now)).flatMap(publishSchedulingRecalculation)
+    case command @ Command.Create(data, _) =>
+      mustTargetOwnStream(data.id) >> decideAt(decisionFor(command)).flatMap(publishSchedulingRecalculation)
     // Rescales the task estimates (planning) and the materials (warehouse consumption): both react to the same notification. The same multiplier
     // changes nothing, so it requests no recalculation either.
-    case Command.ChangeManufacturingQuantity(manufacturingId, newQuantity, wholeUnitMaterials) =>
+    case command: Command.ChangeManufacturingQuantity =>
       App.state.flatMap { before =>
-        decideAt((order, now) => order.changeManufacturingQuantity(manufacturingId, newQuantity, wholeUnitMaterials, now)).flatMap { after =>
-          if after == before then App.unit else publishSchedulingRecalculation(after)
-        }
+        decideAt(decisionFor(command)).flatMap(after => if after == before then App.unit else publishSchedulingRecalculation(after))
       }
+    // Every other change requests a recalculation. Materials do not change the schedule, but the same notification is what the warehouse
+    // consumption reconciliation reacts to.
+    case command => decideAt(decisionFor(command)).flatMap(publishSchedulingRecalculation)
   }
+
+  /** The decision a command takes on the current order at the instant `now` the command was issued. */
+  private def decisionFor(command: Command): (Order, DateTime) => Decision[OrderError, OrderEvent, Order] = command match
+    case Command.Create(data, promisedDeliveryDate) => (order, _) => order.create(data, promisedDeliveryDate)
+    case Command.Suspend(reason) => _.suspend(reason, _)
+    case Command.Reactivate => _.reactivate(_)
+    case Command.Complete => _.complete(_)
+    case Command.Deliver => _.deliver(_)
+    case Command.Cancel(reason) => _.cancel(reason, _)
+    case Command.UpdatePromisedDeliveryDate(newPromisedDeliveryDate) => _.updatePromisedDeliveryDate(newPromisedDeliveryDate, _)
+    case Command.Reopen => _.reopen(_)
+    case Command.ChangePriority(newPriority) => _.changePriority(newPriority, _)
+    case Command.ChangeDescription(newDescription) => _.changeDescription(newDescription, _)
+    case Command.AddManufacturing(manufacturing) => _.addManufacturing(manufacturing, _)
+    case Command.RemoveManufacturing(manufacturingId) => _.removeManufacturing(manufacturingId, _)
+    case Command.ChangeManufacturingDescription(manufacturingId, newDescription) =>
+      _.changeManufacturingDescription(manufacturingId, newDescription, _)
+    case Command.ChangeManufacturingCompletionDate(manufacturingId, newCompletionDate) =>
+      _.changeManufacturingCompletionDate(manufacturingId, newCompletionDate, _)
+    case Command.SetPreferredEmployee(manufacturingId, employeeId) => _.changeManufacturingPreferredEmployee(manufacturingId, employeeId, _)
+    case Command.SetTaskPreferredEmployee(manufacturingId, taskId, employeeId) =>
+      _.changeTaskPreferredEmployee(manufacturingId, taskId, employeeId, _)
+    case Command.ChangeManufacturingStatus(manufacturingId, newStatus, reason) => _.changeManufacturingStatus(manufacturingId, newStatus, reason, _)
+    case Command.CompleteManufacturing(manufacturingId) => _.completeManufacturing(manufacturingId, _)
+    case Command.CompleteTaskWithDependencies(manufacturingId, taskId) => _.completeTaskWithDependencies(manufacturingId, taskId, _)
+    case Command.AddManufacturingTask(manufacturingId, task, dependsOn, preferredEmployeeId) =>
+      _.addManufacturingTask(manufacturingId, task, dependsOn, preferredEmployeeId, _)
+    case Command.RemoveManufacturingTask(manufacturingId, taskId) => _.removeManufacturingTask(manufacturingId, taskId, _)
+    case Command.SetTaskProgress(manufacturingId, taskId, completedDuration) => _.setTaskProgress(manufacturingId, taskId, completedDuration, _)
+    case Command.ChangeTaskExpectedHours(manufacturingId, taskId, expectedDuration) =>
+      _.changeTaskExpectedDuration(manufacturingId, taskId, expectedDuration, _)
+    case Command.CompleteTask(manufacturingId, taskId, withDuration) => _.completeTask(manufacturingId, taskId, withDuration, _)
+    case Command.RevertTask(manufacturingId, taskId) => _.revertTask(manufacturingId, taskId, _)
+    case Command.ChangeManufacturingDependencies(dependencies) => _.changeManufacturingDependencies(dependencies, _)
+    case Command.ChangeTaskDependencies(manufacturingId, dependencies) => _.changeTaskDependencies(manufacturingId, dependencies, _)
+    case Command.SetManufacturingMaterials(manufacturingId, materials) => _.changeManufacturingMaterials(manufacturingId, materials, _)
+    case Command.UpdateDeliveryDate(newDeliveryDate) => _.updateDeliveryDate(newDeliveryDate, _)
+    case Command.ChangeManufacturingQuantity(manufacturingId, newQuantity, wholeUnitMaterials) =>
+      _.changeManufacturingQuantity(manufacturingId, newQuantity, wholeUnitMaterials, _)
+  end decisionFor
 
   /** Decides on the current state at the instant the command was issued, so events never read the clock. */
   private def decideAt[F[_]: Monad](decision: (Order, DateTime) => Decision[OrderError, OrderEvent, Order]): App[F, Order] =

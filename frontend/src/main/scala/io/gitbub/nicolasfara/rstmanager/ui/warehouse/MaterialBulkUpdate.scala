@@ -1,6 +1,6 @@
 package io.gitbub.nicolasfara.rstmanager.ui.warehouse
 
-import io.gitbub.nicolasfara.rstmanager.api.Dtos.{ ApiError, MaterialBulkUpdateResponse, MaterialChangeDto }
+import io.gitbub.nicolasfara.rstmanager.api.Dtos.{ ApiError, MaterialBulkUpdateResponse }
 
 /**
  * Pure (DOM-free) state of the "Aggiorna materiali da Excel" page: the chosen update workbook, the outcome of its check (a dry run of the update),
@@ -92,15 +92,29 @@ object MaterialBulkUpdate:
 
   private def isXlsx(name: String): Boolean = name.trim.nn.toLowerCase.nn.endsWith(".xlsx")
 
-  /** The search fields of a material in the changes list: code, description, and every change line. */
-  def searchFields(change: MaterialChangeDto): List[String] = change.code :: change.description :: change.changes
-
   // ---- Texts -------------------------------------------------------------------------------------
 
   private def count(n: Int, one: String, many: String): String = if n == 1 then s"1 $one" else s"$n $many"
 
   /** The confirm button: `"Applica 12 aggiornamenti"`. */
   def applyLabel(updated: Int): String = s"Applica ${count(updated, "aggiornamento", "aggiornamenti")}"
+
+  /** The text of the confirm button in `phase`: busy during the upload, the count once a check found updates, else just "Applica". */
+  def applyButtonText(phase: Phase): String = phase match
+    case Phase.Applying(_) => "Aggiornamento…"
+    case Phase.Checked(summary) if summary.updated > 0 => applyLabel(summary.updated)
+    case _ => "Applica"
+
+  /** The one-line state of the page next to the buttons, which explains a disabled "Applica". */
+  def statusText(phase: Phase): String = phase match
+    case Phase.Idle => "Scegli un file .xlsx da verificare."
+    case Phase.Checking => "Verifica del file in corso…"
+    case Phase.Checked(summary) if summary.updated == 0 => "Nessun materiale da aggiornare."
+    case Phase.Checked(summary) =>
+      if summary.updated == 1 then "Pronto: 1 materiale da aggiornare." else s"Pronto: ${summary.updated} materiali da aggiornare."
+    case Phase.Applying(_) => "Aggiornamento in corso…"
+    case Phase.Applied(_) => "Aggiornamento completato."
+    case Phase.Rejected(_) => "File non caricabile: correggilo e sceglilo di nuovo."
 
   /** `"12 materiali da aggiornare (3 rettifiche di giacenza), 340 invariati"`. */
   def summaryText(summary: MaterialBulkUpdateResponse): String =

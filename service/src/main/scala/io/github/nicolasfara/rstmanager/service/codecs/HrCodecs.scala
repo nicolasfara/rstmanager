@@ -1,12 +1,13 @@
 package io.github.nicolasfara.rstmanager.service.codecs
 
+import java.time.LocalDate
+
 import io.github.nicolasfara.rstmanager.hr.domain.*
 import io.github.nicolasfara.rstmanager.hr.domain.calendar.{ CompanyCalendarService, CompanyClosure }
 import io.github.nicolasfara.rstmanager.hr.domain.calendar.events.CompanyCalendarEvent
 import io.github.nicolasfara.rstmanager.hr.domain.events.EmployeeEvent
 
 import cats.syntax.all.*
-import com.github.nscala_time.time.Imports.LocalDate
 import io.circe.{ Codec, Decoder, DecodingFailure, Encoder, Json }
 import io.circe.generic.semiauto.deriveCodec
 import io.circe.syntax.*

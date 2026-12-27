@@ -1,10 +1,14 @@
 package io.github.nicolasfara.rstmanager.planning.service
 
+import java.time.LocalDate
+
 import scala.concurrent.duration.*
+
+import io.github.nicolasfara.rstmanager.time.JodaInterop.*
 
 import cats.effect.{ IO, Resource }
 import cats.syntax.all.*
-import com.github.nscala_time.time.Imports.{ DateTime, LocalDate }
+import com.github.nscala_time.time.Imports.DateTime
 import org.joda.time.LocalTime
 import org.typelevel.log4cats.slf4j.Slf4jLogger
 
@@ -79,14 +83,14 @@ object PlanningDailyScheduler:
    * following day). On a daylight-saving day the run stays at `atHour:00`; an hour skipped by the change falls back to the first instant after it.
    */
   private[rstmanager] def nextRunAt(now: DateTime, atHour: Int): DateTime =
-    val todayRun = runOn(now.toLocalDate, atHour, now)
-    if todayRun.isAfter(now) then todayRun else runOn(now.toLocalDate.plusDays(1), atHour, now)
+    val todayRun = runOn(now.calendarDay, atHour, now)
+    if todayRun.isAfter(now) then todayRun else runOn(now.calendarDay.plusDays(1).nn, atHour, now)
 
   private def runOn(day: LocalDate, atHour: Int, reference: DateTime): DateTime =
     val zone = reference.getZone
     Either
-      .catchNonFatal[DateTime](day.toLocalDateTime(new LocalTime(atHour, 0)).toDateTime(zone).nn)
-      .getOrElse(day.toDateTimeAtStartOfDay(zone).plusHours(atHour).nn)
+      .catchNonFatal[DateTime](day.toJoda.toLocalDateTime(new LocalTime(atHour, 0)).toDateTime(zone).nn)
+      .getOrElse(day.toJoda.toDateTimeAtStartOfDay(zone).plusHours(atHour).nn)
 
   /** Time until the next `atHour:00` of the zone of `now` (see [[nextRunAt]]). */
   private[rstmanager] def durationUntilNextRun(now: DateTime, atHour: Int): FiniteDuration =

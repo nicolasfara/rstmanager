@@ -1,13 +1,16 @@
 package io.github.nicolasfara.rstmanager.planning.service
 
+import java.time.LocalDate
+
 import scala.concurrent.duration.*
 
 import io.github.nicolasfara.rstmanager.planning.PlanningTrigger
+import io.github.nicolasfara.rstmanager.time.JodaInterop.*
 import io.github.nicolasfara.rstmanager.warehouse.domain.BusinessCalendar
 
 import cats.effect.{ IO, Ref }
 import cats.effect.unsafe.implicits.global
-import com.github.nscala_time.time.Imports.{ DateTime, LocalDate }
+import com.github.nscala_time.time.Imports.DateTime
 import org.scalatest.flatspec.AnyFlatSpecLike
 import org.scalatest.matchers.should.Matchers.*
 
@@ -38,15 +41,15 @@ class PlanningDailySchedulerTest extends AnyFlatSpecLike:
     val saturdayMorning = new DateTime(2027, 3, 27, 6, 0, BusinessCalendar.zone) // CET; Sunday 28 is CEST
     val next = PlanningDailyScheduler.nextRunAt(saturdayMorning, recalcHour)
     next.getHourOfDay shouldEqual 5
-    next.toLocalDate shouldEqual new LocalDate(2027, 3, 28)
+    next.calendarDay shouldEqual LocalDate.of(2027, 3, 28)
     PlanningDailyScheduler.durationUntilNextRun(saturdayMorning, recalcHour) shouldEqual 22.hours
 
   it should "fall back to the first valid instant when the run hour is skipped by daylight saving" in:
     val saturdayMorning = new DateTime(2027, 3, 27, 6, 0, BusinessCalendar.zone)
-    PlanningDailyScheduler.nextRunAt(saturdayMorning, atHour = 2).toLocalDate shouldEqual new LocalDate(2027, 3, 28)
+    PlanningDailyScheduler.nextRunAt(saturdayMorning, atHour = 2).calendarDay shouldEqual LocalDate.of(2027, 3, 28)
 
   it should "retry a daily run that reports errors with the same daily cause, then stop" in:
-    val day = new LocalDate(2026, 11, 28)
+    val day = LocalDate.of(2026, 11, 28)
     val seen = Ref.of[IO, List[PlanningRecalculationCause]](Nil).unsafeRunSync()
     val failing = new PlanningRecalculator:
       override def recalculate(trigger: PlanningTrigger): IO[PlanningRecalculationResult] =
@@ -60,7 +63,7 @@ class PlanningDailySchedulerTest extends AnyFlatSpecLike:
     seen.get.unsafeRunSync() shouldEqual List.fill(3)(PlanningFreshness.dailyCause(day))
 
   it should "not retry a daily run that succeeds" in:
-    val day = new LocalDate(2026, 11, 28)
+    val day = LocalDate.of(2026, 11, 28)
     val seen = Ref.of[IO, Int](0).unsafeRunSync()
     val ok = new PlanningRecalculator:
       override def recalculate(trigger: PlanningTrigger): IO[PlanningRecalculationResult] =

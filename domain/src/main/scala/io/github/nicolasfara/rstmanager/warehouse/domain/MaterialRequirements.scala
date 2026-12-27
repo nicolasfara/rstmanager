@@ -1,12 +1,13 @@
 package io.github.nicolasfara.rstmanager.warehouse.domain
 
+import java.time.LocalDate
+
 import io.github.nicolasfara.rstmanager.warehouse.domain.material.{ MaterialId, MaterialRecord }
 import io.github.nicolasfara.rstmanager.work.domain.manufacturing.ManufacturingCode
 import io.github.nicolasfara.rstmanager.work.domain.manufacturing.scheduled.ScheduledManufacturing.CompletedManufacturing
 import io.github.nicolasfara.rstmanager.work.domain.manufacturing.scheduled.ScheduledManufacturingId
 import io.github.nicolasfara.rstmanager.work.domain.order.{ Order, OrderId, OrderNumber, OrderPriority }
 
-import com.github.nscala_time.time.Imports.LocalDate
 import io.github.iltotore.iron.*
 
 /**

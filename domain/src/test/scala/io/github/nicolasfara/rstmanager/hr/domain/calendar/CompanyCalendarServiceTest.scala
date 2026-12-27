@@ -1,6 +1,6 @@
 package io.github.nicolasfara.rstmanager.hr.domain.calendar
 
-import java.time.Instant
+import java.time.{ Instant, LocalDate }
 import java.util.UUID
 
 import io.github.nicolasfara.rstmanager.hr.domain.calendar.CompanyCalendarService.{ Command, Notification }
@@ -8,7 +8,6 @@ import io.github.nicolasfara.rstmanager.hr.domain.calendar.events.CompanyCalenda
 
 import cats.Id
 import cats.data.ValidatedNec
-import com.github.nscala_time.time.Imports.LocalDate
 import edomata.core.{ CommandMessage, EdomatonResult, RequestContext }
 import edomata.syntax.all.*
 import org.scalatest.flatspec.AnyFlatSpecLike

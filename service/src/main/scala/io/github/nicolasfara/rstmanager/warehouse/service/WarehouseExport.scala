@@ -1,7 +1,7 @@
 package io.github.nicolasfara.rstmanager.warehouse.service
 
 import java.io.ByteArrayOutputStream
-import java.time.Instant
+import java.time.{ Instant, LocalDate }
 
 import io.github.nicolasfara.rstmanager.warehouse.domain.*
 import io.github.nicolasfara.rstmanager.warehouse.domain.material.{ MovementKind, StockMovement, StockSnapshot }
@@ -11,7 +11,7 @@ import io.github.nicolasfara.rstmanager.warehouse.service.WarehouseHttpSupport.O
 import io.github.nicolasfara.rstmanager.work.domain.order.OrderId
 
 import cats.effect.{ IO, Resource }
-import com.github.nscala_time.time.Imports.{ DateTime, LocalDate }
+import com.github.nscala_time.time.Imports.DateTime
 import org.dhatim.fastexcel.{ Workbook as XlsxWorkbook, Worksheet }
 
 /**
@@ -321,7 +321,7 @@ object WarehouseExport:
           worksheet.value(row, column, value.bigDecimal)
           Some(numberFormat.code)
         case Cell.Day(value) =>
-          worksheet.value(row, column, java.time.LocalDate.of(value.getYear, value.getMonthOfYear, value.getDayOfMonth))
+          worksheet.value(row, column, value)
           Some(dayFormat)
         case Cell.Blank => None
       if bold || format.isDefined then

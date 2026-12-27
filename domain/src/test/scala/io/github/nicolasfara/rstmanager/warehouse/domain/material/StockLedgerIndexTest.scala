@@ -1,5 +1,7 @@
 package io.github.nicolasfara.rstmanager.warehouse.domain.material
 
+import java.time.LocalDate
+
 import io.github.nicolasfara.rstmanager.warehouse.domain.{
   Amount,
   BusinessCalendar,
@@ -13,7 +15,6 @@ import io.github.nicolasfara.rstmanager.warehouse.domain.{
 }
 import io.github.nicolasfara.rstmanager.warehouse.domain.material.StockFixtures.*
 
-import com.github.nscala_time.time.Imports.LocalDate
 import org.scalacheck.Gen
 import org.scalatest.flatspec.AnyFlatSpecLike
 import org.scalatest.matchers.should.Matchers.*

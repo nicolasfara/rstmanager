@@ -1,6 +1,7 @@
 package io.github.nicolasfara.rstmanager.warehouse.domain.material
 
 import java.nio.charset.StandardCharsets
+import java.time.LocalDate
 import java.util.UUID
 
 import scala.annotation.tailrec
@@ -10,7 +11,6 @@ import io.github.nicolasfara.rstmanager.warehouse.domain.deliverynote.DeliveryNo
 import io.github.nicolasfara.rstmanager.warehouse.domain.supplier.SupplierId
 
 import cats.data.NonEmptyList
-import com.github.nscala_time.time.Imports.LocalDate
 import io.github.iltotore.iron.*
 import io.github.iltotore.iron.constraint.all.*
 

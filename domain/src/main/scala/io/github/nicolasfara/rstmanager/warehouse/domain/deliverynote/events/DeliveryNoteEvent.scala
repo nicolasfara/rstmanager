@@ -1,8 +1,9 @@
 package io.github.nicolasfara.rstmanager.warehouse.domain.deliverynote.events
 
+import java.time.LocalDate
+
 import io.github.nicolasfara.rstmanager.warehouse.domain.deliverynote.{ CancellationReason, DeliveryNoteInfo }
 
-import com.github.nscala_time.time.Imports.LocalDate
 import io.github.iltotore.iron.:|
 
 /**

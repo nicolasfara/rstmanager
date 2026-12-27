@@ -1,8 +1,9 @@
 package io.github.nicolasfara.rstmanager.hr.domain.calendar
 
+import java.time.LocalDate
+
 import cats.data.{ Validated, ValidatedNec }
 import cats.syntax.all.*
-import com.github.nscala_time.time.Imports.LocalDate
 
 /**
  * The company calendar (the state held by [[CompanyCalendarAggregate]]): the closures during which nobody works.
@@ -18,7 +19,7 @@ final case class CompanyCalendar(closures: List[CompanyClosure]) derives CanEqua
   def closureOn(day: LocalDate): Option[CompanyClosure] = closures.find(_.covers(day))
 
   /** Whether `day` is a working day: Monday to Friday and not covered by any closure. */
-  def isWorkingDay(day: LocalDate): Boolean = day.getDayOfWeek <= 5 && closureOn(day).isEmpty
+  def isWorkingDay(day: LocalDate): Boolean = day.getDayOfWeek.nn.getValue <= 5 && closureOn(day).isEmpty
 
   /**
    * The last day of the closures covering `day` (the latest one when an annual closure falls inside a period), when a closure covers it. Abutting

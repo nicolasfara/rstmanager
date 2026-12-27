@@ -1,11 +1,12 @@
 package io.github.nicolasfara.rstmanager.warehouse.domain.material
 
+import java.time.LocalDate
+
 import io.github.nicolasfara.rstmanager.warehouse.domain.{ BusinessCalendar, Quantity, SignedQuantity, UnitPrice }
 import io.github.nicolasfara.rstmanager.warehouse.domain.material.events.MaterialEvent
 import io.github.nicolasfara.rstmanager.warehouse.domain.supplier.SupplierId
 
 import cats.Monad
-import com.github.nscala_time.time.Imports.LocalDate
 import edomata.core.Decision
 import io.github.iltotore.iron.:|
 

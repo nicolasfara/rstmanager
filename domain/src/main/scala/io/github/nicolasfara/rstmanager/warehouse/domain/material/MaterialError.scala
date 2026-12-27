@@ -1,9 +1,9 @@
 package io.github.nicolasfara.rstmanager.warehouse.domain.material
 
+import java.time.LocalDate
+
 import io.github.nicolasfara.rstmanager.warehouse.domain.SignedQuantity
 import io.github.nicolasfara.rstmanager.warehouse.domain.supplier.SupplierId
-
-import com.github.nscala_time.time.Imports.LocalDate
 
 /** Errors raised while deciding or applying warehouse material operations. */
 enum MaterialError derives CanEqual:

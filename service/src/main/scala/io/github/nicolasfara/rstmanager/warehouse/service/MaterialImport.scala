@@ -2,6 +2,7 @@ package io.github.nicolasfara.rstmanager.warehouse.service
 
 import java.io.ByteArrayInputStream
 import java.text.Normalizer
+import java.time.LocalDate
 import java.util.Locale
 import java.util.regex.Pattern
 
@@ -15,7 +16,6 @@ import io.github.nicolasfara.rstmanager.warehouse.domain.supplier.{ Supplier, Su
 
 import cats.data.{ NonEmptyChain, ValidatedNec }
 import cats.syntax.all.*
-import com.github.nscala_time.time.Imports.LocalDate
 import org.dhatim.fastexcel.reader.{ Cell, CellType, ReadableWorkbook, Row }
 
 /**

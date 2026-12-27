@@ -1,6 +1,7 @@
 package io.github.nicolasfara.rstmanager.hr.domain
 
-import com.github.nscala_time.time.Imports.*
+import java.time.LocalDate
+
 import org.scalatest.flatspec.AnyFlatSpecLike
 import org.scalatest.matchers.should.Matchers.*
 

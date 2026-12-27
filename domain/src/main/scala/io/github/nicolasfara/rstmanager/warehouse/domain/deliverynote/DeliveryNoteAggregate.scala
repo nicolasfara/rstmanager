@@ -1,5 +1,7 @@
 package io.github.nicolasfara.rstmanager.warehouse.domain.deliverynote
 
+import java.time.LocalDate
+
 import io.github.nicolasfara.rstmanager.warehouse.domain.deliverynote.DeliveryNoteAggregate.*
 import io.github.nicolasfara.rstmanager.warehouse.domain.deliverynote.DeliveryNoteError.*
 import io.github.nicolasfara.rstmanager.warehouse.domain.deliverynote.events.DeliveryNoteEvent
@@ -7,7 +9,6 @@ import io.github.nicolasfara.rstmanager.warehouse.domain.deliverynote.events.Del
 
 import cats.data.{ Validated, ValidatedNec }
 import cats.syntax.all.*
-import com.github.nscala_time.time.Imports.LocalDate
 import edomata.core.*
 import edomata.syntax.all.*
 import io.github.iltotore.iron.:|

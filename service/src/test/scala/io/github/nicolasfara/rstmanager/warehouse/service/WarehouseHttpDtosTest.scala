@@ -1,5 +1,6 @@
 package io.github.nicolasfara.rstmanager.warehouse.service
 
+import java.time.LocalDate
 import java.util.UUID
 
 import io.github.nicolasfara.rstmanager.warehouse.domain.{ UnitOfMeasure, UnitPrice }
@@ -11,7 +12,6 @@ import io.github.nicolasfara.rstmanager.warehouse.service.SupplierApp.StoredSupp
 import io.github.nicolasfara.rstmanager.warehouse.service.SupplierHttpApi.{ SupplierRequest, SupplierResponse }
 
 import cats.data.ValidatedNec
-import com.github.nscala_time.time.Imports.LocalDate
 import io.circe.Json
 import io.circe.parser.decode
 import io.circe.syntax.*

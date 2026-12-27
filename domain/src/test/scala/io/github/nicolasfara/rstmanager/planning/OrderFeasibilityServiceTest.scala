@@ -6,6 +6,7 @@ import io.github.nicolasfara.rstmanager.customer.domain.CustomerId
 import io.github.nicolasfara.rstmanager.hr.domain.*
 import io.github.nicolasfara.rstmanager.hr.domain.calendar.CompanyCalendar
 import io.github.nicolasfara.rstmanager.planning.OrderFeasibilityService.FeasibilityResult
+import io.github.nicolasfara.rstmanager.time.JodaInterop.*
 import io.github.nicolasfara.rstmanager.work.domain.manufacturing.{ ManufacturingCode, ManufacturingDependencies }
 import io.github.nicolasfara.rstmanager.work.domain.manufacturing.scheduled.{
   ScheduledManufacturing,
@@ -39,7 +40,7 @@ class OrderFeasibilityServiceTest extends AnyFlatSpecLike:
     Employee(
       employeeA,
       EmployeeInfo("Mario".refineUnsafe[Name], "Rossi".refineUnsafe[Surname]),
-      Contract.FullTime(monday.toLocalDate.minusYears(1)),
+      Contract.FullTime(monday.calendarDay.minusYears(1)),
       BudgetHours(WeeklyHours.applyUnsafe(40), Nil),
     ),
   )
@@ -181,7 +182,7 @@ class OrderFeasibilityServiceTest extends AnyFlatSpecLike:
     // The client sends calendar days at midnight UTC, the plan runs in the business zone: the suggestion goes back as the same kind of instant.
     val rome = DateTimeZone.forID("Europe/Rome")
     val utcMonday = DateTime.parse("2026-06-15T00:00:00.000Z")
-    val now = monday.toLocalDate.nn.toDateTimeAtStartOfDay(rome).nn
+    val now = monday.calendarDay.toJoda.toDateTimeAtStartOfDay(rome).nn
     val result = OrderFeasibilityService.check(now, Nil, workforce, CompanyCalendar.empty, candidate(24, utcMonday))
 
     result.late shouldBe true

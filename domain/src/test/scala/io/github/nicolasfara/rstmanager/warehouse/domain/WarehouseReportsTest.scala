@@ -1,9 +1,10 @@
 package io.github.nicolasfara.rstmanager.warehouse.domain
 
+import java.time.LocalDate
+
 import io.github.nicolasfara.rstmanager.warehouse.domain.material.{ MaterialRecord, MovementKind, StockLedger }
 import io.github.nicolasfara.rstmanager.warehouse.domain.material.StockFixtures.*
 
-import com.github.nscala_time.time.Imports.LocalDate
 import org.scalacheck.Gen
 import org.scalatest.flatspec.AnyFlatSpecLike
 import org.scalatest.matchers.should.Matchers.*
@@ -113,7 +114,7 @@ class WarehouseReportsTest extends AnyFlatSpecLike, ScalaCheckPropertyChecks:
     val created = MaterialRecord.created(materialInfo(materialId(1), "A", UnitOfMeasure.Pieces), LocalDate.parse("2026-12-01"))
     val movements = List(LocalDate.parse("2026-12-31"), LocalDate.parse("2027-01-01"), LocalDate.parse("2027-01-04")).map(on =>
       RawMovement(
-        org.joda.time.Days.daysBetween(base, on).getDays,
+        java.time.temporal.ChronoUnit.DAYS.between(base, on).toInt,
         purchase(1000L, 10000L, firstSupplier)._1,
         purchase(1000L, 10000L, firstSupplier)._2,
         false,

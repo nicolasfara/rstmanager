@@ -1,7 +1,8 @@
 package io.github.nicolasfara.rstmanager.hr.domain
 
+import java.time.LocalDate
+
 import cats.data.{ Validated, ValidatedNec }
-import com.github.nscala_time.time.Imports.LocalDate
 import io.github.iltotore.iron.cats.*
 
 /**

@@ -1,5 +1,6 @@
 package io.github.nicolasfara.rstmanager.hr.service
 
+import java.time.LocalDate
 import java.util.UUID
 
 import io.github.nicolasfara.rstmanager.hr.domain.*
@@ -15,7 +16,6 @@ import io.github.nicolasfara.rstmanager.service.http.RequestParsing.{
 import cats.data.{ NonEmptyChain, ValidatedNec }
 import cats.effect.IO
 import cats.syntax.all.*
-import com.github.nscala_time.time.Imports.LocalDate
 import io.circe.Codec
 import io.circe.generic.semiauto.deriveCodec
 import io.github.iltotore.iron.*

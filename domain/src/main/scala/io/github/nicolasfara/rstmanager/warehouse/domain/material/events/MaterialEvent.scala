@@ -1,5 +1,7 @@
 package io.github.nicolasfara.rstmanager.warehouse.domain.material.events
 
+import java.time.LocalDate
+
 import io.github.nicolasfara.rstmanager.warehouse.domain.{ Amount, Quantity, SignedQuantity, UnitPrice }
 import io.github.nicolasfara.rstmanager.warehouse.domain.material.{
   ConsumptionRef,
@@ -13,7 +15,6 @@ import io.github.nicolasfara.rstmanager.warehouse.domain.material.{
 }
 import io.github.nicolasfara.rstmanager.warehouse.domain.supplier.SupplierId
 
-import com.github.nscala_time.time.Imports.LocalDate
 import io.github.iltotore.iron.:|
 
 /**

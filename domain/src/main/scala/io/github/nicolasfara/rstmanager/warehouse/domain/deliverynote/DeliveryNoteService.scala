@@ -1,10 +1,11 @@
 package io.github.nicolasfara.rstmanager.warehouse.domain.deliverynote
 
+import java.time.LocalDate
+
 import io.github.nicolasfara.rstmanager.warehouse.domain.BusinessCalendar
 import io.github.nicolasfara.rstmanager.warehouse.domain.deliverynote.events.DeliveryNoteEvent
 
 import cats.Monad
-import com.github.nscala_time.time.Imports.LocalDate
 import edomata.core.Decision
 import io.github.iltotore.iron.:|
 

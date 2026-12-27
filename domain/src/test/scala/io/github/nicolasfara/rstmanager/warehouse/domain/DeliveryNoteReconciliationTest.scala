@@ -1,5 +1,6 @@
 package io.github.nicolasfara.rstmanager.warehouse.domain
 
+import java.time.LocalDate
 import java.util.UUID
 
 import io.github.nicolasfara.rstmanager.warehouse.domain.deliverynote.*
@@ -12,7 +13,6 @@ import io.github.nicolasfara.rstmanager.warehouse.domain.material.{
 }
 import io.github.nicolasfara.rstmanager.warehouse.domain.material.StockFixtures.*
 
-import com.github.nscala_time.time.Imports.LocalDate
 import edomata.core.Decision
 import io.github.iltotore.iron.*
 import org.scalacheck.Gen

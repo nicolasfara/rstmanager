@@ -1,10 +1,11 @@
 package io.github.nicolasfara.rstmanager.warehouse.domain.material
 
+import java.time.LocalDate
+
 import io.github.nicolasfara.rstmanager.warehouse.domain.{ Amount, Quantity, UnitPrice, Valuation }
 import io.github.nicolasfara.rstmanager.warehouse.domain.deliverynote.{ DeliveryNoteId, DeliveryNoteNumber }
 import io.github.nicolasfara.rstmanager.warehouse.domain.supplier.SupplierId
 
-import com.github.nscala_time.time.Imports.LocalDate
 import io.github.iltotore.iron.:|
 
 /**

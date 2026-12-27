@@ -1,8 +1,8 @@
 package io.github.nicolasfara.rstmanager.warehouse.domain
 
-import java.time.Instant
+import java.time.{ Instant, LocalDate }
 
-import com.github.nscala_time.time.Imports.{ DateTime, DateTimeZone, LocalDate }
+import com.github.nscala_time.time.Imports.{ DateTime, DateTimeZone }
 import org.scalatest.flatspec.AnyFlatSpecLike
 import org.scalatest.matchers.should.Matchers.*
 

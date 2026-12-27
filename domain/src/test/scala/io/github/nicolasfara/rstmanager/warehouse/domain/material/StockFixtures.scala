@@ -1,5 +1,6 @@
 package io.github.nicolasfara.rstmanager.warehouse.domain.material
 
+import java.time.LocalDate
 import java.util.UUID
 
 import io.github.nicolasfara.rstmanager.warehouse.domain.{ SignedQuantity, UnitOfMeasure, UnitPrice, Valuation }
@@ -8,7 +9,6 @@ import io.github.nicolasfara.rstmanager.work.domain.manufacturing.scheduled.Sche
 import io.github.nicolasfara.rstmanager.work.domain.order.OrderId
 
 import cats.data.ValidatedNec
-import com.github.nscala_time.time.Imports.LocalDate
 import io.github.iltotore.iron.*
 import org.scalacheck.Gen
 

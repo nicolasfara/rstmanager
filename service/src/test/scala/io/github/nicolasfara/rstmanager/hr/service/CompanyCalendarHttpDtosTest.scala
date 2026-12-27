@@ -1,12 +1,12 @@
 package io.github.nicolasfara.rstmanager.hr.service
 
+import java.time.LocalDate
 import java.util.UUID
 
 import io.github.nicolasfara.rstmanager.hr.domain.calendar.{ ClosureId, CompanyClosure }
 import io.github.nicolasfara.rstmanager.hr.service.CompanyCalendarHttpApi.{ ClosureRequest, ClosureResponse }
 
 import cats.data.ValidatedNec
-import com.github.nscala_time.time.Imports.LocalDate
 import io.github.iltotore.iron.*
 import org.scalatest.flatspec.AnyFlatSpecLike
 import org.scalatest.matchers.should.Matchers.*

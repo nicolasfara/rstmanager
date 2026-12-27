@@ -1,11 +1,13 @@
 package io.github.nicolasfara.rstmanager.service.codecs
 
+import java.time.LocalDate
 import java.util.UUID
 
 import io.github.nicolasfara.rstmanager.customer.domain.CustomerId
 import io.github.nicolasfara.rstmanager.hr.domain.{ DailyHours, EmployeeId, WeeklyHours }
 import io.github.nicolasfara.rstmanager.hr.domain.calendar.ClosureId
 import io.github.nicolasfara.rstmanager.planning.PlanningRequestId
+import io.github.nicolasfara.rstmanager.time.JodaInterop.*
 import io.github.nicolasfara.rstmanager.warehouse.domain.{ Amount, Quantity, SignedQuantity, UnitPrice }
 import io.github.nicolasfara.rstmanager.warehouse.domain.deliverynote.DeliveryNoteId
 import io.github.nicolasfara.rstmanager.warehouse.domain.material.{ MaterialId, MovementId }
@@ -42,7 +44,7 @@ object CommonCodecs:
   def parseCalendarDay(raw: String): Either[String, LocalDate] =
     Either
       .catchNonFatal(LocalDate.parse(raw))
-      .orElse(Either.catchNonFatal(DateTime.parse(raw).toLocalDate))
+      .orElse(Either.catchNonFatal(DateTime.parse(raw).calendarDay))
       .leftMap(_ => s"Invalid ISO-8601 date: $raw")
 
   /** Calendar days are written as `YYYY-MM-DD` and read with [[parseCalendarDay]]. */

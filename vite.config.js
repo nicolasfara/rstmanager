@@ -1,5 +1,5 @@
 import {defineConfig} from "vite";
-import scalaJSPlugin from "@scala-js/vite-plugin-scalajs";
+import scalaJSPlugin from "./vite-plugin-scalajs.js";
 import tailwindcss from "@tailwindcss/vite";
 import rollupPluginSourcemaps from "rollup-plugin-sourcemaps";
 import globResolverPlugin from "@raquo/vite-plugin-glob-resolver";

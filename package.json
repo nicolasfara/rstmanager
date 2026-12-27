@@ -14,7 +14,6 @@
   "dependencies": {
     "@raquo/vite-plugin-glob-resolver": "^0.1.0",
     "@raquo/vite-plugin-import-side-effect": "^0.2.0",
-    "@scala-js/vite-plugin-scalajs": "^1.0.0",
     "@tailwindcss/vite": "^4.0.0",
     "keycloak-js": "26.2.5",
     "less": "^4.2.1",

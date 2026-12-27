@@ -1,13 +1,12 @@
 package io.github.nicolasfara.rstmanager.hr.domain
 
-import java.time.Instant
+import java.time.{ Instant, LocalDate }
 import java.util.UUID
 
 import io.github.nicolasfara.rstmanager.hr.domain.EmployeeService.{ Command, Notification }
 import io.github.nicolasfara.rstmanager.hr.domain.events.EmployeeEvent
 
 import cats.Id
-import com.github.nscala_time.time.Imports.LocalDate
 import edomata.core.{ CommandMessage, EdomatonResult, RequestContext }
 import edomata.syntax.all.*
 import org.scalatest.flatspec.AnyFlatSpecLike

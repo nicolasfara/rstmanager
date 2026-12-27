@@ -1,5 +1,6 @@
 package io.github.nicolasfara.rstmanager.warehouse.service
 
+import java.time.LocalDate
 import java.util.UUID
 
 import io.github.nicolasfara.rstmanager.warehouse.domain.*
@@ -13,7 +14,6 @@ import io.github.nicolasfara.rstmanager.work.domain.manufacturing.scheduled.Sche
 import io.github.nicolasfara.rstmanager.work.domain.order.OrderId
 
 import cats.data.ValidatedNec
-import com.github.nscala_time.time.Imports.LocalDate
 import io.circe.syntax.*
 import io.github.iltotore.iron.*
 import org.scalatest.flatspec.AnyFlatSpecLike

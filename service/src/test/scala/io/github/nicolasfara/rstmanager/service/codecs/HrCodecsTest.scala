@@ -1,12 +1,12 @@
 package io.github.nicolasfara.rstmanager.service.codecs
 
+import java.time.LocalDate
 import java.util.UUID
 
 import io.github.nicolasfara.rstmanager.hr.domain.*
 import io.github.nicolasfara.rstmanager.hr.domain.events.EmployeeEvent
 import io.github.nicolasfara.rstmanager.service.codecs.HrCodecs.given
 
-import com.github.nscala_time.time.Imports.LocalDate
 import io.circe.parser.decode
 import io.circe.syntax.*
 import io.github.iltotore.iron.*

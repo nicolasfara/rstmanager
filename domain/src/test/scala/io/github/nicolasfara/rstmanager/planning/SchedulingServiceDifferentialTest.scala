@@ -1,8 +1,11 @@
 package io.github.nicolasfara.rstmanager.planning
 
+import java.time.LocalDate
+
 import io.github.nicolasfara.rstmanager.customer.domain.CustomerId
 import io.github.nicolasfara.rstmanager.hr.domain.*
 import io.github.nicolasfara.rstmanager.hr.domain.calendar.{ ClosureId, CompanyCalendar, CompanyClosure }
+import io.github.nicolasfara.rstmanager.time.JodaInterop.*
 import io.github.nicolasfara.rstmanager.work.domain.manufacturing.{ ManufacturingCode, ManufacturingDependencies }
 import io.github.nicolasfara.rstmanager.work.domain.manufacturing.scheduled.{
   ScheduledManufacturing,
@@ -15,7 +18,7 @@ import io.github.nicolasfara.rstmanager.work.domain.task.{ TaskDuration, TaskId 
 import io.github.nicolasfara.rstmanager.work.domain.task.scheduled.{ ScheduledTask, ScheduledTaskId }
 
 import cats.data.NonEmptyList
-import com.github.nscala_time.time.Imports.{ DateTime, LocalDate }
+import com.github.nscala_time.time.Imports.DateTime
 import io.github.iltotore.iron.*
 import org.scalacheck.Gen
 import org.scalatest.flatspec.AnyFlatSpecLike
@@ -37,7 +40,7 @@ class SchedulingServiceDifferentialTest extends AnyFlatSpecLike, ScalaCheckPrope
 
   private def day(offset: Int): DateTime = monday.plusDays(offset).nn
 
-  private def date(offset: Int): LocalDate = day(offset).toLocalDate
+  private def date(offset: Int): LocalDate = day(offset).calendarDay
 
   private val genEmployee: Gen[Employee] =
     for

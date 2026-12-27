@@ -1,5 +1,6 @@
 package io.github.nicolasfara.rstmanager.warehouse.domain.material
 
+import java.time.LocalDate
 import java.util.UUID
 
 import io.github.nicolasfara.rstmanager.warehouse.domain.{ Amount, Quantity, SignedQuantity, UnitOfMeasure, UnitPrice }
@@ -9,7 +10,6 @@ import io.github.nicolasfara.rstmanager.warehouse.domain.supplier.SupplierId
 
 import cats.data.ValidatedNec
 import cats.syntax.all.*
-import com.github.nscala_time.time.Imports.LocalDate
 import edomata.core.Decision
 import org.scalacheck.Gen
 import org.scalatest.flatspec.AnyFlatSpecLike

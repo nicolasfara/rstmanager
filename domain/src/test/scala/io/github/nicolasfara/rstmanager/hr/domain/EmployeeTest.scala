@@ -1,11 +1,11 @@
 package io.github.nicolasfara.rstmanager.hr.domain
 
+import java.time.LocalDate
 import java.util.UUID
 
 import io.github.nicolasfara.rstmanager.hr.domain.calendar.{ ClosureId, CompanyCalendar, CompanyClosure }
 
 import cats.data.ValidatedNec
-import com.github.nscala_time.time.Imports.*
 import io.github.iltotore.iron.*
 import org.scalatest.flatspec.AnyFlatSpecLike
 import org.scalatest.matchers.should.Matchers.*
@@ -33,7 +33,7 @@ class EmployeeTest extends AnyFlatSpecLike:
     Contract.createFixedTerm(today, today).isValid shouldBe true
 
   "Employee.createEmployee" should "accumulate nested validation errors" in:
-    val contract = Contract.createFullTime(today - 1.month)
+    val contract = Contract.createFullTime(today.minusMonths(1))
     val result = Employee.createEmployee(EmployeeId(UUID.randomUUID().nn), "", "Doe", contract, -1, Nil)
 
     result.isValid shouldBe false
@@ -42,8 +42,8 @@ class EmployeeTest extends AnyFlatSpecLike:
   "An Employee" should "be inactive when the contract is terminated" in:
     val contract = validOrFail(
       Contract.createFixedTerm(
-        today - 2.months,
-        today - 1.day,
+        today.minusMonths(2),
+        today.minusDays(1),
       ),
     )
     val employee = validOrFail(createEmployee("John", "Doe", contract, 40, Nil))
@@ -53,8 +53,8 @@ class EmployeeTest extends AnyFlatSpecLike:
   it should "be active when the contract is ongoing" in:
     val contract = validOrFail(
       Contract.createFixedTerm(
-        today - 1.month,
-        today + 1.month,
+        today.minusMonths(1),
+        today.plusMonths(1),
       ),
     )
     val employee = validOrFail(createEmployee("Jane", "Smith", contract, 40, Nil))
@@ -79,18 +79,18 @@ class EmployeeTest extends AnyFlatSpecLike:
     employee.isActiveAt(end.plusDays(1)) shouldBe false
 
   it should "reject overlapping vacations, and a working day inside a vacation, through its invariants" in:
-    val contract = Contract.createFullTime(today - 1.month)
-    val vacation = validOrFail(VacationOverride.createVacationOverride(today, today + 3.days))
-    val overlapping = validOrFail(VacationOverride.createVacationOverride(today + 2.days, today + 5.days))
-    val insideVacation = validOrFail(WorkingDayOverride.createWorkingDayOverride(6, Some("Straordinario"), today + 1.day))
-    val afterVacation = validOrFail(WorkingDayOverride.createWorkingDayOverride(6, Some("Straordinario"), today + 4.days))
+    val contract = Contract.createFullTime(today.minusMonths(1))
+    val vacation = validOrFail(VacationOverride.createVacationOverride(today, today.plusDays(3)))
+    val overlapping = validOrFail(VacationOverride.createVacationOverride(today.plusDays(2), today.plusDays(5)))
+    val insideVacation = validOrFail(WorkingDayOverride.createWorkingDayOverride(6, Some("Straordinario"), today.plusDays(1)))
+    val afterVacation = validOrFail(WorkingDayOverride.createWorkingDayOverride(6, Some("Straordinario"), today.plusDays(4)))
 
     validOrFail(createEmployee("Eve", "Foster", contract, 40, List(vacation, overlapping))).checkInvariants.isValid shouldBe false
     validOrFail(createEmployee("Frank", "Green", contract, 40, List(vacation, insideVacation))).checkInvariants.isValid shouldBe false
     validOrFail(createEmployee("Gina", "Hale", contract, 40, List(vacation, afterVacation))).checkInvariants.isValid shouldBe true
 
   it should "drop the surrounding blanks of the name and surname, rejecting blank ones" in:
-    val contract = Contract.createFullTime(today - 1.month)
+    val contract = Contract.createFullTime(today.minusMonths(1))
     val employee = validOrFail(createEmployee("  Ugo ", "\tTesta  ", contract, 40, Nil))
     (employee.info.name: String, employee.info.surname: String) shouldEqual (("Ugo", "Testa"))
     createEmployee(" ", "   ", contract, 40, Nil).swap.map(_.length).toOption shouldEqual Some(2L)
@@ -102,7 +102,7 @@ class EmployeeTest extends AnyFlatSpecLike:
     )
 
   "Employee" should "update the nested name through optics" in:
-    val contract = Contract.createFullTime(today - 1.month)
+    val contract = Contract.createFullTime(today.minusMonths(1))
     val employee = validOrFail(createEmployee("Grace", "Hill", contract, 40, Nil))
 
     val updated = employee.updateName("Georgia".refineUnsafe[Name])
@@ -114,20 +114,20 @@ class EmployeeTest extends AnyFlatSpecLike:
 
   "Employee.hoursOn" should "give the budgeted hours of a working day of an active employee" in:
     // 2026-06-15 is a Monday.
-    val employee = validOrFail(createEmployee("Ivo", "Lodi", Contract.createFullTime(today - 1.month), 40, Nil))
+    val employee = validOrFail(createEmployee("Ivo", "Lodi", Contract.createFullTime(today.minusMonths(1)), 40, Nil))
 
     employee.hoursOn(today, CompanyCalendar.empty).value shouldEqual 8
-    employee.hoursOn(today + 5.days, CompanyCalendar.empty).value shouldEqual 0
-    employee.hoursOn(today - 2.months, CompanyCalendar.empty).value shouldEqual 0
+    employee.hoursOn(today.plusDays(5), CompanyCalendar.empty).value shouldEqual 0
+    employee.hoursOn(today.minusMonths(2), CompanyCalendar.empty).value shouldEqual 0
 
   it should "give no hours on a company closure, even with a working-day override for that day" in:
     val workingDay = validOrFail(WorkingDayOverride.createWorkingDayOverride(6, Some("Straordinario"), today))
-    val employee = validOrFail(createEmployee("Lia", "Monti", Contract.createFullTime(today - 1.month), 40, List(workingDay)))
-    val closure = validOrFail(CompanyClosure.createPeriod(ClosureId(UUID.randomUUID().nn), today, today + 1.day, "Inventario"))
+    val employee = validOrFail(createEmployee("Lia", "Monti", Contract.createFullTime(today.minusMonths(1)), 40, List(workingDay)))
+    val closure = validOrFail(CompanyClosure.createPeriod(ClosureId(UUID.randomUUID().nn), today, today.plusDays(1), "Inventario"))
     val calendar = CompanyCalendar(List(closure))
 
     employee.hoursOn(today, CompanyCalendar.empty).value shouldEqual 6
     employee.hoursOn(today, calendar).value shouldEqual 0
-    employee.hoursOn(today + 1.day, calendar).value shouldEqual 0
-    employee.hoursOn(today + 2.days, calendar).value shouldEqual 8
+    employee.hoursOn(today.plusDays(1), calendar).value shouldEqual 0
+    employee.hoursOn(today.plusDays(2), calendar).value shouldEqual 8
 end EmployeeTest

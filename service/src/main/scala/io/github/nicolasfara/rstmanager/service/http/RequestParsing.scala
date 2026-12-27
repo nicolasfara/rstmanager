@@ -1,12 +1,13 @@
 package io.github.nicolasfara.rstmanager.service.http
 
+import java.time.LocalDate
 import java.util.Locale
 
 import io.github.nicolasfara.rstmanager.service.codecs.CommonCodecs
 
 import cats.data.ValidatedNec
 import cats.syntax.all.*
-import com.github.nscala_time.time.Imports.{ DateTime, LocalDate }
+import com.github.nscala_time.time.Imports.DateTime
 
 /**
  * What the request DTOs of the English-speaking APIs (orders, planning, employees, company calendar) share: required fields, `kind`-like

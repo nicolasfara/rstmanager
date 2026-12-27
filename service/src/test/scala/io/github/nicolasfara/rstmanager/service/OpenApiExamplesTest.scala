@@ -1,5 +1,6 @@
 package io.github.nicolasfara.rstmanager.service
 
+import java.time.LocalDate
 import java.util.UUID
 
 import io.github.nicolasfara.rstmanager.customer.service.CustomerHttpApi
@@ -39,7 +40,7 @@ import io.github.nicolasfara.rstmanager.work.service.OrderDtos.{
 import io.github.nicolasfara.rstmanager.work.service.TaskHttpApi.TaskRequest
 
 import cats.data.ValidatedNec
-import com.github.nscala_time.time.Imports.{ DateTime, LocalDate }
+import com.github.nscala_time.time.Imports.DateTime
 import io.github.iltotore.iron.*
 import org.scalatest.flatspec.AnyFlatSpecLike
 import org.scalatest.matchers.should.Matchers.*

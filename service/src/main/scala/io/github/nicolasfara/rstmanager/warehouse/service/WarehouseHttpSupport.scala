@@ -1,6 +1,7 @@
 package io.github.nicolasfara.rstmanager.warehouse.service
 
-import java.time.Instant
+import java.time.{ Instant, LocalDate }
+import java.time.format.DateTimeFormatter
 import java.util.UUID
 
 import io.github.nicolasfara.rstmanager.service.http.ApiError
@@ -13,7 +14,6 @@ import io.github.nicolasfara.rstmanager.work.service.OrderApp
 import cats.data.{ NonEmptyChain, ValidatedNec }
 import cats.effect.IO
 import cats.syntax.all.*
-import com.github.nscala_time.time.Imports.LocalDate
 import sttp.model.{ MediaType, StatusCode }
 import sttp.tapir.{ CodecFormat, EndpointIO, RawBodyType }
 
@@ -71,7 +71,9 @@ object WarehouseHttpSupport:
   def formatDay(day: LocalDate): String = day.toString
 
   /** A day as the messages write it: `DD/MM/YYYY`. */
-  def displayDay(day: LocalDate): String = day.toString("dd/MM/yyyy")
+  def displayDay(day: LocalDate): String = day.format(displayDayFormat).nn
+
+  private val displayDayFormat = DateTimeFormatter.ofPattern("dd/MM/yyyy").nn
 
   /** Italian short name of a unit of measure, as the UI writes it: `pz`, `m`, `m²`, `kg`, `cf`. */
   def unitShortLabel(unit: UnitOfMeasure): String = unit match

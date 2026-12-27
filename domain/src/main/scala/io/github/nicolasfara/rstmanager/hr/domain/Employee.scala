@@ -1,10 +1,11 @@
 package io.github.nicolasfara.rstmanager.hr.domain
 
+import java.time.LocalDate
+
 import io.github.nicolasfara.rstmanager.hr.domain.calendar.CompanyCalendar
 
 import cats.data.{ Validated, ValidatedNec }
 import cats.syntax.all.*
-import com.github.nscala_time.time.Imports.LocalDate
 import io.github.iltotore.iron.*
 import monocle.syntax.all.*
 

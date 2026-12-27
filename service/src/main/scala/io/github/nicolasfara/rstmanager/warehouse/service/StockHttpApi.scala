@@ -1,5 +1,6 @@
 package io.github.nicolasfara.rstmanager.warehouse.service
 
+import java.time.LocalDate
 import java.util.UUID
 
 import io.github.nicolasfara.rstmanager.service.auth.Role
@@ -16,7 +17,6 @@ import io.github.nicolasfara.rstmanager.work.service.OrderApp
 import cats.data.ValidatedNec
 import cats.effect.IO
 import cats.syntax.all.*
-import com.github.nscala_time.time.Imports.LocalDate
 import io.circe.Codec
 import io.circe.generic.semiauto.deriveCodec
 import io.github.iltotore.iron.*

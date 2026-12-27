@@ -1,6 +1,7 @@
 package io.github.nicolasfara.rstmanager.planning.service
 
 import java.nio.charset.StandardCharsets
+import java.time.LocalDate
 import java.util.UUID
 
 import io.github.nicolasfara.rstmanager.planning.{ Planning, PlanningError, PlanningTrigger }
@@ -8,7 +9,7 @@ import io.github.nicolasfara.rstmanager.planning.events.PlanningEvent
 import io.github.nicolasfara.rstmanager.warehouse.domain.BusinessCalendar
 
 import cats.effect.IO
-import com.github.nscala_time.time.Imports.{ DateTime, LocalDate }
+import com.github.nscala_time.time.Imports.DateTime
 import edomata.backend.eventsourcing.AggregateState
 import org.typelevel.log4cats.slf4j.Slf4jLogger
 

@@ -1,10 +1,11 @@
 package io.github.nicolasfara.rstmanager.hr.domain
 
+import java.time.LocalDate
+
 import io.github.nicolasfara.rstmanager.TextInput
 
 import cats.data.{ Validated, ValidatedNec }
 import cats.syntax.all.*
-import com.github.nscala_time.time.Imports.LocalDate
 import io.github.iltotore.iron.*
 import io.github.iltotore.iron.cats.*
 import io.github.iltotore.iron.constraint.all.*

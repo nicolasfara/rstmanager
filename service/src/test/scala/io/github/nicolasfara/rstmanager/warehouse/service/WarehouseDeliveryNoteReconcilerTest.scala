@@ -1,5 +1,6 @@
 package io.github.nicolasfara.rstmanager.warehouse.service
 
+import java.time.LocalDate
 import java.util.UUID
 
 import io.github.nicolasfara.rstmanager.warehouse.domain.*
@@ -11,7 +12,6 @@ import cats.data.ValidatedNec
 import cats.effect.{ IO, Ref }
 import cats.effect.unsafe.implicits.global
 import cats.syntax.all.*
-import com.github.nscala_time.time.Imports.LocalDate
 import io.github.iltotore.iron.*
 import org.scalatest.flatspec.AnyFlatSpecLike
 import org.scalatest.matchers.should.Matchers.*

@@ -1,10 +1,11 @@
 package io.github.nicolasfara.rstmanager.hr.domain.calendar
 
+import java.time.LocalDate
+
 import io.github.nicolasfara.rstmanager.TextInput
 
 import cats.data.{ Validated, ValidatedNec }
 import cats.syntax.all.*
-import com.github.nscala_time.time.Imports.LocalDate
 import io.github.iltotore.iron.*
 import io.github.iltotore.iron.cats.*
 import io.github.iltotore.iron.constraint.all.*
@@ -41,7 +42,7 @@ enum CompanyClosure derives CanEqual:
   /** Whether the company is closed on `day` because of this closure. */
   def covers(day: LocalDate): Boolean = this match
     case Period(_, firstDay, lastDay, _) => !day.isBefore(firstDay) && !day.isAfter(lastDay)
-    case Annual(_, month, dayOfMonth, _) => day.getMonthOfYear == month && day.getDayOfMonth == dayOfMonth
+    case Annual(_, month, dayOfMonth, _) => day.getMonthValue == month && day.getDayOfMonth == dayOfMonth
 
   /** The last day of the closed span this closure has around `day`, when it covers `day`: the planner jumps straight past it. */
   def lastDayCovering(day: LocalDate): Option[LocalDate] = this match

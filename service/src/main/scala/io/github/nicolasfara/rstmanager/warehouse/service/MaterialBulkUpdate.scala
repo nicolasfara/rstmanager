@@ -1,5 +1,7 @@
 package io.github.nicolasfara.rstmanager.warehouse.service
 
+import java.time.LocalDate
+
 import io.github.nicolasfara.rstmanager.warehouse.domain.{ SignedQuantity, UnitOfMeasure, UnitPrice }
 import io.github.nicolasfara.rstmanager.warehouse.domain.material.*
 import io.github.nicolasfara.rstmanager.warehouse.domain.supplier.{ Supplier, SupplierId }
@@ -7,7 +9,6 @@ import io.github.nicolasfara.rstmanager.warehouse.service.MaterialImport.*
 
 import cats.data.NonEmptyChain
 import cats.syntax.all.*
-import com.github.nscala_time.time.Imports.LocalDate
 import io.github.iltotore.iron.{ :|, autoRefine }
 
 /**

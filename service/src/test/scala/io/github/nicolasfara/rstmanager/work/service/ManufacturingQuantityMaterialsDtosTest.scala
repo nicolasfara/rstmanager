@@ -1,5 +1,6 @@
 package io.github.nicolasfara.rstmanager.work.service
 
+import java.time.LocalDate
 import java.util.UUID
 
 import io.github.nicolasfara.rstmanager.service.http.ApiError
@@ -34,7 +35,7 @@ import cats.data.ValidatedNec
 import cats.effect.{ IO, Ref }
 import cats.effect.unsafe.implicits.global
 import cats.syntax.all.*
-import com.github.nscala_time.time.Imports.{ DateTime, LocalDate }
+import com.github.nscala_time.time.Imports.DateTime
 import io.circe.Json
 import io.circe.parser.decode
 import io.circe.syntax.*

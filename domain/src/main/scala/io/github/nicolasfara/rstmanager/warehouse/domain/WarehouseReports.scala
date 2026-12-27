@@ -1,10 +1,10 @@
 package io.github.nicolasfara.rstmanager.warehouse.domain
 
+import java.time.{ DayOfWeek, LocalDate }
+import java.time.temporal.IsoFields
+
 import io.github.nicolasfara.rstmanager.warehouse.domain.material.{ MaterialId, MaterialRecord, MovementKind, StockMovement, StockSnapshot }
 import io.github.nicolasfara.rstmanager.warehouse.domain.supplier.SupplierId
-
-import com.github.nscala_time.time.Imports.LocalDate
-import org.joda.time.DateTimeConstants
 
 /** A material as the reports see it: its folded record and the day it was archived, if it was. */
 final case class ReportedMaterial(record: MaterialRecord, archivedOn: Option[LocalDate]) derives CanEqual:
@@ -48,7 +48,7 @@ enum FlowGranularity(val wireName: String) derives CanEqual:
 
   /** The first day of the bucket holding `day`. */
   def start(day: LocalDate): LocalDate = this match
-    case Week => day.withDayOfWeek(DateTimeConstants.MONDAY).nn
+    case Week => day.`with`(DayOfWeek.MONDAY).nn
     case Month => day.withDayOfMonth(1).nn
 
   /** The first day of the bucket after the one starting on `start`. */
@@ -58,8 +58,8 @@ enum FlowGranularity(val wireName: String) derives CanEqual:
 
   /** The name of the bucket starting on `start`: `2026-W53` (ISO week-year and week) or `2026-12`. */
   def label(start: LocalDate): String = this match
-    case Week => f"${start.getWeekyear}%04d-W${start.getWeekOfWeekyear}%02d"
-    case Month => f"${start.getYear}%04d-${start.getMonthOfYear}%02d"
+    case Week => f"${start.get(IsoFields.WEEK_BASED_YEAR)}%04d-W${start.get(IsoFields.WEEK_OF_WEEK_BASED_YEAR)}%02d"
+    case Month => f"${start.getYear}%04d-${start.getMonthValue}%02d"
 end FlowGranularity
 
 object FlowGranularity:

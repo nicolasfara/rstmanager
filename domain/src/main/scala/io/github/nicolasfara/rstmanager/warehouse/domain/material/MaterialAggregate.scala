@@ -1,5 +1,7 @@
 package io.github.nicolasfara.rstmanager.warehouse.domain.material
 
+import java.time.LocalDate
+
 import io.github.nicolasfara.rstmanager.warehouse.domain.{ BusinessCalendar, Quantity, SignedQuantity, UnitPrice, Valuation }
 import io.github.nicolasfara.rstmanager.warehouse.domain.material.MaterialAggregate.*
 import io.github.nicolasfara.rstmanager.warehouse.domain.material.MaterialError.*
@@ -9,7 +11,6 @@ import io.github.nicolasfara.rstmanager.warehouse.domain.supplier.SupplierId
 
 import cats.data.{ Validated, ValidatedNec }
 import cats.syntax.all.*
-import com.github.nscala_time.time.Imports.LocalDate
 import edomata.core.*
 import edomata.syntax.all.*
 import io.github.iltotore.iron.:|

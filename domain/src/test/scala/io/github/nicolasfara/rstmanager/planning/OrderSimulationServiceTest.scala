@@ -6,6 +6,7 @@ import io.github.nicolasfara.rstmanager.customer.domain.CustomerId
 import io.github.nicolasfara.rstmanager.hr.domain.*
 import io.github.nicolasfara.rstmanager.hr.domain.calendar.CompanyCalendar
 import io.github.nicolasfara.rstmanager.planning.OrderSimulationService.{ SimulationDemand, SimulationResult }
+import io.github.nicolasfara.rstmanager.time.JodaInterop.*
 import io.github.nicolasfara.rstmanager.work.domain.manufacturing.{
   Manufacturing,
   ManufacturingCode,
@@ -41,7 +42,7 @@ class OrderSimulationServiceTest extends AnyFlatSpecLike:
     Employee(
       id,
       EmployeeInfo("Mario".refineUnsafe[Name], "Rossi".refineUnsafe[Surname]),
-      Contract.FullTime(monday.toLocalDate.minusYears(1)),
+      Contract.FullTime(monday.calendarDay.minusYears(1)),
       BudgetHours(WeeklyHours.applyUnsafe(40), Nil),
     )
 

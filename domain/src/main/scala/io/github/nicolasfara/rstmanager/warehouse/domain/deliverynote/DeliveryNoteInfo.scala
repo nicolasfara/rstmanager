@@ -1,5 +1,7 @@
 package io.github.nicolasfara.rstmanager.warehouse.domain.deliverynote
 
+import java.time.LocalDate
+
 import io.github.nicolasfara.rstmanager.TextInput
 import io.github.nicolasfara.rstmanager.warehouse.domain.{ Amount, Quantity, UnitOfMeasure, UnitPrice, Valuation }
 import io.github.nicolasfara.rstmanager.warehouse.domain.material.{ DeliveryNoteRef, MaterialId, MpnCode }
@@ -7,7 +9,6 @@ import io.github.nicolasfara.rstmanager.warehouse.domain.supplier.SupplierId
 
 import cats.data.{ Validated, ValidatedNec }
 import cats.syntax.all.*
-import com.github.nscala_time.time.Imports.LocalDate
 import io.github.iltotore.iron.*
 import io.github.iltotore.iron.cats.*
 import io.github.iltotore.iron.constraint.all.*

@@ -1,8 +1,8 @@
 package io.github.nicolasfara.rstmanager.warehouse.domain.material
 
-import io.github.nicolasfara.rstmanager.warehouse.domain.UnitPrice
+import java.time.LocalDate
 
-import com.github.nscala_time.time.Imports.LocalDate
+import io.github.nicolasfara.rstmanager.warehouse.domain.UnitPrice
 
 /** The customer price in effect from day `from` (inclusive) until the next point. */
 final case class CustomerPricePoint(from: LocalDate, price: UnitPrice) derives CanEqual

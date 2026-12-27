@@ -1,6 +1,6 @@
 package io.github.nicolasfara.rstmanager.warehouse.domain.deliverynote
 
-import com.github.nscala_time.time.Imports.LocalDate
+import java.time.LocalDate
 
 /** Errors raised while deciding or applying delivery note operations. */
 enum DeliveryNoteError derives CanEqual:

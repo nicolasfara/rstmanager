@@ -1,7 +1,7 @@
 package io.github.nicolasfara.rstmanager.warehouse.service
 
 import java.io.ByteArrayInputStream
-import java.time.Instant
+import java.time.{ Instant, LocalDate }
 import java.util.UUID
 
 import scala.jdk.CollectionConverters.*
@@ -20,7 +20,6 @@ import io.github.nicolasfara.rstmanager.work.domain.order.OrderId
 import cats.data.ValidatedNec
 import cats.effect.IO
 import cats.effect.unsafe.implicits.global
-import com.github.nscala_time.time.Imports.LocalDate
 import io.github.iltotore.iron.*
 import org.dhatim.fastexcel.reader.{ CellType, ReadableWorkbook, ReadingOptions, Row }
 import org.http4s.{ AuthScheme, Credentials, Headers, Method, Request, Uri }

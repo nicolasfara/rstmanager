@@ -1,10 +1,10 @@
 package io.github.nicolasfara.rstmanager.warehouse.domain
 
+import java.time.LocalDate
+
 import io.github.nicolasfara.rstmanager.warehouse.domain.material.{ ConsumptionRef, MaterialId, MaterialRecord, MaterialService }
 import io.github.nicolasfara.rstmanager.work.domain.manufacturing.scheduled.ScheduledManufacturing.CompletedManufacturing
 import io.github.nicolasfara.rstmanager.work.domain.order.{ Order, OrderId }
-
-import com.github.nscala_time.time.Imports.LocalDate
 
 /** What a completed order manufacturing should have consumed of a material: `quantity`, from the business day `on` it was completed. */
 final case class DesiredConsumption(quantity: Quantity, on: LocalDate) derives CanEqual

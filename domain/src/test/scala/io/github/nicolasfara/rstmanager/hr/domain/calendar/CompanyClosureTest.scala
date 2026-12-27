@@ -1,9 +1,9 @@
 package io.github.nicolasfara.rstmanager.hr.domain.calendar
 
+import java.time.LocalDate
 import java.util.UUID
 
 import cats.data.ValidatedNec
-import com.github.nscala_time.time.Imports.LocalDate
 import org.scalatest.flatspec.AnyFlatSpecLike
 import org.scalatest.matchers.should.Matchers.*
 

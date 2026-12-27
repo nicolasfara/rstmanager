@@ -1,6 +1,6 @@
 package io.github.nicolasfara.rstmanager.warehouse.domain.material
 
-import java.time.Instant
+import java.time.{ Instant, LocalDate }
 import java.util.UUID
 
 import io.github.nicolasfara.rstmanager.warehouse.domain.*
@@ -13,7 +13,6 @@ import io.github.nicolasfara.rstmanager.warehouse.domain.supplier.SupplierId
 import cats.Id
 import cats.data.ValidatedNec
 import cats.syntax.all.*
-import com.github.nscala_time.time.Imports.LocalDate
 import edomata.core.{ CommandMessage, Decision, EdomatonResult, RequestContext }
 import edomata.syntax.all.*
 import io.github.iltotore.iron.*

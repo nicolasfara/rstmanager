@@ -1,6 +1,6 @@
 package io.github.nicolasfara.rstmanager.warehouse.domain.material
 
-import java.time.Instant
+import java.time.{ Instant, LocalDate }
 
 import io.github.nicolasfara.rstmanager.warehouse.domain.*
 import io.github.nicolasfara.rstmanager.warehouse.domain.material.MaterialService.{ Command, Notification }
@@ -10,7 +10,6 @@ import io.github.nicolasfara.rstmanager.warehouse.domain.material.events.Materia
 import cats.Id
 import cats.data.ValidatedNec
 import cats.syntax.all.*
-import com.github.nscala_time.time.Imports.LocalDate
 import edomata.core.{ CommandMessage, Decision, EdomatonResult, RequestContext }
 import edomata.syntax.all.*
 import org.scalatest.flatspec.AnyFlatSpecLike

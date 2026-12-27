@@ -1,5 +1,7 @@
 package io.github.nicolasfara.rstmanager.warehouse.service
 
+import java.time.LocalDate
+
 import io.github.nicolasfara.rstmanager.service.codecs.WarehouseCodecs.given
 import io.github.nicolasfara.rstmanager.service.registry.{ EntityCommands, RegistryBackend, StreamReader }
 import io.github.nicolasfara.rstmanager.warehouse.domain.ReportedMaterial
@@ -9,7 +11,6 @@ import io.github.nicolasfara.rstmanager.warehouse.domain.supplier.SupplierId
 
 import cats.effect.{ IO, Resource }
 import cats.syntax.all.*
-import com.github.nscala_time.time.Imports.LocalDate
 import edomata.backend.Backend
 import edomata.backend.eventsourcing.Backend as EventSourcedBackend
 import edomata.core.{ CommandMessage, DomainService }

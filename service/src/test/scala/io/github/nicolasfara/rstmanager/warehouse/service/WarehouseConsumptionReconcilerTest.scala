@@ -1,6 +1,6 @@
 package io.github.nicolasfara.rstmanager.warehouse.service
 
-import java.time.{ Instant, LocalDate }
+import java.time.{ Instant, LocalDate, ZonedDateTime }
 import java.util.UUID
 
 import io.github.nicolasfara.rstmanager.customer.domain.CustomerId
@@ -19,7 +19,6 @@ import cats.data.{ NonEmptyList, ValidatedNec }
 import cats.effect.{ IO, Ref }
 import cats.effect.unsafe.implicits.global
 import cats.syntax.all.*
-import com.github.nscala_time.time.Imports.DateTime
 import io.github.iltotore.iron.*
 import org.scalatest.flatspec.AnyFlatSpecLike
 import org.scalatest.matchers.should.Matchers.*
@@ -27,7 +26,7 @@ import org.scalatest.matchers.should.Matchers.*
 class WarehouseConsumptionReconcilerTest extends AnyFlatSpecLike:
   private val now: Instant = Instant.parse("2026-10-30T10:00:00Z").nn
   private val today: LocalDate = LocalDate.parse("2026-10-30")
-  private val completedAt: DateTime = DateTime.parse("2026-10-22T09:00:00Z")
+  private val completedAt: ZonedDateTime = ZonedDateTime.parse("2026-10-22T09:00:00Z")
   private val orderId: OrderId = OrderId(UUID.fromString("00000000-0000-0000-0000-000000000801").nn)
   private val manufacturingId: ScheduledManufacturingId = ScheduledManufacturingId(UUID.fromString("00000000-0000-0000-0000-000000000802").nn)
   private val ref: ConsumptionRef = ConsumptionRef(orderId, manufacturingId)

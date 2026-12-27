@@ -1,10 +1,12 @@
 package io.github.nicolasfara.rstmanager.work.domain.order
 
-import java.time.Instant
+import java.time.{ Instant, ZoneOffset, ZonedDateTime }
 import java.util.UUID
 
 import io.github.nicolasfara.rstmanager.customer.domain.CustomerId
 import io.github.nicolasfara.rstmanager.hr.domain.EmployeeId
+import io.github.nicolasfara.rstmanager.time.DateTimes
+import io.github.nicolasfara.rstmanager.time.DateTimes.*
 import io.github.nicolasfara.rstmanager.warehouse.domain.{ Amount, Quantity, UnitPrice }
 import io.github.nicolasfara.rstmanager.warehouse.domain.material.MaterialId
 import io.github.nicolasfara.rstmanager.work.domain.manufacturing.{ ManufacturingCode, ManufacturingDependencies }
@@ -20,7 +22,6 @@ import io.github.nicolasfara.rstmanager.work.domain.task.scheduled.ScheduledTask
 import cats.Id
 import cats.data.NonEmptyList
 import cats.syntax.all.*
-import com.github.nscala_time.time.Imports.DateTime
 import edomata.core.{ CommandMessage, EdomatonResult, RequestContext }
 import edomata.syntax.all.*
 import io.github.iltotore.iron.*
@@ -28,8 +29,8 @@ import org.scalatest.flatspec.AnyFlatSpecLike
 import org.scalatest.matchers.should.Matchers.*
 
 class OrderServiceTest extends AnyFlatSpecLike:
-  private val day: DateTime = DateTime.parse("2026-06-15")
-  private val nextDay: DateTime = day.plusDays(1).nn
+  private val day: ZonedDateTime = ZonedDateTime.parse("2026-06-15T00:00:00Z")
+  private val nextDay: ZonedDateTime = day.plusDays(1).nn
   private val orderId: OrderId = OrderId(UUID.fromString("00000000-0000-0000-0000-000000000101").nn)
   private val customerId: CustomerId = CustomerId(UUID.fromString("00000000-0000-0000-0000-000000000102").nn)
   private val manufacturingId: ScheduledManufacturingId = ScheduledManufacturingId(UUID.fromString("00000000-0000-0000-0000-000000000103").nn)
@@ -357,16 +358,16 @@ class OrderServiceTest extends AnyFlatSpecLike:
       case other => fail(s"Unexpected result: $other")
 
   it should "stamp events with the command time instead of reading the clock" in:
-    val commandTime = new DateTime(Instant.parse("2026-06-14T12:00:00Z").nn.toEpochMilli)
+    val commandTime = DateTimes.at(Instant.parse("2026-06-14T12:00:00Z").nn, ZoneOffset.UTC)
     val data = orderData(NonEmptyList.one(manufacturing(tasks = NonEmptyList.of(task(), task(otherTaskId)))))
 
     run(Command.Suspend(None), InProgressOrder(data, nextDay)) match
-      case EdomatonResult.Accepted(newState: SuspendedOrder, _, _) => newState.pausedOn.getMillis shouldEqual commandTime.getMillis
+      case EdomatonResult.Accepted(newState: SuspendedOrder, _, _) => newState.pausedOn.epochMilli shouldEqual commandTime.epochMilli
       case other => fail(s"Unexpected result: $other")
     run(Command.CompleteTask(manufacturingId, taskId, TaskDuration(8)), InProgressOrder(data, nextDay)) match
       case EdomatonResult.Accepted(_, events, _) =>
         events.toChain.toList match
-          case List(ManufacturingTaskCompleted(_, _, _, Some(occurredOn))) => occurredOn.getMillis shouldEqual commandTime.getMillis
+          case List(ManufacturingTaskCompleted(_, _, _, Some(occurredOn))) => occurredOn.epochMilli shouldEqual commandTime.epochMilli
           case other => fail(s"Unexpected events: $other")
       case other => fail(s"Unexpected result: $other")
 
@@ -527,7 +528,7 @@ class OrderServiceTest extends AnyFlatSpecLike:
     val first = ScheduledManufacturing.InProgressManufacturing(manufacturing(NonEmptyList.of(pending, started, done)).info, day)
     val thirdTaskId = ScheduledTaskId(UUID.fromString("00000000-0000-0000-0000-000000000113").nn)
     val data = orderData(NonEmptyList.of(first, manufacturing(secondManufacturingId, NonEmptyList.one(task(thirdTaskId)))))
-    val commandTime = new DateTime(Instant.parse("2026-06-14T12:00:00Z").nn.toEpochMilli)
+    val commandTime = DateTimes.at(Instant.parse("2026-06-14T12:00:00Z").nn, ZoneOffset.UTC)
 
     run(Command.CompleteManufacturing(manufacturingId), InProgressOrder(data, nextDay)) match
       case EdomatonResult.Accepted(newState: InProgressOrder, events, notifications) =>
@@ -753,7 +754,7 @@ class OrderServiceTest extends AnyFlatSpecLike:
         newState.data.materialsCost shouldEqual Amount(7125L)
         events.toChain.toList match
           case List(ManufacturingMaterialsChanged(`manufacturingId`, `materials`, changedOn)) =>
-            changedOn.getMillis shouldEqual Instant.parse("2026-06-14T12:00:00Z").nn.toEpochMilli
+            changedOn.epochMilli shouldEqual Instant.parse("2026-06-14T12:00:00Z").nn.toEpochMilli
           case other => fail(s"Unexpected events: $other")
         notifications.toList shouldEqual List(Notification.SchedulingRecalculationRequested(orderId))
       case other => fail(s"Unexpected result: $other")
@@ -851,7 +852,7 @@ class OrderServiceTest extends AnyFlatSpecLike:
         events.toChain.toList match
           case List(OrderDeliveryDateChanged(changedTo, changedOn)) =>
             changedTo shouldEqual newDate
-            changedOn.getMillis shouldEqual Instant.parse("2026-06-14T12:00:00Z").nn.toEpochMilli
+            changedOn.epochMilli shouldEqual Instant.parse("2026-06-14T12:00:00Z").nn.toEpochMilli
           case other => fail(s"Unexpected events: $other")
         notifications.toList shouldEqual List(Notification.SchedulingRecalculationRequested(orderId))
       case other => fail(s"Unexpected result: $other")

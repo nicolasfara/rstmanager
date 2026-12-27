@@ -1,9 +1,10 @@
 package io.github.nicolasfara.rstmanager.planning.events
 
+import java.time.ZonedDateTime
+
 import io.github.nicolasfara.rstmanager.planning.*
 
 import cats.data.NonEmptyList
-import com.github.nscala_time.time.Imports.DateTime
 
 /**
  * Domain events emitted by the planning aggregate.
@@ -17,23 +18,23 @@ enum PlanningEvent derives CanEqual:
   case PlanningRequested(request: PlanningRequest)
 
   /** Legacy: task hours were assigned to one employee for one production day. */
-  case TaskSliceAssigned(slice: ScheduledTaskSlice, assignedOn: DateTime)
+  case TaskSliceAssigned(slice: ScheduledTaskSlice, assignedOn: ZonedDateTime)
 
   /** Legacy: an order received a new planned completion date from planning. */
-  case OrderDelayedByPlanning(delay: DelayedOrder, delayedOn: DateTime)
+  case OrderDelayedByPlanning(delay: DelayedOrder, delayedOn: ZonedDateTime)
 
   /** Legacy: a manufacturing cannot complete by its expected date. */
-  case ManufacturingDelayedByPlanning(delay: DelayedManufacturing, delayedOn: DateTime)
+  case ManufacturingDelayedByPlanning(delay: DelayedManufacturing, delayedOn: ZonedDateTime)
 
   /** Legacy: an order could not be planned with the known workforce and structural constraints. */
-  case OrderMarkedUnplanned(unplannedOrder: UnplannedOrder, markedOn: DateTime)
+  case OrderMarkedUnplanned(unplannedOrder: UnplannedOrder, markedOn: ZonedDateTime)
 
   /** Legacy: a non-fatal planning issue was detected. */
-  case PlanningWarningRaised(warning: PlanningWarning, raisedOn: DateTime)
+  case PlanningWarningRaised(warning: PlanningWarning, raisedOn: ZonedDateTime)
 
   /** A feasible schedule was computed and can be exposed as the final planning result. */
-  case ScheduleComputed(result: PlanningResult, computedOn: DateTime)
+  case ScheduleComputed(result: PlanningResult, computedOn: ZonedDateTime)
 
   /** The planning attempt hit terminal lifecycle or validation errors. */
-  case ScheduleRejected(errors: NonEmptyList[PlanningError], rejectedOn: DateTime)
+  case ScheduleRejected(errors: NonEmptyList[PlanningError], rejectedOn: ZonedDateTime)
 end PlanningEvent

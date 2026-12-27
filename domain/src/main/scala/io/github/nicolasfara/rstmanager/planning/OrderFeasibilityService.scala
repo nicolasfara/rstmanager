@@ -1,14 +1,16 @@
 package io.github.nicolasfara.rstmanager.planning
 
+import java.time.ZonedDateTime
+
 import scala.annotation.tailrec
 
 import io.github.nicolasfara.rstmanager.hr.domain.Employee
 import io.github.nicolasfara.rstmanager.hr.domain.calendar.CompanyCalendar
+import io.github.nicolasfara.rstmanager.time.DateTimes.*
 import io.github.nicolasfara.rstmanager.work.domain.manufacturing.scheduled.ScheduledManufacturingId
 import io.github.nicolasfara.rstmanager.work.domain.order.{ Order, OrderId, OrderNumber }
 import io.github.nicolasfara.rstmanager.work.domain.order.Order.InProgressOrder
 
-import com.github.nscala_time.time.Imports.DateTime
 import io.github.iltotore.iron.*
 
 /**
@@ -35,10 +37,15 @@ object OrderFeasibilityService:
    * @param plannedCompletion
    *   Its completion with the candidate in the plan; `None` when it could no longer be planned at all.
    */
-  final case class InducedDelay(orderId: OrderId, number: String, deadline: DateTime, plannedCompletion: Option[DateTime])
+  final case class InducedDelay(orderId: OrderId, number: String, deadline: ZonedDateTime, plannedCompletion: Option[ZonedDateTime])
 
   /** A manufacturing of the candidate that would finish after its own completion date. */
-  final case class LateManufacturing(manufacturingId: ScheduledManufacturingId, code: String, completionDate: DateTime, plannedCompletion: DateTime)
+  final case class LateManufacturing(
+      manufacturingId: ScheduledManufacturingId,
+      code: String,
+      completionDate: ZonedDateTime,
+      plannedCompletion: ZonedDateTime,
+  )
 
   /**
    * Outcome of a feasibility check.
@@ -52,11 +59,11 @@ object OrderFeasibilityService:
    *   through the client's date input); present only when the check found a delay it can fix and a run with it confirms it.
    */
   final case class FeasibilityResult(
-      plannedCompletion: Option[DateTime],
+      plannedCompletion: Option[ZonedDateTime],
       late: Boolean,
       lateManufacturings: List[LateManufacturing],
       inducedDelays: List[InducedDelay],
-      suggestedDeadline: Option[DateTime],
+      suggestedDeadline: Option[ZonedDateTime],
       unplannedReasons: List[UnplannedReason],
   ):
     /** Whether inserting the candidate as it is produces any delay or cannot be planned. */
@@ -76,7 +83,7 @@ object OrderFeasibilityService:
    *   The order about to be created, with its real priority and work deadline.
    */
   def check(
-      now: DateTime,
+      now: ZonedDateTime,
       openOrders: List[Order],
       employees: List[Employee],
       calendar: CompanyCalendar,
@@ -85,7 +92,7 @@ object OrderFeasibilityService:
 
   /** [[check]] with a custom bound on the deadline search (tests reach the out-of-steps fallback with it). */
   private[planning] def check(
-      now: DateTime,
+      now: ZonedDateTime,
       openOrders: List[Order],
       employees: List[Employee],
       calendar: CompanyCalendar,
@@ -115,15 +122,15 @@ object OrderFeasibilityService:
   private def suggest(
       runner: Runner,
       candidate: InProgressOrder,
-      completion: DateTime,
+      completion: ZonedDateTime,
       first: Evaluation,
       unavoidable: Set[OrderId],
       maxSearchSteps: Int,
-  ): Option[DateTime] =
+  ): Option[ZonedDateTime] =
     val original = day(candidate.promisedDeliveryDate, candidate.promisedDeliveryDate)
 
     @tailrec
-    def loop(deadline: DateTime, steps: Int): Option[DateTime] =
+    def loop(deadline: ZonedDateTime, steps: Int): Option[ZonedDateTime] =
       val evaluation = runner.evaluate(retarget(candidate, deadline))
       evaluation.plannedCompletion match
         case None => None
@@ -133,7 +140,7 @@ object OrderFeasibilityService:
         case Some(_) => fallback
 
     // Out of steps: the completion day of the candidate planned after every real order, kept only if a run with it confirms it.
-    def fallback: Option[DateTime] =
+    def fallback: Option[ZonedDateTime] =
       runner
         .evaluate(retarget(candidate, OrderSimulationService.horizon(runner.now)))
         .plannedCompletion
@@ -147,11 +154,11 @@ object OrderFeasibilityService:
    * Next deadline to try: never earlier than the planned completion, at least one day later than the current try, and past the deadline of the
    * earliest order the candidate still delays (so the priority policy plans the candidate after it). Expressed like `current` (see [[day]]).
    */
-  private def nextDeadline(current: DateTime, completion: DateTime, evaluation: Evaluation, unavoidable: Set[OrderId]): DateTime =
+  private def nextDeadline(current: ZonedDateTime, completion: ZonedDateTime, evaluation: Evaluation, unavoidable: Set[OrderId]): ZonedDateTime =
     val pastAvoidable = evaluation.inducedDelays
       .filterNot(delay => unavoidable.contains(delay.orderId))
       .map(delay => day(delay.deadline, current).plusDays(1).nn)
-      .minByOption(_.getMillis)
+      .minByOption(_.epochMilli)
     val dayAfter = current.plusDays(1).nn
     (day(completion, current) :: pastAvoidable.toList).foldLeft(dayAfter)((latest, next) => if next.isAfter(latest) then next else latest)
 
@@ -160,7 +167,7 @@ object OrderFeasibilityService:
    * completion date. The request cannot tell an inherited date from an explicit one on the deadline day, so the client mirrors this rule when it
    * applies the suggestion (`OrderDrafts.followSuggestedDeadline`).
    */
-  private def retarget(candidate: InProgressOrder, deadline: DateTime): InProgressOrder =
+  private def retarget(candidate: InProgressOrder, deadline: ZonedDateTime): InProgressOrder =
     val original = candidate.promisedDeliveryDate.toLocalDate.nn
     val manufacturings = candidate.data.setOfManufacturing.map { manufacturing =>
       if manufacturing.info.completionDate.toLocalDate.nn.isEqual(original) then manufacturing.withCompletionDate(deadline) else manufacturing
@@ -173,11 +180,11 @@ object OrderFeasibilityService:
    * Suggested deadlines are expressed like the candidate's deadline, which the client sends as a calendar day at midnight UTC: the suggestion it
    * sends back after "Usa data proposta" is then the very instant checked here.
    */
-  private def day(instant: DateTime, like: DateTime): DateTime = instant.toLocalDate.nn.toDateTimeAtStartOfDay(like.getZone).nn
+  private def day(instant: ZonedDateTime, like: ZonedDateTime): ZonedDateTime = instant.toLocalDate.nn.atStartOfDay(like.getZone).nn
 
   /** What one run with the candidate says, compared with the baseline run. */
   private final case class Evaluation(
-      plannedCompletion: Option[DateTime],
+      plannedCompletion: Option[ZonedDateTime],
       late: Boolean,
       lateManufacturings: List[LateManufacturing],
       inducedDelays: List[InducedDelay],
@@ -189,11 +196,11 @@ object OrderFeasibilityService:
     def acceptable(unavoidable: Set[OrderId]): Boolean =
       plannedCompletion.isDefined && !late && lateManufacturings.isEmpty && inducedIds.subsetOf(unavoidable)
 
-    def toResult(suggestion: Option[DateTime]): FeasibilityResult =
+    def toResult(suggestion: Option[ZonedDateTime]): FeasibilityResult =
       FeasibilityResult(plannedCompletion, late, lateManufacturings, inducedDelays, suggestion, unplannedReasons)
 
   /** Runs the scheduler over the open orders, alone (baseline, computed once) or with a candidate. */
-  private final case class Runner(now: DateTime, open: List[InProgressOrder], employees: List[Employee], calendar: CompanyCalendar):
+  private final case class Runner(now: ZonedDateTime, open: List[InProgressOrder], employees: List[Employee], calendar: CompanyCalendar):
     private val baseline = run(None)
     private val baselineLate: Set[OrderId] =
       baseline.delayedOrders.map(_.orderId).toSet ++ baseline.unplannedOrders.map(_.orderId)
@@ -201,12 +208,12 @@ object OrderFeasibilityService:
     def evaluate(candidate: InProgressOrder): Evaluation =
       val candidateId = candidate.data.id
       val outcome = run(Some(candidate))
-      val completion = outcome.slices.filter(_.orderId == candidateId).map(_.day).maxByOption(_.getMillis)
+      val completion = outcome.slices.filter(_.orderId == candidateId).map(_.day).maxByOption(_.epochMilli)
       outcome.unplannedOrders.find(_.orderId == candidateId) match
         case Some(unplanned) => Evaluation(None, false, Nil, inducedDelays(outcome, candidateId), unplanned.blockedTasks.toList.map(_.reason))
         case None =>
           // Work already fully done plans no slice: deliverable right away.
-          val done = completion.getOrElse(now.withTimeAtStartOfDay().nn)
+          val done = completion.getOrElse(now.startOfDay)
           Evaluation(
             Some(done),
             done.isAfter(candidate.promisedDeliveryDate),
@@ -237,7 +244,7 @@ object OrderFeasibilityService:
 
     private def inducedDelays(outcome: SchedulingOutcome, candidateId: OrderId): List[InducedDelay] =
       val late = outcome.delayedOrders.map(delay => delay.orderId -> Option(delay.plannedCompletion)).toMap
-      val unplanned = outcome.unplannedOrders.map(_.orderId -> Option.empty[DateTime]).toMap
+      val unplanned = outcome.unplannedOrders.map(_.orderId -> Option.empty[ZonedDateTime]).toMap
       val affected = late ++ unplanned
       open.flatMap { order =>
         val id = order.data.id

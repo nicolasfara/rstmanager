@@ -1,5 +1,6 @@
 package io.github.nicolasfara.rstmanager.work.domain.manufacturing.scheduled
 
+import java.time.ZonedDateTime
 import java.util.UUID
 
 import io.github.nicolasfara.rstmanager.hr.domain.EmployeeId
@@ -14,7 +15,6 @@ import io.github.nicolasfara.rstmanager.work.domain.task.scheduled.ScheduledTask
 
 import cats.data.NonEmptyList
 import cats.syntax.all.*
-import com.github.nscala_time.time.Imports.DateTime
 import io.github.iltotore.iron.*
 import org.scalacheck.Gen
 import org.scalatest.flatspec.AnyFlatSpecLike
@@ -22,7 +22,7 @@ import org.scalatest.matchers.should.Matchers.*
 import org.scalatestplus.scalacheck.ScalaCheckPropertyChecks
 
 class ScheduledManufacturingTest extends AnyFlatSpecLike, ScalaCheckPropertyChecks:
-  private val at: DateTime = DateTime.parse("2026-06-15T10:00:00Z")
+  private val at: ZonedDateTime = ZonedDateTime.parse("2026-06-15T10:00:00Z")
 
   // ---------------------------------------------------------------------------
   // Generators
@@ -63,7 +63,7 @@ class ScheduledManufacturingTest extends AnyFlatSpecLike, ScalaCheckPropertyChec
   private val fixedCode: String :| ManufacturingCode = "MFG-TEST".refineUnsafe[ManufacturingCode]
 
   private def genInfo(tasks: NonEmptyList[ScheduledTask]): Gen[ScheduledManufacturingInfo] =
-    genScheduledManufacturingId.map(ScheduledManufacturingInfo(_, fixedCode, DateTime.now(), tasks, ManufacturingDependencies()))
+    genScheduledManufacturingId.map(ScheduledManufacturingInfo(_, fixedCode, ZonedDateTime.now(), tasks, ManufacturingDependencies()))
 
   private val genNonEmptyTaskList: Gen[NonEmptyList[ScheduledTask]] =
     Gen.nonEmptyListOf(genScheduledTask).map(NonEmptyList.fromListUnsafe)

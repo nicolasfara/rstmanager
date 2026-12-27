@@ -1,6 +1,9 @@
 package io.github.nicolasfara.rstmanager.planning
 
+import java.time.ZonedDateTime
+
 import io.github.nicolasfara.rstmanager.hr.domain.{ DailyHours, EmployeeId }
+import io.github.nicolasfara.rstmanager.time.DateTimes.*
 import io.github.nicolasfara.rstmanager.work.domain.manufacturing.scheduled.ScheduledManufacturingId
 import io.github.nicolasfara.rstmanager.work.domain.order.OrderId
 import io.github.nicolasfara.rstmanager.work.domain.task.{ TaskDuration, TaskId }
@@ -8,7 +11,6 @@ import io.github.nicolasfara.rstmanager.work.domain.task.scheduled.ScheduledTask
 
 import cats.data.{ NonEmptyList, Validated, ValidatedNec }
 import cats.syntax.all.*
-import com.github.nscala_time.time.Imports.DateTime
 
 /**
  * Employee selected for one scheduled task slice.
@@ -65,7 +67,7 @@ final case class ScheduledTaskSlice(
     orderId: OrderId,
     manufacturingId: ScheduledManufacturingId,
     taskId: ScheduledTaskId,
-    day: DateTime,
+    day: ZonedDateTime,
     candidateEmployee: CandidateEmployee,
     remainingDurationAfterSlice: TaskDuration,
 )
@@ -82,17 +84,17 @@ final case class ScheduledTaskSlice(
  * @param slices
  *   Non-empty task slices planned for `day`.
  */
-final case class DailySchedule(day: DateTime, slices: NonEmptyList[ScheduledTaskSlice])
+final case class DailySchedule(day: ZonedDateTime, slices: NonEmptyList[ScheduledTaskSlice])
 
 object DailySchedule:
   /** Creates a daily schedule when it has at least one slice and every slice belongs to the same day. */
-  def create(day: DateTime, slices: List[ScheduledTaskSlice]): ValidatedNec[PlanningError, DailySchedule] =
+  def create(day: ZonedDateTime, slices: List[ScheduledTaskSlice]): ValidatedNec[PlanningError, DailySchedule] =
     NonEmptyList
       .fromList(slices)
       .toValidNec(PlanningError.EmptyDailySchedule(day))
       .andThen { nonEmptySlices =>
-        val scheduleDay = day.withTimeAtStartOfDay().nn
-        nonEmptySlices.find(slice => slice.day.withTimeAtStartOfDay().nn.getMillis != scheduleDay.getMillis) match
+        val scheduleDay = day.startOfDay
+        nonEmptySlices.find(slice => slice.day.startOfDay.epochMilli != scheduleDay.epochMilli) match
           case Some(slice) => PlanningError.TaskSliceOutsideScheduleDay(day, slice.day).invalidNec
           case None => DailySchedule(scheduleDay, nonEmptySlices).validNec
       }
@@ -105,11 +107,11 @@ object DailySchedule:
  * @param plannedCompletion
  *   The last day the new schedule plans work for the order, i.e. its earliest possible completion; after `deadline`.
  */
-final case class DelayedOrder(orderId: OrderId, deadline: DateTime, plannedCompletion: DateTime)
+final case class DelayedOrder(orderId: OrderId, deadline: ZonedDateTime, plannedCompletion: ZonedDateTime)
 
 object DelayedOrder:
   /** Creates an order delay when the planned completion date is after the work deadline. */
-  def create(orderId: OrderId, deadline: DateTime, plannedCompletion: DateTime): ValidatedNec[PlanningError, DelayedOrder] =
+  def create(orderId: OrderId, deadline: ZonedDateTime, plannedCompletion: ZonedDateTime): ValidatedNec[PlanningError, DelayedOrder] =
     Validated.condNec(
       plannedCompletion.isAfter(deadline),
       DelayedOrder(orderId, deadline, plannedCompletion),
@@ -124,8 +126,8 @@ object DelayedOrder:
 final case class DelayedManufacturing(
     orderId: OrderId,
     manufacturingId: ScheduledManufacturingId,
-    expectedCompletionDate: DateTime,
-    computedCompletionDate: DateTime,
+    expectedCompletionDate: ZonedDateTime,
+    computedCompletionDate: ZonedDateTime,
 )
 
 object DelayedManufacturing:
@@ -133,8 +135,8 @@ object DelayedManufacturing:
   def create(
       orderId: OrderId,
       manufacturingId: ScheduledManufacturingId,
-      expectedCompletionDate: DateTime,
-      computedCompletionDate: DateTime,
+      expectedCompletionDate: ZonedDateTime,
+      computedCompletionDate: ZonedDateTime,
   ): ValidatedNec[PlanningError, DelayedManufacturing] =
     Validated.condNec(
       computedCompletionDate.isAfter(expectedCompletionDate),
@@ -240,10 +242,10 @@ object PlanningResult:
       warnings: List[PlanningWarning],
   ): ValidatedNec[PlanningError, PlanningResult] =
     val scheduleInputs = slices
-      .groupByNel(_.day.withTimeAtStartOfDay().nn.getMillis)
+      .groupByNel(_.day.startOfDay.epochMilli)
       .values
       .toList
-      .map(daySlices => DailySchedule.create(daySlices.head.day.withTimeAtStartOfDay().nn, daySlices.toList))
+      .map(daySlices => DailySchedule.create(daySlices.head.day.startOfDay, daySlices.toList))
 
     scheduleInputs.sequence.andThen(create(_, delayedOrders, delayedManufacturings, unplannedOrders, warnings))
 end PlanningResult

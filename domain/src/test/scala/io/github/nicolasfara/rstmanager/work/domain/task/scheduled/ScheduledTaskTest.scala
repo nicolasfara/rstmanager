@@ -1,19 +1,19 @@
 package io.github.nicolasfara.rstmanager.work.domain.task.scheduled
 
+import java.time.ZonedDateTime
 import java.util.UUID
 
 import io.github.nicolasfara.rstmanager.work.domain.task.{ TaskDuration, TaskId }
 import io.github.nicolasfara.rstmanager.work.domain.task.scheduled.ScheduledTask.*
 import io.github.nicolasfara.rstmanager.work.domain.task.scheduled.ScheduledTaskError.*
 
-import com.github.nscala_time.time.Imports.DateTime
 import org.scalacheck.Gen
 import org.scalatest.flatspec.AnyFlatSpecLike
 import org.scalatest.matchers.should.Matchers.*
 import org.scalatestplus.scalacheck.ScalaCheckPropertyChecks
 
 class ScheduledTaskTest extends AnyFlatSpecLike, ScalaCheckPropertyChecks:
-  private val at: DateTime = DateTime.parse("2026-06-15T10:00:00Z")
+  private val at: ZonedDateTime = ZonedDateTime.parse("2026-06-15T10:00:00Z")
 
   // ---------------------------------------------------------------------------
   // Generators
@@ -61,7 +61,7 @@ class ScheduledTaskTest extends AnyFlatSpecLike, ScalaCheckPropertyChecks:
       taskId <- genTaskId
       expectedDuration <- genHours
       completedDuration <- genHours
-    yield CompletedTask(id, taskId, expectedDuration, completedDuration, DateTime.now())
+    yield CompletedTask(id, taskId, expectedDuration, completedDuration, ZonedDateTime.now())
 
   private val zeroHours: TaskDuration = TaskDuration.applyUnsafe(0)
 

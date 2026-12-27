@@ -1,5 +1,6 @@
 package io.github.nicolasfara.rstmanager.work.service
 
+import java.time.ZonedDateTime
 import java.util.{ Locale, UUID }
 
 import io.github.nicolasfara.rstmanager.customer.domain.CustomerId
@@ -24,7 +25,6 @@ import io.github.nicolasfara.rstmanager.work.domain.task.scheduled.ScheduledTask
 
 import cats.data.{ NonEmptyList, ValidatedNec }
 import cats.syntax.all.*
-import com.github.nscala_time.time.Imports.DateTime
 import io.circe.Codec
 import io.circe.generic.semiauto.deriveCodec
 import io.github.iltotore.iron.*
@@ -397,7 +397,7 @@ object OrderDtos:
         number: String :| OrderNumber,
         nextManufacturingId: () => UUID,
         catalog: MaterialCatalog,
-    ): ValidatedNec[String, (OrderData, DateTime)] =
+    ): ValidatedNec[String, (OrderData, ZonedDateTime)] =
       val manufacturingIds = manufacturings.map(_ => nextManufacturingId())
       val manufacturingList = manufacturings
         .zip(manufacturingIds)
@@ -689,7 +689,7 @@ object OrderDtos:
         )
       }
 
-    private def dataAndStatus(order: Order): Option[(OrderData, String, Option[DateTime])] = order match
+    private def dataAndStatus(order: Order): Option[(OrderData, String, Option[ZonedDateTime])] = order match
       case Order.NewOrder => None
       case Order.InProgressOrder(data, promised) => Some((data, "in_progress", Some(promised)))
       case Order.SuspendedOrder(data, promised, _, _) => Some((data, "suspended", Some(promised)))

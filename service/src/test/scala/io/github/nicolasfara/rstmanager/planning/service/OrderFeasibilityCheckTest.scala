@@ -1,18 +1,16 @@
 package io.github.nicolasfara.rstmanager.planning.service
 
-import java.time.LocalDate
+import java.time.{ LocalDate, ZonedDateTime }
 import java.util.UUID
 
 import io.github.nicolasfara.rstmanager.hr.domain.*
 import io.github.nicolasfara.rstmanager.hr.domain.calendar.CompanyCalendar
 import io.github.nicolasfara.rstmanager.planning.OrderFeasibilityService
 import io.github.nicolasfara.rstmanager.planning.service.PlanningApiDtos.OrderFeasibilityResponse
-import io.github.nicolasfara.rstmanager.time.JodaInterop.*
 import io.github.nicolasfara.rstmanager.warehouse.domain.BusinessCalendar
 import io.github.nicolasfara.rstmanager.work.domain.order.Order.InProgressOrder
 import io.github.nicolasfara.rstmanager.work.service.OrderDtos.{ ManufacturingDto, MaterialCatalog, OrderRequest, ScheduledTaskDto }
 
-import com.github.nscala_time.time.Imports.DateTime
 import io.github.iltotore.iron.*
 import org.scalatest.flatspec.AnyFlatSpecLike
 import org.scalatest.matchers.should.Matchers.*
@@ -23,7 +21,7 @@ import org.scalatest.matchers.should.Matchers.*
  */
 class OrderFeasibilityCheckTest extends AnyFlatSpecLike:
   private val monday: LocalDate = LocalDate.of(2026, 6, 15)
-  private val now: DateTime = monday.toJoda.toDateTimeAtStartOfDay(BusinessCalendar.zone).nn
+  private val now: ZonedDateTime = monday.atStartOfDay(BusinessCalendar.zone).nn
 
   private val workforce: List[Employee] = List(
     Employee(

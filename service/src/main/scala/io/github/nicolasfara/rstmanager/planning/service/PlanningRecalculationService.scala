@@ -6,6 +6,7 @@ import io.github.nicolasfara.rstmanager.hr.domain.Employee
 import io.github.nicolasfara.rstmanager.hr.domain.calendar.CompanyCalendar
 import io.github.nicolasfara.rstmanager.planning.{ PlanningError, PlanningRequest, PlanningRequestId, PlanningTrigger }
 import io.github.nicolasfara.rstmanager.planning.service.PlanningApiDtos.PlanningDomainErrorDto
+import io.github.nicolasfara.rstmanager.time.DateTimes.*
 import io.github.nicolasfara.rstmanager.work.domain.order.Order
 
 import cats.data.NonEmptyChain
@@ -99,7 +100,7 @@ object PlanningRecalculationService:
         requestedOn <- clock.now
       yield PlanningRequest(
         PlanningRequestId(requestId),
-        requestedOn.withTimeAtStartOfDay().nn,
+        requestedOn.startOfDay,
         cause.trigger,
         requestedOn,
         snapshot.orders.map(_.data.id),

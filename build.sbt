@@ -24,7 +24,6 @@ lazy val projectScalacOptions = Seq(
 //  "-explain"
 )
 lazy val sharedDependencies = Seq(
-  "com.github.nscala-time" %% "nscala-time" % "3.2.0",
   "io.circe" %% "circe-core" % circeVersion,
   "io.circe" %% "circe-generic" % circeVersion,
   "io.github.iltotore" %% "iron" % "3.4.1",

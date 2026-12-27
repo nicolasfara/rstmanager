@@ -1,5 +1,6 @@
 package io.github.nicolasfara.rstmanager.work.domain.task.scheduled
 
+import java.time.ZonedDateTime
 import java.util.UUID
 
 import io.github.nicolasfara.rstmanager.work.domain.task.{ TaskDuration, TaskId }
@@ -7,7 +8,6 @@ import io.github.nicolasfara.rstmanager.work.domain.task.scheduled.ScheduledTask
 
 import cats.data.*
 import cats.syntax.all.*
-import com.github.nscala_time.time.Imports.DateTime
 import io.github.iltotore.iron.*
 import io.github.iltotore.iron.cats.*
 import monocle.syntax.all.*
@@ -47,7 +47,7 @@ enum ScheduledTask(val id: ScheduledTaskId, val taskId: TaskId, val expectedDura
       override val taskId: TaskId,
       override val expectedDuration: TaskDuration,
       override val completedDuration: TaskDuration,
-      completionDate: DateTime,
+      completionDate: ZonedDateTime,
   ) extends ScheduledTask(id, taskId, expectedDuration)
   case PendingTask(override val id: ScheduledTaskId, override val taskId: TaskId, override val expectedDuration: TaskDuration)
       extends ScheduledTask(id, taskId, expectedDuration)
@@ -99,13 +99,13 @@ enum ScheduledTask(val id: ScheduledTaskId, val taskId: TaskId, val expectedDura
    *
    * Unlike [[advanceInProgressTask]], this works from any state, so it can start a pending task or reopen a completed one.
    */
-  def setProgress(completed: TaskDuration, at: DateTime): ScheduledTask = withDuration(expectedDuration, completed, at)
+  def setProgress(completed: TaskDuration, at: ZonedDateTime): ScheduledTask = withDuration(expectedDuration, completed, at)
 
   /**
    * Changes the total expected duration while preserving the completed duration, re-deriving the task state accordingly (a task whose completed
    * duration now covers the new estimate becomes completed, and vice versa).
    */
-  def changeExpectedDuration(newExpectedDuration: TaskDuration, at: DateTime): ScheduledTask =
+  def changeExpectedDuration(newExpectedDuration: TaskDuration, at: ZonedDateTime): ScheduledTask =
     withDuration(newExpectedDuration, completedDuration, at)
 
   /**
@@ -120,7 +120,7 @@ enum ScheduledTask(val id: ScheduledTaskId, val taskId: TaskId, val expectedDura
     case PendingTask(id, taskId, _) => PendingTask(id, taskId, newExpectedDuration)
 
   /** Re-derives the state from the durations; a task that was already completed keeps its original completion timestamp. */
-  private def withDuration(expected: TaskDuration, completed: TaskDuration, at: DateTime): ScheduledTask =
+  private def withDuration(expected: TaskDuration, completed: TaskDuration, at: ZonedDateTime): ScheduledTask =
     if completed.value >= expected.value then
       val completionDate = this match
         case CompletedTask(_, _, _, _, completedOn) => completedOn
@@ -133,14 +133,14 @@ enum ScheduledTask(val id: ScheduledTaskId, val taskId: TaskId, val expectedDura
    * Closes the task at `at` whatever its state, as when its whole order is completed by hand: an open task becomes completed with its work covering
    * the estimate (the work already recorded, when it is more); a completed task is unchanged.
    */
-  def closeAt(at: DateTime): ScheduledTask = this match
+  def closeAt(at: ZonedDateTime): ScheduledTask = this match
     case completed @ CompletedTask(_, _, _, _, _) => completed
     case open =>
       val work = if open.completedDuration.value >= expectedDuration.value then open.completedDuration else expectedDuration
       CompletedTask(id, taskId, expectedDuration, work, at)
 
   /** Completes an in-progress task, recording `at` as the completion timestamp. */
-  def completeTask(withDuration: TaskDuration, at: DateTime): Either[ScheduledTaskError, ScheduledTask] = this match
+  def completeTask(withDuration: TaskDuration, at: ZonedDateTime): Either[ScheduledTaskError, ScheduledTask] = this match
     case InProgressTask(id, taskId, expectedDuration, completedDuration) =>
       Right(CompletedTask(id, taskId, expectedDuration, completedDuration + withDuration, at))
     case CompletedTask(_, _, _, _, _) => Left(ScheduledTaskError.TaskAlreadyCompleted)

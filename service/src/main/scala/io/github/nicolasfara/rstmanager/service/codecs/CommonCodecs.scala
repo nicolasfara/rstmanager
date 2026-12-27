@@ -1,13 +1,14 @@
 package io.github.nicolasfara.rstmanager.service.codecs
 
-import java.time.LocalDate
+import java.time.{ LocalDate, LocalDateTime, ZoneOffset, ZonedDateTime }
+import java.time.format.DateTimeFormatter
+import java.time.temporal.ChronoUnit
 import java.util.UUID
 
 import io.github.nicolasfara.rstmanager.customer.domain.CustomerId
 import io.github.nicolasfara.rstmanager.hr.domain.{ DailyHours, EmployeeId, WeeklyHours }
 import io.github.nicolasfara.rstmanager.hr.domain.calendar.ClosureId
 import io.github.nicolasfara.rstmanager.planning.PlanningRequestId
-import io.github.nicolasfara.rstmanager.time.JodaInterop.*
 import io.github.nicolasfara.rstmanager.warehouse.domain.{ Amount, Quantity, SignedQuantity, UnitPrice }
 import io.github.nicolasfara.rstmanager.warehouse.domain.deliverynote.DeliveryNoteId
 import io.github.nicolasfara.rstmanager.warehouse.domain.material.{ MaterialId, MovementId }
@@ -19,22 +20,39 @@ import io.github.nicolasfara.rstmanager.work.domain.task.{ TaskDuration, TaskId 
 import io.github.nicolasfara.rstmanager.work.domain.task.scheduled.ScheduledTaskId
 
 import cats.syntax.all.*
-import com.github.nscala_time.time.Imports.*
 import io.circe.{ Codec, Decoder, Encoder, KeyDecoder, KeyEncoder }
 
 /**
- * Circe codecs shared by every entity codec: `DateTime`, calendar days (`LocalDate`), the opaque refined-int budget/effort types, and the warehouse
- * fixed-point values.
+ * Circe codecs shared by every entity codec: `ZonedDateTime`, calendar days (`LocalDate`), the opaque refined-int budget/effort types, and the
+ * warehouse fixed-point values.
  *
  * The opaque `RefinedType` companions (`TaskDuration`, `WeeklyHours`, `DailyHours`, `Quantity`, `UnitPrice`, …) are not visible as `Int :| C` outside
  * their definition, so `iron-circe` cannot derive them; they get explicit codecs that re-validate on read. Direct `A :| C` fields are handled by the
  * `iron-circe` givens imported where needed.
  */
 object CommonCodecs:
-  given Codec[DateTime] = Codec.from(
-    Decoder.decodeString.emap(raw => Either.catchNonFatal(DateTime.parse(raw)).leftMap(_ => s"Invalid ISO-8601 date-time: $raw")),
-    Encoder.encodeString.contramap(_.toString),
-  )
+  /**
+   * Date-times as they are written: ISO-8601 with milliseconds and the offset (`Z` for UTC), e.g. `2026-06-15T09:30:00.000+02:00`. It is the format
+   * Joda-Time wrote, so stored events and API payloads keep their shape; the frontend reads the calendar day from the first ten characters.
+   */
+  private val dateTimeFormat = DateTimeFormatter.ofPattern("uuuu-MM-dd'T'HH:mm:ss.SSSXXX").nn
+
+  /** A date-time as it is written: see [[dateTimeFormat]]. */
+  def formatDateTime(dateTime: ZonedDateTime): String = dateTime.format(dateTimeFormat).nn
+
+  /**
+   * Reads an ISO-8601 date-time in the offset it is written with, to the millisecond. As the Joda-Time parser it replaces, it also takes a date-time
+   * without offset or a bare date (at midnight): those are read in UTC, the zone of the server that wrote them.
+   */
+  def parseDateTime(raw: String): Either[String, ZonedDateTime] =
+    Either
+      .catchNonFatal(ZonedDateTime.parse(raw).nn)
+      .orElse(Either.catchNonFatal(LocalDateTime.parse(raw).nn.atZone(ZoneOffset.UTC).nn))
+      .orElse(Either.catchNonFatal(LocalDate.parse(raw).nn.atStartOfDay(ZoneOffset.UTC).nn))
+      .map(_.truncatedTo(ChronoUnit.MILLIS).nn)
+      .leftMap(_ => s"Invalid ISO-8601 date-time: $raw")
+
+  given Codec[ZonedDateTime] = Codec.from(Decoder.decodeString.emap(parseDateTime), Encoder.encodeString.contramap(formatDateTime))
 
   /**
    * Reads a calendar day written either as `YYYY-MM-DD` or as an ISO-8601 date-time, in which case its date is taken in the offset it was written
@@ -44,7 +62,7 @@ object CommonCodecs:
   def parseCalendarDay(raw: String): Either[String, LocalDate] =
     Either
       .catchNonFatal(LocalDate.parse(raw))
-      .orElse(Either.catchNonFatal(DateTime.parse(raw).calendarDay))
+      .orElse(parseDateTime(raw).map(_.toLocalDate.nn))
       .leftMap(_ => s"Invalid ISO-8601 date: $raw")
 
   /** Calendar days are written as `YYYY-MM-DD` and read with [[parseCalendarDay]]. */

@@ -78,15 +78,20 @@ Build con `-Werror -Wunused:all -Yexplicit-nulls -Wsafe-init
   `PlanningFreshnessGuard`); il ricalcolo giornaliero ha un command id per
   giorno, quindi al più uno al giorno. Mai polling periodico di ricalcolo.
   L'ora del planning si legge solo da `PlanningClock` (fuso aziendale), mai
-  `DateTime.now()` nel fuso del server.
+  `ZonedDateTime.now()` nel fuso del server.
 - Gli eventi persistiti e i codec JSON sono schema append-only: preserva la
   decodifica retro-compatibile quando evolvi eventi/DTO.
-- Il dominio non legge mai orologio né RNG (`DateTime.now`, `randomUUID`):
+- Il dominio non legge mai orologio né RNG (`Instant.now`, `randomUUID`):
   le decisioni ricevono `now` dal servizio, che usa l'ora del comando
   (`context.command.time`); il fold (`transition`) usa solo timestamp
   presenti negli eventi, così il replay è deterministico.
 - I giorni di calendario HR (contratti, override, ferie) sono `LocalDate`
   con estremi inclusivi; il confronto avviene sul giorno, mai su istanti
-  `DateTime` (che dipendono dal fuso).
+  `ZonedDateTime` (che dipendono dal fuso).
+- Date-time: `java.time.ZonedDateTime` (niente Joda), con gli helper di
+  `time/DateTimes` (`startOfDay`, `epochMilli`, `at` troncato al ms). Il
+  formato su JSON/API è quello storico di Joda, `…ss.SSSXXX` (vedi
+  `CommonCodecs.formatDateTime`/`parseDateTime`): mai `toString`, che cambia
+  forma e romperebbe gli eventi e il `take(10)` del frontend.
 - Le invarianti degli aggregati si verificano nelle decisioni (`decide`),
   non nel fold: il fold deve accettare ogni evento già persistito.

@@ -1,5 +1,6 @@
 package io.github.nicolasfara.rstmanager.planning.service
 
+import java.time.ZonedDateTime
 import java.util.UUID
 
 import io.github.nicolasfara.rstmanager.planning.{ OrderFeasibilityService, OrderSimulationService, PlanningError }
@@ -19,7 +20,6 @@ import io.github.nicolasfara.rstmanager.work.service.OrderDtos.{ MaterialCatalog
 import cats.data.{ NonEmptyChain, NonEmptyList }
 import cats.effect.IO
 import cats.syntax.all.*
-import com.github.nscala_time.time.Imports.DateTime
 import sttp.model.StatusCode
 import sttp.tapir.*
 import sttp.tapir.json.circe.*
@@ -110,7 +110,7 @@ object PlanningRoutes:
       backend: PlanningApp.PlanningBackend,
       gateway: PlanningEntityGateway,
       recalculator: PlanningRecalculator,
-      now: DateTime,
+      now: ZonedDateTime,
       input: PlanningAttemptInput,
   ): IO[Either[ApiFailure, PlanningAttemptResponse]] =
     recalculator.serialized(

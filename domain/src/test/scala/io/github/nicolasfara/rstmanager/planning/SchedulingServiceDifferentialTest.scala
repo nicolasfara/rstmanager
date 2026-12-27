@@ -1,11 +1,10 @@
 package io.github.nicolasfara.rstmanager.planning
 
-import java.time.LocalDate
+import java.time.{ LocalDate, ZonedDateTime }
 
 import io.github.nicolasfara.rstmanager.customer.domain.CustomerId
 import io.github.nicolasfara.rstmanager.hr.domain.*
 import io.github.nicolasfara.rstmanager.hr.domain.calendar.{ ClosureId, CompanyCalendar, CompanyClosure }
-import io.github.nicolasfara.rstmanager.time.JodaInterop.*
 import io.github.nicolasfara.rstmanager.work.domain.manufacturing.{ ManufacturingCode, ManufacturingDependencies }
 import io.github.nicolasfara.rstmanager.work.domain.manufacturing.scheduled.{
   ScheduledManufacturing,
@@ -18,7 +17,6 @@ import io.github.nicolasfara.rstmanager.work.domain.task.{ TaskDuration, TaskId 
 import io.github.nicolasfara.rstmanager.work.domain.task.scheduled.{ ScheduledTask, ScheduledTaskId }
 
 import cats.data.NonEmptyList
-import com.github.nscala_time.time.Imports.DateTime
 import io.github.iltotore.iron.*
 import org.scalacheck.Gen
 import org.scalatest.flatspec.AnyFlatSpecLike
@@ -36,11 +34,11 @@ import org.scalatestplus.scalacheck.ScalaCheckPropertyChecks
 class SchedulingServiceDifferentialTest extends AnyFlatSpecLike, ScalaCheckPropertyChecks:
   given PropertyCheckConfiguration = PropertyCheckConfiguration(minSuccessful = 300)
 
-  private val monday: DateTime = DateTime.parse("2026-06-15")
+  private val monday: ZonedDateTime = ZonedDateTime.parse("2026-06-15T00:00:00Z")
 
-  private def day(offset: Int): DateTime = monday.plusDays(offset).nn
+  private def day(offset: Int): ZonedDateTime = monday.plusDays(offset).nn
 
-  private def date(offset: Int): LocalDate = day(offset).calendarDay
+  private def date(offset: Int): LocalDate = day(offset).toLocalDate
 
   private val genEmployee: Gen[Employee] =
     for

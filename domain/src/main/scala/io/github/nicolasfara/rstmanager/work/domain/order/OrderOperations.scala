@@ -1,5 +1,7 @@
 package io.github.nicolasfara.rstmanager.work.domain.order
 
+import java.time.ZonedDateTime
+
 import io.github.nicolasfara.rstmanager.hr.domain.EmployeeId
 import io.github.nicolasfara.rstmanager.warehouse.domain.material.MaterialId
 import io.github.nicolasfara.rstmanager.work.domain.manufacturing.{ ManufacturingDependencies, ManufacturingDependencyError }
@@ -19,7 +21,6 @@ import io.github.nicolasfara.rstmanager.work.domain.task.scheduled.{ ScheduledTa
 
 import cats.data.NonEmptyList
 import cats.syntax.all.*
-import com.github.nscala_time.time.Imports.DateTime
 import io.github.iltotore.iron.*
 import monocle.syntax.all.*
 
@@ -69,7 +70,7 @@ object OrderOperations:
       manufacturingId: ScheduledManufacturingId,
       taskId: ScheduledTaskId,
       completedDuration: TaskDuration,
-      occurredOn: Option[DateTime],
+      occurredOn: Option[ZonedDateTime],
   ): Either[OrderError, ActiveOrder] =
     updateManufacturingAt(order, manufacturingId, occurredOn)((manufacturing, at) => manufacturing.setTaskProgress(taskId, completedDuration, at))
 
@@ -79,7 +80,7 @@ object OrderOperations:
       manufacturingId: ScheduledManufacturingId,
       taskId: ScheduledTaskId,
       expectedDuration: TaskDuration,
-      occurredOn: Option[DateTime],
+      occurredOn: Option[ZonedDateTime],
   ): Either[OrderError, ActiveOrder] =
     updateManufacturingAt(order, manufacturingId, occurredOn) { (manufacturing, at) =>
       manufacturing.changeTaskExpectedDuration(taskId, expectedDuration, at)
@@ -91,7 +92,7 @@ object OrderOperations:
       manufacturingId: ScheduledManufacturingId,
       taskId: ScheduledTaskId,
       withDuration: TaskDuration,
-      occurredOn: Option[DateTime],
+      occurredOn: Option[ZonedDateTime],
   ): Either[OrderError, ActiveOrder] =
     updateManufacturingAt(order, manufacturingId, occurredOn)((manufacturing, at) => manufacturing.completeTask(taskId, withDuration, at))
 
@@ -100,7 +101,7 @@ object OrderOperations:
       order: ActiveOrder,
       manufacturingId: ScheduledManufacturingId,
       taskId: ScheduledTaskId,
-      occurredOn: Option[DateTime],
+      occurredOn: Option[ZonedDateTime],
   ): Either[OrderError, ActiveOrder] =
     updateManufacturingAt(order, manufacturingId, occurredOn)((manufacturing, at) => manufacturing.revertTaskToInProgress(taskId, at))
 
@@ -110,12 +111,12 @@ object OrderOperations:
       manufacturingId: ScheduledManufacturingId,
       status: ManufacturingStatus,
       reason: Option[String],
-      changedOn: DateTime,
+      changedOn: ZonedDateTime,
   ): Either[OrderError, ActiveOrder] =
     updateManufacturing(order, manufacturingId)(_.changeStatus(status, reason, changedOn))
 
   /** Closes one of the order manufacturings at `at`, completing every task still open (see [[ScheduledManufacturing.closeAt]]). */
-  def completeManufacturing(order: ActiveOrder, manufacturingId: ScheduledManufacturingId, at: DateTime): Either[OrderError, ActiveOrder] =
+  def completeManufacturing(order: ActiveOrder, manufacturingId: ScheduledManufacturingId, at: ZonedDateTime): Either[OrderError, ActiveOrder] =
     updateManufacturing(order, manufacturingId)(_.closeAt(at).asRight)
 
   /**
@@ -126,7 +127,7 @@ object OrderOperations:
       order: ActiveOrder,
       manufacturingId: ScheduledManufacturingId,
       taskIds: NonEmptyList[ScheduledTaskId],
-      at: DateTime,
+      at: ZonedDateTime,
   ): Either[OrderError, ActiveOrder] =
     updateManufacturing(order, manufacturingId)(_.closeTasksAt(taskIds.toList.toSet, at).asRight)
 
@@ -159,7 +160,7 @@ object OrderOperations:
   def changeManufacturingCompletionDate(
       order: ActiveOrder,
       manufacturingId: ScheduledManufacturingId,
-      completionDate: DateTime,
+      completionDate: ZonedDateTime,
   ): Either[OrderError, ActiveOrder] =
     updateManufacturing(order, manufacturingId)(_.withCompletionDate(completionDate).asRight)
 
@@ -368,8 +369,8 @@ object OrderOperations:
   private def updateManufacturingAt(
       order: ActiveOrder,
       manufacturingId: ScheduledManufacturingId,
-      occurredOn: Option[DateTime],
-  )(update: (ScheduledManufacturing, DateTime) => Either[ScheduledManufacturingError, ScheduledManufacturing]): Either[OrderError, ActiveOrder] =
+      occurredOn: Option[ZonedDateTime],
+  )(update: (ScheduledManufacturing, ZonedDateTime) => Either[ScheduledManufacturingError, ScheduledManufacturing]): Either[OrderError, ActiveOrder] =
     updateManufacturing(order, manufacturingId)(update(_, occurredOn.getOrElse(dataOf(order).creationDate)))
 
   /** Applies a manufacturing-level update to the targeted manufacturing. */

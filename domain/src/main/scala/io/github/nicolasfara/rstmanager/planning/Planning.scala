@@ -1,5 +1,7 @@
 package io.github.nicolasfara.rstmanager.planning
 
+import java.time.ZonedDateTime
+
 import io.github.nicolasfara.rstmanager.planning.Planning.*
 import io.github.nicolasfara.rstmanager.planning.PlanningError.*
 import io.github.nicolasfara.rstmanager.planning.events.PlanningEvent
@@ -7,7 +9,6 @@ import io.github.nicolasfara.rstmanager.planning.events.PlanningEvent.*
 
 import cats.data.{ NonEmptyList, ValidatedNec }
 import cats.syntax.all.*
-import com.github.nscala_time.time.Imports.DateTime
 import edomata.core.*
 import edomata.syntax.all.*
 
@@ -49,10 +50,10 @@ enum Planning derives CanEqual:
   )
 
   /** Feasible planning attempt with its final day-by-day result. */
-  case CompletedPlanning(request: PlanningRequest, result: PlanningResult, completedOn: DateTime)
+  case CompletedPlanning(request: PlanningRequest, result: PlanningResult, completedOn: ZonedDateTime)
 
   /** Rejected planning attempt with one or more terminal errors for user-facing reporting. */
-  case RejectedPlanning(request: PlanningRequest, errors: NonEmptyList[PlanningError], rejectedOn: DateTime)
+  case RejectedPlanning(request: PlanningRequest, errors: NonEmptyList[PlanningError], rejectedOn: ZonedDateTime)
 
   /** Starts a planning attempt when no other attempt is in progress. */
   def request(request: PlanningRequest): Decision[PlanningError, PlanningEvent, Planning] = this.decide {
@@ -64,7 +65,7 @@ enum Planning derives CanEqual:
    * Concludes an active attempt with the scheduler outcome, recorded as a single event: `ScheduleComputed` with the full day-by-day result, or
    * `ScheduleRejected` with every reason when the outcome does not form a valid result.
    */
-  def conclude(outcome: SchedulingOutcome, now: DateTime): Decision[PlanningError, PlanningEvent, Planning] = this.decide {
+  def conclude(outcome: SchedulingOutcome, now: ZonedDateTime): Decision[PlanningError, PlanningEvent, Planning] = this.decide {
     case _: InProgressPlanning =>
       PlanningResult
         .fromSlices(outcome.slices, outcome.delayedOrders, outcome.delayedManufacturings, outcome.unplannedOrders, outcome.warnings)
@@ -76,7 +77,7 @@ enum Planning derives CanEqual:
    * First production day the current plan was computed from (`PlanningRequest.startOn` of the latest attempt), or `None` before any attempt. A plan
    * anchored to a day before today still assigns work to past days and must be recomputed.
    */
-  def plannedFrom: Option[DateTime] = this match
+  def plannedFrom: Option[ZonedDateTime] = this match
     case NewPlanning => None
     case InProgressPlanning(request, _, _, _, _, _) => Some(request.startOn)
     case CompletedPlanning(request, _, _) => Some(request.startOn)

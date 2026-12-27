@@ -1,5 +1,6 @@
 package io.github.nicolasfara.rstmanager.work.domain.order
 
+import java.time.ZonedDateTime
 import java.util.UUID
 
 import io.github.nicolasfara.rstmanager.customer.domain.CustomerId
@@ -8,7 +9,6 @@ import io.github.nicolasfara.rstmanager.work.domain.manufacturing.scheduled.{ Ma
 import io.github.nicolasfara.rstmanager.work.domain.order.OrderDependencies.*
 
 import cats.data.NonEmptyList
-import com.github.nscala_time.time.Imports.*
 import io.github.iltotore.iron.*
 import io.github.iltotore.iron.constraint.all.*
 import monocle.syntax.all.*
@@ -55,8 +55,8 @@ final case class OrderData(
     id: OrderId,
     number: String :| OrderNumber,
     customerId: CustomerId,
-    creationDate: DateTime,
-    deliveryDate: DateTime,
+    creationDate: ZonedDateTime,
+    deliveryDate: ZonedDateTime,
     priority: OrderPriority,
     setOfManufacturing: NonEmptyList[ScheduledManufacturing],
     description: Option[String] = None,
@@ -69,7 +69,7 @@ final case class OrderData(
   def allManufacturingsCompleted: Boolean = setOfManufacturing.forall(_.status == ManufacturingStatus.Completed)
 
   /** Closes every manufacturing (and every task) still open at `at`: see [[ScheduledManufacturing.closeAt]]. */
-  def closeAllWork(at: DateTime): OrderData = this.focus(_.setOfManufacturing).modify(_.map(_.closeAt(at)))
+  def closeAllWork(at: ZonedDateTime): OrderData = this.focus(_.setOfManufacturing).modify(_.map(_.closeAt(at)))
 
   /** Sets (or clears) the order description. */
   def withDescription(newDescription: Option[String]): OrderData =

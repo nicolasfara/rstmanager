@@ -1,5 +1,6 @@
 package io.github.nicolasfara.rstmanager.planning
 
+import java.time.ZonedDateTime
 import java.util.UUID
 
 import io.github.nicolasfara.rstmanager.customer.domain.CustomerId
@@ -17,7 +18,6 @@ import io.github.nicolasfara.rstmanager.work.domain.task.scheduled.ScheduledTask
 
 import cats.data.{ NonEmptyList, ValidatedNec }
 import cats.syntax.all.*
-import com.github.nscala_time.time.Imports.DateTime
 import io.github.iltotore.iron.*
 import org.scalatest.flatspec.AnyFlatSpecLike
 import org.scalatest.matchers.should.Matchers.*
@@ -26,8 +26,8 @@ class PlanningModelTest extends AnyFlatSpecLike:
   private def validOrFail[A](value: ValidatedNec[PlanningError, A]): A =
     value.fold(errors => fail(errors.toChain.toList.mkString(", ")), identity)
 
-  private val day: DateTime = DateTime.parse("2026-06-15")
-  private val nextDay: DateTime = day.plusDays(1).nn
+  private val day: ZonedDateTime = ZonedDateTime.parse("2026-06-15T00:00:00Z")
+  private val nextDay: ZonedDateTime = day.plusDays(1).nn
   private val employeeId: EmployeeId = EmployeeId(UUID.fromString("00000000-0000-0000-0000-000000000001").nn)
   private val orderId: OrderId = OrderId(UUID.fromString("00000000-0000-0000-0000-000000000002").nn)
   private val manufacturingId: ScheduledManufacturingId = ScheduledManufacturingId(UUID.fromString("00000000-0000-0000-0000-000000000003").nn)
@@ -41,12 +41,12 @@ class PlanningModelTest extends AnyFlatSpecLike:
 
   private def slice: ScheduledTaskSlice = sliceForDay(day)
 
-  private def sliceForDay(sliceDay: DateTime): ScheduledTaskSlice =
+  private def sliceForDay(sliceDay: ZonedDateTime): ScheduledTaskSlice =
     ScheduledTaskSlice(orderId, manufacturingId, taskId, sliceDay, candidate, TaskDuration(12))
 
   private def dailySchedule: DailySchedule = dailyScheduleForDay(day)
 
-  private def dailyScheduleForDay(scheduleDay: DateTime): DailySchedule =
+  private def dailyScheduleForDay(scheduleDay: ZonedDateTime): DailySchedule =
     validOrFail(DailySchedule.create(scheduleDay, List(sliceForDay(scheduleDay))))
 
   private def planningResult: PlanningResult =
@@ -66,8 +66,8 @@ class PlanningModelTest extends AnyFlatSpecLike:
   private def orderData(
       id: OrderId,
       priority: OrderPriority,
-      creationDate: DateTime,
-      deliveryDate: DateTime,
+      creationDate: ZonedDateTime,
+      deliveryDate: ZonedDateTime,
   ): OrderData =
     OrderData(
       id,

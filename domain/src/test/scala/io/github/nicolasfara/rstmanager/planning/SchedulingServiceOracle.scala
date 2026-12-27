@@ -1,12 +1,12 @@
 package io.github.nicolasfara.rstmanager.planning
 
-import java.time.LocalDate
+import java.time.{ LocalDate, ZonedDateTime }
 
 import scala.annotation.tailrec
 
 import io.github.nicolasfara.rstmanager.hr.domain.{ DailyHours, Employee, EmployeeId, VacationOverride, WorkingDayOverride }
 import io.github.nicolasfara.rstmanager.hr.domain.calendar.CompanyCalendar
-import io.github.nicolasfara.rstmanager.time.JodaInterop.*
+import io.github.nicolasfara.rstmanager.time.DateTimes.*
 import io.github.nicolasfara.rstmanager.work.domain.manufacturing.ManufacturingDependencyError.CycleDetected
 import io.github.nicolasfara.rstmanager.work.domain.manufacturing.scheduled.{ ScheduledManufacturing, ScheduledManufacturingId }
 import io.github.nicolasfara.rstmanager.work.domain.order.{ Order, OrderDependencies, OrderDependencyError, OrderId }
@@ -16,7 +16,6 @@ import io.github.nicolasfara.rstmanager.work.domain.task.scheduled.{ ScheduledTa
 
 import cats.data.NonEmptyList
 import cats.syntax.all.*
-import com.github.nscala_time.time.Imports.DateTime
 
 /**
  * Frozen copy of [[SchedulingService]] as it was before the capacity-horizon optimization (review item D18), kept in the tests as an oracle: the
@@ -72,19 +71,19 @@ private[planning] object SchedulingServiceOracle:
    * When `day` is the same calendar day as `now`, each employee's hours are capped to the working time still remaining in the standard 09:00-18:00
    * workday (with its 13:00-14:00 lunch break), so capacity reflects what is actually left of the day rather than the full budgeted amount.
    */
-  def dailyCapacity(day: DateTime, employees: List[Employee], now: DateTime, calendar: CompanyCalendar): Map[EmployeeId, DailyHours] =
+  def dailyCapacity(day: ZonedDateTime, employees: List[Employee], now: ZonedDateTime, calendar: CompanyCalendar): Map[EmployeeId, DailyHours] =
     val cap = remainingWorkingHoursToday(day, now)
     employees.view
-      .map(employee => employee.id -> capHours(employee.hoursOn(day.calendarDay, calendar), cap))
+      .map(employee => employee.id -> capHours(employee.hoursOn(day.toLocalDate, calendar), cap))
       .filter { case (_, hours) => hours.value > 0 }
       .toMap
 
-  private def startOfDay(day: DateTime): DateTime = day.withTimeAtStartOfDay().nn
+  private def startOfDay(day: ZonedDateTime): ZonedDateTime = day.startOfDay
 
-  private def nextDay(day: DateTime): DateTime = startOfDay(day.plusDays(1).nn)
+  private def nextDay(day: ZonedDateTime): ZonedDateTime = startOfDay(day.plusDays(1).nn)
 
   /** Start of the calendar day `date` in the time zone of `reference`, i.e. the zone the planning request works in. */
-  private def atStartOfDay(date: LocalDate, reference: DateTime): DateTime = date.toJoda.toDateTimeAtStartOfDay(reference.getZone)
+  private def atStartOfDay(date: LocalDate, reference: ZonedDateTime): ZonedDateTime = date.atStartOfDay(reference.getZone)
 
   private val workdayStartMinute = 9 * 60
   private val lunchBreakStartMinute = 13 * 60
@@ -98,10 +97,10 @@ private[planning] object SchedulingServiceOracle:
    * Time already spent during the 13:00-14:00 lunch break does not count against the remaining hours: at 13:30 as much as at 14:00, four working
    * hours are still left.
    */
-  private def remainingWorkingHoursToday(day: DateTime, now: DateTime): Option[Int] =
+  private def remainingWorkingHoursToday(day: ZonedDateTime, now: ZonedDateTime): Option[Int] =
     if !startOfDay(day).isEqual(startOfDay(now)) then None
     else
-      val elapsedMinutes = now.getMinuteOfDay match
+      val elapsedMinutes = now.minuteOfDay match
         case m if m <= workdayStartMinute => 0
         case m if m <= lunchBreakStartMinute => m - workdayStartMinute
         case m if m <= lunchBreakEndMinute => lunchBreakStartMinute - workdayStartMinute
@@ -112,10 +111,10 @@ private[planning] object SchedulingServiceOracle:
   private def capHours(hours: DailyHours, cap: Option[Int]): DailyHours =
     cap.fold(hours)(remaining => DailyHours.applyUnsafe(math.max(0, math.min(hours.value, remaining))))
 
-  private def maxDate(first: DateTime, second: DateTime): DateTime =
+  private def maxDate(first: ZonedDateTime, second: ZonedDateTime): ZonedDateTime =
     if first.isAfter(second) then first else second
 
-  private def minDate(first: DateTime, second: DateTime): DateTime =
+  private def minDate(first: ZonedDateTime, second: ZonedDateTime): ZonedDateTime =
     if first.isBefore(second) then first else second
 
   /**
@@ -124,18 +123,18 @@ private[planning] object SchedulingServiceOracle:
    * `days`, `base`, and `remaining` share indexes. The vectors grow only when an allocation needs another future positive-capacity production day.
    */
   private final case class PlannerState(
-      days: Vector[DateTime],
+      days: Vector[ZonedDateTime],
       base: Vector[Map[EmployeeId, DailyHours]],
       // `remaining` holds the still-allocatable minutes per employee for each day (day capacity in hours × 60, decremented as slices are placed).
       remaining: Vector[Map[EmployeeId, Int]],
       slices: Vector[ScheduledTaskSlice],
-      nextSearchFrom: DateTime,
-      now: DateTime,
+      nextSearchFrom: ZonedDateTime,
+      now: ZonedDateTime,
       calendar: CompanyCalendar,
   )
 
   private object PlannerState:
-    def empty(startOn: DateTime, now: DateTime, calendar: CompanyCalendar): PlannerState =
+    def empty(startOn: ZonedDateTime, now: ZonedDateTime, calendar: CompanyCalendar): PlannerState =
       PlannerState(Vector.empty, Vector.empty, Vector.empty, Vector.empty, startOn, now, calendar)
 
   private def planOrder(
@@ -215,7 +214,7 @@ private[planning] object SchedulingServiceOracle:
    * given order, so the function stays total.
    */
   private def executionOrder(manufacturings: List[ScheduledManufacturing], dependencies: OrderDependencies): List[ScheduledManufacturing] =
-    val priority = (manufacturing: ScheduledManufacturing) => (manufacturing.info.completionDate.getMillis, manufacturing.info.id.toString)
+    val priority = (manufacturing: ScheduledManufacturing) => (manufacturing.info.completionDate.epochMilli, manufacturing.info.id.toString)
 
     @tailrec
     def loop(
@@ -429,12 +428,12 @@ private[planning] object SchedulingServiceOracle:
 
   @tailrec
   private def nextCapacityDay(
-      from: DateTime,
+      from: ZonedDateTime,
       employees: List[Employee],
-      now: DateTime,
+      now: ZonedDateTime,
       calendar: CompanyCalendar,
-  ): Option[(DateTime, Map[EmployeeId, DailyHours])] =
-    val candidate = employees.flatMap(nextCapacityDayForEmployee(from, _, calendar)).sortBy(_.getMillis).headOption
+  ): Option[(ZonedDateTime, Map[EmployeeId, DailyHours])] =
+    val candidate = employees.flatMap(nextCapacityDayForEmployee(from, _, calendar)).sortBy(_.epochMilli).headOption
     candidate match
       case None => None
       case Some(day) =>
@@ -442,47 +441,47 @@ private[planning] object SchedulingServiceOracle:
         if capacity.nonEmpty then Some(day -> capacity)
         else nextCapacityDay(nextDay(day), employees, now, calendar)
 
-  private def nextCapacityDayForEmployee(from: DateTime, employee: Employee, calendar: CompanyCalendar): Option[DateTime] =
+  private def nextCapacityDayForEmployee(from: ZonedDateTime, employee: Employee, calendar: CompanyCalendar): Option[ZonedDateTime] =
     val firstCandidate = maxDate(startOfDay(from), atStartOfDay(employee.contract.startsOn, from))
     if defaultDailyHours(employee) > 0 then nextDefaultCapacityDay(firstCandidate, employee, calendar)
     else nextPositiveOverrideDay(firstCandidate, employee, calendar)
 
   @tailrec
-  private def nextDefaultCapacityDay(candidate: DateTime, employee: Employee, calendar: CompanyCalendar): Option[DateTime] =
+  private def nextDefaultCapacityDay(candidate: ZonedDateTime, employee: Employee, calendar: CompanyCalendar): Option[ZonedDateTime] =
     if isBeforeContractStart(candidate, employee) then nextDefaultCapacityDay(nextDay(candidate), employee, calendar)
     else if isAfterContractEnd(candidate, employee) then None
     else
-      calendar.closedUntil(candidate.calendarDay) match
+      calendar.closedUntil(candidate.toLocalDate) match
         // A whole closure is skipped at once, as a vacation is below: nobody works until the day after it.
         case Some(lastClosedDay) => nextDefaultCapacityDay(atStartOfDay(lastClosedDay.plusDays(1), candidate), employee, calendar)
-        case None if !calendar.isWorkingDay(candidate.calendarDay) => nextDefaultCapacityDay(nextDay(candidate), employee, calendar)
-        case None if employee.hoursOn(candidate.calendarDay, calendar).value > 0 => Some(candidate)
+        case None if !calendar.isWorkingDay(candidate.toLocalDate) => nextDefaultCapacityDay(nextDay(candidate), employee, calendar)
+        case None if employee.hoursOn(candidate.toLocalDate, calendar).value > 0 => Some(candidate)
         case None =>
           vacationEndCovering(candidate, employee) match
             case Some(jumpTo) => nextDefaultCapacityDay(jumpTo, employee, calendar)
             case None => nextDefaultCapacityDay(nextDay(candidate), employee, calendar)
 
   /** The first future day with a positive working-day override that counts: an override on a weekend or a closure day is ignored. */
-  private def nextPositiveOverrideDay(from: DateTime, employee: Employee, calendar: CompanyCalendar): Option[DateTime] =
+  private def nextPositiveOverrideDay(from: ZonedDateTime, employee: Employee, calendar: CompanyCalendar): Option[ZonedDateTime] =
     employee.budgetHours.overrides.collect {
       case WorkingDayOverride(hours, _, day) if hours.value > 0 =>
         atStartOfDay(day, from)
     }.filter { day =>
-      !day.isBefore(from) && employee.hoursOn(day.calendarDay, calendar).value > 0
+      !day.isBefore(from) && employee.hoursOn(day.toLocalDate, calendar).value > 0
     }.reduceOption(minDate)
 
   /** The day after the vacation covering `day` (the first day the employee may be back), when one does. */
-  private def vacationEndCovering(day: DateTime, employee: Employee): Option[DateTime] =
+  private def vacationEndCovering(day: ZonedDateTime, employee: Employee): Option[ZonedDateTime] =
     employee.budgetHours.overrides.collect {
-      case vacation: VacationOverride if vacation.covers(day.calendarDay) => atStartOfDay(vacation.lastDay.plusDays(1), day)
+      case vacation: VacationOverride if vacation.covers(day.toLocalDate) => atStartOfDay(vacation.lastDay.plusDays(1), day)
     }.reduceOption(minDate)
 
-  private def isBeforeContractStart(day: DateTime, employee: Employee): Boolean =
-    day.calendarDay.isBefore(employee.contract.startsOn)
+  private def isBeforeContractStart(day: ZonedDateTime, employee: Employee): Boolean =
+    day.toLocalDate.isBefore(employee.contract.startsOn)
 
   /** Whether `day` is past the last day of a fixed-term contract (the end date itself is still a working day). */
-  private def isAfterContractEnd(day: DateTime, employee: Employee): Boolean =
-    employee.contract.endsOn.exists(endDate => day.calendarDay.isAfter(endDate))
+  private def isAfterContractEnd(day: ZonedDateTime, employee: Employee): Boolean =
+    employee.contract.endsOn.exists(endDate => day.toLocalDate.isAfter(endDate))
 
   private def defaultDailyHours(employee: Employee): Int = employee.budgetHours.defaultDailyHours.value
 
@@ -504,8 +503,8 @@ private[planning] object SchedulingServiceOracle:
       if computedCompletion.isAfter(manufacturing.info.completionDate)
     yield DelayedManufacturing(order.data.id, manufacturing.info.id, manufacturing.info.completionDate, computedCompletion)
 
-  private def lastPlannedDay[K](slices: Vector[ScheduledTaskSlice])(key: ScheduledTaskSlice => K): Map[K, DateTime] =
-    slices.groupBy(key).view.mapValues(_.map(_.day).maxBy(_.getMillis)).toMap
+  private def lastPlannedDay[K](slices: Vector[ScheduledTaskSlice])(key: ScheduledTaskSlice => K): Map[K, ZonedDateTime] =
+    slices.groupBy(key).view.mapValues(_.map(_.day).maxBy(_.epochMilli)).toMap
 
   private def skippedOrderWarnings(request: PlanningRequest, openOrders: List[InProgressOrder]): List[PlanningWarning] =
     val plannedIds = openOrders.map(_.data.id).toSet

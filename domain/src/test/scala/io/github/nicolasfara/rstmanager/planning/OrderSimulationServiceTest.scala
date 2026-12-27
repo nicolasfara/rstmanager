@@ -1,12 +1,12 @@
 package io.github.nicolasfara.rstmanager.planning
 
+import java.time.ZonedDateTime
 import java.util.UUID
 
 import io.github.nicolasfara.rstmanager.customer.domain.CustomerId
 import io.github.nicolasfara.rstmanager.hr.domain.*
 import io.github.nicolasfara.rstmanager.hr.domain.calendar.CompanyCalendar
 import io.github.nicolasfara.rstmanager.planning.OrderSimulationService.{ SimulationDemand, SimulationResult }
-import io.github.nicolasfara.rstmanager.time.JodaInterop.*
 import io.github.nicolasfara.rstmanager.work.domain.manufacturing.{
   Manufacturing,
   ManufacturingCode,
@@ -26,15 +26,14 @@ import io.github.nicolasfara.rstmanager.work.domain.task.scheduled.ScheduledTask
 import io.github.nicolasfara.rstmanager.work.domain.task.scheduled.ScheduledTaskId
 
 import cats.data.NonEmptyList
-import com.github.nscala_time.time.Imports.DateTime
 import io.github.iltotore.iron.*
 import org.scalatest.flatspec.AnyFlatSpecLike
 import org.scalatest.matchers.should.Matchers.*
 
 class OrderSimulationServiceTest extends AnyFlatSpecLike:
-  private val monday: DateTime = DateTime.parse("2026-06-15")
-  private val tuesday: DateTime = monday.plusDays(1).nn
-  private val wednesday: DateTime = monday.plusDays(2).nn
+  private val monday: ZonedDateTime = ZonedDateTime.parse("2026-06-15T00:00:00Z")
+  private val tuesday: ZonedDateTime = monday.plusDays(1).nn
+  private val wednesday: ZonedDateTime = monday.plusDays(2).nn
 
   private val employeeA: EmployeeId = EmployeeId(UUID.fromString("00000000-0000-0000-0000-0000000000a1").nn)
 
@@ -42,7 +41,7 @@ class OrderSimulationServiceTest extends AnyFlatSpecLike:
     Employee(
       id,
       EmployeeInfo("Mario".refineUnsafe[Name], "Rossi".refineUnsafe[Surname]),
-      Contract.FullTime(monday.calendarDay.minusYears(1)),
+      Contract.FullTime(monday.toLocalDate.minusYears(1)),
       BudgetHours(WeeklyHours.applyUnsafe(40), Nil),
     )
 

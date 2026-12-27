@@ -2,6 +2,7 @@ package io.github.nicolasfara.rstmanager.warehouse.domain
 
 import java.time.LocalDate
 
+import io.github.nicolasfara.rstmanager.time.DateTimes.*
 import io.github.nicolasfara.rstmanager.warehouse.domain.material.{ MaterialId, MaterialRecord }
 import io.github.nicolasfara.rstmanager.work.domain.manufacturing.ManufacturingCode
 import io.github.nicolasfara.rstmanager.work.domain.manufacturing.scheduled.ScheduledManufacturing.CompletedManufacturing
@@ -154,9 +155,9 @@ object MaterialRequirements:
                 info.code,
                 materialId,
                 required,
-                info.completionDate.getMillis,
+                info.completionDate.epochMilli,
                 data.priority == OrderPriority.Urgent,
-                data.creationDate.getMillis,
+                data.creationDate.epochMilli,
               )
           }
       }

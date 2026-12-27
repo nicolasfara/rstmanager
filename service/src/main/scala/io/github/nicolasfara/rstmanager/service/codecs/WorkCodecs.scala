@@ -1,5 +1,7 @@
 package io.github.nicolasfara.rstmanager.service.codecs
 
+import java.time.ZonedDateTime
+
 import io.github.nicolasfara.rstmanager.customer.domain.CustomerId
 import io.github.nicolasfara.rstmanager.hr.domain.EmployeeId
 import io.github.nicolasfara.rstmanager.work.domain.manufacturing.{
@@ -28,7 +30,6 @@ import io.github.nicolasfara.rstmanager.work.domain.task.events.TaskEvent
 import io.github.nicolasfara.rstmanager.work.domain.task.scheduled.{ ScheduledTask, ScheduledTaskId }
 
 import cats.data.NonEmptyList
-import com.github.nscala_time.time.Imports.DateTime
 import io.circe.{ Codec, Decoder, Encoder }
 import io.circe.generic.semiauto.{ deriveCodec, deriveEncoder }
 import io.github.iltotore.iron.*
@@ -68,7 +69,7 @@ object WorkCodecs:
       for
         id <- cursor.get[ScheduledManufacturingId]("id")
         code <- cursor.get[String :| ManufacturingCode]("code")
-        completionDate <- cursor.get[DateTime]("completionDate")
+        completionDate <- cursor.get[ZonedDateTime]("completionDate")
         tasks <- cursor.get[NonEmptyList[ScheduledTask]]("tasks")
         dependencies <- cursor.get[ManufacturingDependencies]("dependencies")
         description <- cursor.get[Option[String]]("description")
@@ -101,8 +102,8 @@ object WorkCodecs:
         id <- cursor.get[OrderId]("id")
         number <- cursor.get[String :| OrderNumber]("number")
         customerId <- cursor.get[CustomerId]("customerId")
-        creationDate <- cursor.get[DateTime]("creationDate")
-        deliveryDate <- cursor.get[DateTime]("deliveryDate")
+        creationDate <- cursor.get[ZonedDateTime]("creationDate")
+        deliveryDate <- cursor.get[ZonedDateTime]("deliveryDate")
         priority <- cursor.get[OrderPriority]("priority")
         setOfManufacturing <- cursor.get[NonEmptyList[ScheduledManufacturing]]("setOfManufacturing")
         description <- cursor.get[Option[String]]("description")

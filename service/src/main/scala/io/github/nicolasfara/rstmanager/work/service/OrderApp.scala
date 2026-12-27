@@ -1,5 +1,7 @@
 package io.github.nicolasfara.rstmanager.work.service
 
+import java.time.ZonedDateTime
+
 import io.github.nicolasfara.rstmanager.service.codecs.WorkCodecs.given
 import io.github.nicolasfara.rstmanager.service.registry.{ EntityCommands, RegistryBackend, StreamReader }
 import io.github.nicolasfara.rstmanager.work.domain.order.*
@@ -7,7 +9,6 @@ import io.github.nicolasfara.rstmanager.work.domain.order.events.OrderEvent
 
 import cats.effect.{ IO, Resource }
 import cats.effect.std.Mutex
-import com.github.nscala_time.time.Imports.DateTime
 import edomata.backend.Backend
 import edomata.backend.eventsourcing.Backend as EventSourcedBackend
 import edomata.core.{ CommandMessage, DomainService }
@@ -72,7 +73,7 @@ object OrderApp:
    * Creates the order, its id registered first (see [[RegistryBackend.createListed]]): the creation notification triggers the planning recalculation
    * (outbox consumer), which reads the open orders through this index.
    */
-  def create(store: Store, data: OrderData, promisedDeliveryDate: DateTime): IO[Either[OrderError, Unit]] =
+  def create(store: Store, data: OrderData, promisedDeliveryDate: ZonedDateTime): IO[Either[OrderError, Unit]] =
     RegistryBackend.createListed(store.registry, data.id.value)(dispatch(store, data.id, OrderService.Command.Create(data, promisedDeliveryDate)))
 
   /** Dispatches any order lifecycle command (suspend, complete, deliver, change priority, …). */

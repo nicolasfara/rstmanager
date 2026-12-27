@@ -1,6 +1,6 @@
 package io.github.nicolasfara.rstmanager.planning.service
 
-import java.time.LocalDate
+import java.time.{ LocalDate, ZonedDateTime }
 import java.util.UUID
 
 import scala.concurrent.duration.*
@@ -9,7 +9,7 @@ import io.github.nicolasfara.rstmanager.customer.domain.CustomerId
 import io.github.nicolasfara.rstmanager.hr.domain.*
 import io.github.nicolasfara.rstmanager.hr.domain.calendar.{ ClosureId, CompanyCalendar, CompanyClosure }
 import io.github.nicolasfara.rstmanager.planning.{ PlanningRequest, PlanningTrigger }
-import io.github.nicolasfara.rstmanager.time.JodaInterop.*
+import io.github.nicolasfara.rstmanager.time.DateTimes.*
 import io.github.nicolasfara.rstmanager.warehouse.domain.BusinessCalendar
 import io.github.nicolasfara.rstmanager.work.domain.manufacturing.{ ManufacturingCode, ManufacturingDependencies }
 import io.github.nicolasfara.rstmanager.work.domain.manufacturing.scheduled.{
@@ -27,7 +27,6 @@ import cats.data.NonEmptyList
 import cats.effect.{ IO, Ref }
 import cats.effect.unsafe.implicits.global
 import cats.syntax.all.*
-import com.github.nscala_time.time.Imports.DateTime
 import io.github.iltotore.iron.*
 import org.scalatest.flatspec.AnyFlatSpecLike
 import org.scalatest.matchers.should.Matchers.*
@@ -35,7 +34,7 @@ import org.scalatest.matchers.should.Matchers.*
 class PlanningRecalculationServiceTest extends AnyFlatSpecLike:
   private final case class Captured(request: PlanningRequest, orders: List[Order], employees: List[Employee], calendar: CompanyCalendar)
 
-  private val monday: DateTime = DateTime.parse("2026-06-15")
+  private val monday: ZonedDateTime = ZonedDateTime.parse("2026-06-15T00:00:00Z")
   private val orderId: OrderId = OrderId(UUID.fromString("00000000-0000-0000-0000-000000000011").nn)
   private val employeeId: EmployeeId = EmployeeId(UUID.fromString("00000000-0000-0000-0000-000000000012").nn)
 
@@ -78,7 +77,7 @@ class PlanningRecalculationServiceTest extends AnyFlatSpecLike:
     )
     val seen = Ref.of[IO, Option[(String, PlanningRequest)]](None).unsafeRunSync()
     // 00:30 in Rome on Saturday is still Friday in UTC.
-    val clock = PlanningClock.fixed(DateTime.parse("2026-11-27T23:30:00Z").withZone(BusinessCalendar.zone).nn)
+    val clock = PlanningClock.fixed(ZonedDateTime.parse("2026-11-27T23:30:00Z").withZoneSameInstant(BusinessCalendar.zone).nn)
     val recalculator = PlanningRecalculationService
       .withClock(gateway, clock) { (commandId, request, _, _, _) =>
         seen.set(Some(commandId -> request)).as(Right(commandId))
@@ -91,7 +90,7 @@ class PlanningRecalculationServiceTest extends AnyFlatSpecLike:
 
     commandId shouldEqual "planning-daily-2026-11-28"
     request.trigger shouldEqual PlanningTrigger.DailyPlanning
-    request.startOn.getMillis shouldEqual saturday.toJoda.toDateTimeAtStartOfDay(BusinessCalendar.zone).nn.getMillis
+    request.startOn.epochMilli shouldEqual saturday.atStartOfDay(BusinessCalendar.zone).nn.epochMilli
     BusinessCalendar.day(request.startOn) shouldEqual saturday
 
   it should "run the recalculations and the serialized attempts one at a time" in:
@@ -138,7 +137,7 @@ class PlanningRecalculationServiceTest extends AnyFlatSpecLike:
     Employee(
       id,
       EmployeeInfo("Mario".refineUnsafe[Name], "Rossi".refineUnsafe[Surname]),
-      Contract.FullTime(monday.calendarDay.minusYears(1)),
+      Contract.FullTime(monday.toLocalDate.minusYears(1)),
       BudgetHours(WeeklyHours.applyUnsafe(40), Nil),
     )
 

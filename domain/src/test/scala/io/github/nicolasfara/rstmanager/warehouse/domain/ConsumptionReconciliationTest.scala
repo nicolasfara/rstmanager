@@ -1,6 +1,6 @@
 package io.github.nicolasfara.rstmanager.warehouse.domain
 
-import java.time.LocalDate
+import java.time.{ LocalDate, ZonedDateTime }
 import java.util.UUID
 
 import io.github.nicolasfara.rstmanager.customer.domain.CustomerId
@@ -15,7 +15,6 @@ import io.github.nicolasfara.rstmanager.work.domain.task.scheduled.ScheduledTask
 import io.github.nicolasfara.rstmanager.work.domain.task.scheduled.ScheduledTaskId
 
 import cats.data.NonEmptyList
-import com.github.nscala_time.time.Imports.DateTime
 import io.github.iltotore.iron.*
 import org.scalacheck.Gen
 import org.scalatest.flatspec.AnyFlatSpecLike
@@ -36,7 +35,7 @@ class ConsumptionReconciliationTest extends AnyFlatSpecLike, ScalaCheckPropertyC
   private val customerId: CustomerId = CustomerId(new UUID(0x7cL, 1L))
 
   /** 10:00 in Rome on day `offset` (the business day of a completion). */
-  private def at(offset: Int): DateTime = DateTime.parse(s"${day(offset)}T09:00:00Z")
+  private def at(offset: Int): ZonedDateTime = ZonedDateTime.parse(s"${day(offset)}T09:00:00Z")
 
   private def q(thousandths: Long): Quantity = Quantity.applyUnsafe(thousandths)
 

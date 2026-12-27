@@ -1,12 +1,11 @@
 package io.github.nicolasfara.rstmanager.planning
 
+import java.time.ZonedDateTime
 import java.util.UUID
 
 import io.github.nicolasfara.rstmanager.work.domain.manufacturing.scheduled.ScheduledManufacturingId
 import io.github.nicolasfara.rstmanager.work.domain.order.OrderId
 import io.github.nicolasfara.rstmanager.work.domain.task.scheduled.ScheduledTaskId
-
-import com.github.nscala_time.time.Imports.DateTime
 
 /** Unique identifier of a planning request: a distinct type, so it cannot be mixed up with the other identifiers. */
 opaque type PlanningRequestId = UUID
@@ -66,8 +65,8 @@ enum PlanningTrigger derives CanEqual:
  */
 final case class PlanningRequest(
     id: PlanningRequestId,
-    startOn: DateTime,
+    startOn: ZonedDateTime,
     trigger: PlanningTrigger,
-    requestedOn: DateTime,
+    requestedOn: ZonedDateTime,
     openOrderIds: List[OrderId],
 )

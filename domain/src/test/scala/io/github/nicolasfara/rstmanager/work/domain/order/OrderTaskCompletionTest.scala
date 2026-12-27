@@ -1,9 +1,10 @@
 package io.github.nicolasfara.rstmanager.work.domain.order
 
-import java.time.Instant
+import java.time.{ Instant, ZoneOffset, ZonedDateTime }
 import java.util.UUID
 
 import io.github.nicolasfara.rstmanager.customer.domain.CustomerId
+import io.github.nicolasfara.rstmanager.time.DateTimes
 import io.github.nicolasfara.rstmanager.work.domain.manufacturing.{ ManufacturingCode, ManufacturingDependencies }
 import io.github.nicolasfara.rstmanager.work.domain.manufacturing.scheduled.*
 import io.github.nicolasfara.rstmanager.work.domain.manufacturing.scheduled.ScheduledManufacturing.*
@@ -19,7 +20,6 @@ import io.github.nicolasfara.rstmanager.work.domain.task.scheduled.ScheduledTask
 import cats.Id
 import cats.data.NonEmptyList
 import cats.syntax.all.*
-import com.github.nscala_time.time.Imports.DateTime
 import edomata.core.{ CommandMessage, EdomatonResult, RequestContext }
 import edomata.syntax.all.*
 import io.github.iltotore.iron.*
@@ -28,9 +28,9 @@ import org.scalatest.matchers.should.Matchers.*
 
 /** Completing a task by hand together with its transitive prerequisites ([[Order.completeTaskWithDependencies]]). */
 class OrderTaskCompletionTest extends AnyFlatSpecLike:
-  private val day: DateTime = DateTime.parse("2026-06-15")
-  private val nextDay: DateTime = day.plusDays(1).nn
-  private val commandTime: DateTime = new DateTime(Instant.parse("2026-06-14T12:00:00Z").nn.toEpochMilli)
+  private val day: ZonedDateTime = ZonedDateTime.parse("2026-06-15T00:00:00Z")
+  private val nextDay: ZonedDateTime = day.plusDays(1).nn
+  private val commandTime: ZonedDateTime = DateTimes.at(Instant.parse("2026-06-14T12:00:00Z").nn, ZoneOffset.UTC)
   private val orderId: OrderId = OrderId(uuid(0x101))
   private val manufacturingId: ScheduledManufacturingId = ScheduledManufacturingId(uuid(0x103))
   private val secondManufacturingId: ScheduledManufacturingId = ScheduledManufacturingId(uuid(0x108))

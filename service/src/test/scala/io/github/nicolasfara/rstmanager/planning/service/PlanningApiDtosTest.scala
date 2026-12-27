@@ -1,5 +1,6 @@
 package io.github.nicolasfara.rstmanager.planning.service
 
+import java.time.ZonedDateTime
 import java.util.UUID
 
 import io.github.nicolasfara.rstmanager.planning.{ OrderFeasibilityService, PlanningTrigger }
@@ -8,12 +9,11 @@ import io.github.nicolasfara.rstmanager.planning.service.PlanningApiDtos.*
 import io.github.nicolasfara.rstmanager.work.domain.order.OrderId
 
 import cats.data.ValidatedNec
-import com.github.nscala_time.time.Imports.DateTime
 import org.scalatest.flatspec.AnyFlatSpecLike
 import org.scalatest.matchers.should.Matchers.*
 
 class PlanningApiDtosTest extends AnyFlatSpecLike:
-  private val now: DateTime = DateTime.parse("2026-06-15")
+  private val now: ZonedDateTime = ZonedDateTime.parse("2026-06-15T00:00:00Z")
   private val orderId: UUID = UUID.fromString("00000000-0000-0000-0000-000000000001").nn
   private val employeeId: UUID = UUID.fromString("00000000-0000-0000-0000-000000000002").nn
   private val generatedId: UUID = UUID.fromString("00000000-0000-0000-0000-000000000003").nn
@@ -72,9 +72,9 @@ class PlanningApiDtosTest extends AnyFlatSpecLike:
 
     response.late shouldBe true
     response.hasDelay shouldBe true
-    response.deadline shouldEqual tuesday.toString
-    response.plannedCompletion shouldEqual Some(wednesday.toString)
-    response.suggestedDeadline shouldEqual Some(wednesday.toString)
+    response.deadline shouldEqual "2026-06-16T00:00:00.000Z"
+    response.plannedCompletion shouldEqual Some("2026-06-17T00:00:00.000Z")
+    response.suggestedDeadline shouldEqual Some("2026-06-17T00:00:00.000Z")
     response.inducedDelays.map(delay => (delay.orderId, delay.number, delay.plannedCompletion)) shouldEqual List((orderId, "ORD-1", None))
     OrderFeasibilityService.candidateId.value should not equal orderId
 end PlanningApiDtosTest

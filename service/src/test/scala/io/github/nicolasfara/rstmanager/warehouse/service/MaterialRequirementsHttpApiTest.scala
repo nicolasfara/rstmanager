@@ -1,6 +1,6 @@
 package io.github.nicolasfara.rstmanager.warehouse.service
 
-import java.time.LocalDate
+import java.time.{ LocalDate, ZonedDateTime }
 import java.util.UUID
 
 import io.github.nicolasfara.rstmanager.customer.domain.CustomerId
@@ -18,7 +18,6 @@ import io.github.nicolasfara.rstmanager.work.domain.task.scheduled.ScheduledTask
 import cats.data.{ NonEmptyList, ValidatedNec }
 import cats.effect.IO
 import cats.effect.unsafe.implicits.global
-import com.github.nscala_time.time.Imports.DateTime
 import io.circe.syntax.*
 import io.github.iltotore.iron.*
 import org.scalatest.flatspec.AnyFlatSpecLike
@@ -26,7 +25,7 @@ import org.scalatest.matchers.should.Matchers.*
 
 class MaterialRequirementsHttpApiTest extends AnyFlatSpecLike:
   private val today: LocalDate = LocalDate.parse("2026-10-30")
-  private val due: DateTime = DateTime.parse("2026-11-05T09:00:00Z")
+  private val due: ZonedDateTime = ZonedDateTime.parse("2026-11-05T09:00:00Z")
   private val profile: MaterialId = MaterialId(UUID.fromString("00000000-0000-0000-0000-000000000901").nn)
   private val glass: MaterialId = MaterialId(UUID.fromString("00000000-0000-0000-0000-000000000902").nn)
   private val ghost: MaterialId = MaterialId(UUID.fromString("00000000-0000-0000-0000-000000000903").nn)

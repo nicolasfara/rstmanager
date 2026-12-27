@@ -1,12 +1,12 @@
 package io.github.nicolasfara.rstmanager.planning
 
+import java.time.{ ZoneId, ZonedDateTime }
 import java.util.UUID
 
 import io.github.nicolasfara.rstmanager.customer.domain.CustomerId
 import io.github.nicolasfara.rstmanager.hr.domain.*
 import io.github.nicolasfara.rstmanager.hr.domain.calendar.CompanyCalendar
 import io.github.nicolasfara.rstmanager.planning.OrderFeasibilityService.FeasibilityResult
-import io.github.nicolasfara.rstmanager.time.JodaInterop.*
 import io.github.nicolasfara.rstmanager.work.domain.manufacturing.{ ManufacturingCode, ManufacturingDependencies }
 import io.github.nicolasfara.rstmanager.work.domain.manufacturing.scheduled.{
   ScheduledManufacturing,
@@ -20,14 +20,13 @@ import io.github.nicolasfara.rstmanager.work.domain.task.scheduled.ScheduledTask
 import io.github.nicolasfara.rstmanager.work.domain.task.scheduled.ScheduledTaskId
 
 import cats.data.NonEmptyList
-import com.github.nscala_time.time.Imports.{ DateTime, DateTimeZone }
 import io.github.iltotore.iron.*
 import org.scalatest.flatspec.AnyFlatSpecLike
 import org.scalatest.matchers.should.Matchers.*
 
 class OrderFeasibilityServiceTest extends AnyFlatSpecLike:
-  private val monday: DateTime = DateTime.parse("2026-06-15")
-  private def weekday(offset: Int): DateTime = monday.plusDays(offset).nn
+  private val monday: ZonedDateTime = ZonedDateTime.parse("2026-06-15T00:00:00Z")
+  private def weekday(offset: Int): ZonedDateTime = monday.plusDays(offset).nn
   private val tuesday = weekday(1)
   private val wednesday = weekday(2)
   private val thursday = weekday(3)
@@ -40,7 +39,7 @@ class OrderFeasibilityServiceTest extends AnyFlatSpecLike:
     Employee(
       employeeA,
       EmployeeInfo("Mario".refineUnsafe[Name], "Rossi".refineUnsafe[Surname]),
-      Contract.FullTime(monday.calendarDay.minusYears(1)),
+      Contract.FullTime(monday.toLocalDate.minusYears(1)),
       BudgetHours(WeeklyHours.applyUnsafe(40), Nil),
     ),
   )
@@ -49,9 +48,9 @@ class OrderFeasibilityServiceTest extends AnyFlatSpecLike:
   private def order(
       id: OrderId,
       hours: Int,
-      deadline: DateTime,
+      deadline: ZonedDateTime,
       priority: OrderPriority,
-      manufacturingCompletion: Option[DateTime],
+      manufacturingCompletion: Option[ZonedDateTime],
   ): InProgressOrder =
     val manufacturing = ScheduledManufacturing.NotStartedManufacturing(
       ScheduledManufacturingInfo(
@@ -76,10 +75,10 @@ class OrderFeasibilityServiceTest extends AnyFlatSpecLike:
     )
   end order
 
-  private def existing(hours: Int, deadline: DateTime): InProgressOrder =
+  private def existing(hours: Int, deadline: ZonedDateTime): InProgressOrder =
     order(OrderId(UUID.randomUUID().nn), hours, deadline, OrderPriority.Normal, None)
 
-  private def candidate(hours: Int, deadline: DateTime): InProgressOrder =
+  private def candidate(hours: Int, deadline: ZonedDateTime): InProgressOrder =
     order(OrderFeasibilityService.candidateId, hours, deadline, OrderPriority.Normal, None)
 
   // Existing orders due on Tuesday (16 h) and Wednesday (8 h); the first deadline tried (Wednesday) still delays one of them.
@@ -180,13 +179,13 @@ class OrderFeasibilityServiceTest extends AnyFlatSpecLike:
 
   it should "express the suggested deadline like the requested one, whatever the business zone" in:
     // The client sends calendar days at midnight UTC, the plan runs in the business zone: the suggestion goes back as the same kind of instant.
-    val rome = DateTimeZone.forID("Europe/Rome")
-    val utcMonday = DateTime.parse("2026-06-15T00:00:00.000Z")
-    val now = monday.calendarDay.toJoda.toDateTimeAtStartOfDay(rome).nn
+    val rome = ZoneId.of("Europe/Rome")
+    val utcMonday = ZonedDateTime.parse("2026-06-15T00:00:00.000Z")
+    val now = monday.toLocalDate.atStartOfDay(rome).nn
     val result = OrderFeasibilityService.check(now, Nil, workforce, CompanyCalendar.empty, candidate(24, utcMonday))
 
     result.late shouldBe true
-    result.suggestedDeadline.map(_.toString) shouldEqual Some("2026-06-17T00:00:00.000Z")
+    result.suggestedDeadline shouldEqual Some(ZonedDateTime.parse("2026-06-17T00:00:00.000Z"))
     result.suggestedDeadline.map(deadline =>
       OrderFeasibilityService.check(now, Nil, workforce, CompanyCalendar.empty, candidate(24, deadline)).hasDelay,
     ) shouldEqual

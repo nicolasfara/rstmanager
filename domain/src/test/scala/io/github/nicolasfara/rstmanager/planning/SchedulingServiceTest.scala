@@ -1,6 +1,6 @@
 package io.github.nicolasfara.rstmanager.planning
 
-import java.time.Instant
+import java.time.{ Instant, LocalTime, ZonedDateTime }
 import java.util.UUID
 
 import scala.concurrent.{ Await, Future }
@@ -13,7 +13,6 @@ import io.github.nicolasfara.rstmanager.hr.domain.calendar.{ ClosureId, CompanyC
 import io.github.nicolasfara.rstmanager.planning.Planning.CompletedPlanning
 import io.github.nicolasfara.rstmanager.planning.PlanningService.{ Command, Notification }
 import io.github.nicolasfara.rstmanager.planning.events.PlanningEvent
-import io.github.nicolasfara.rstmanager.time.JodaInterop.*
 import io.github.nicolasfara.rstmanager.work.domain.manufacturing.{ ManufacturingCode, ManufacturingDependencies }
 import io.github.nicolasfara.rstmanager.work.domain.manufacturing.scheduled.{
   ScheduledManufacturing,
@@ -28,7 +27,6 @@ import io.github.nicolasfara.rstmanager.work.domain.task.scheduled.ScheduledTask
 
 import cats.Id
 import cats.data.NonEmptyList
-import com.github.nscala_time.time.Imports.DateTime
 import edomata.core.{ CommandMessage, EdomatonResult, RequestContext }
 import edomata.syntax.all.*
 import io.github.iltotore.iron.*
@@ -36,10 +34,10 @@ import org.scalatest.flatspec.AnyFlatSpecLike
 import org.scalatest.matchers.should.Matchers.*
 
 class SchedulingServiceTest extends AnyFlatSpecLike:
-  private val monday: DateTime = DateTime.parse("2026-06-15")
-  private val tuesday: DateTime = monday.plusDays(1).nn
-  private val wednesday: DateTime = monday.plusDays(2).nn
-  private val friday: DateTime = monday.plusDays(4).nn
+  private val monday: ZonedDateTime = ZonedDateTime.parse("2026-06-15T00:00:00Z")
+  private val tuesday: ZonedDateTime = monday.plusDays(1).nn
+  private val wednesday: ZonedDateTime = monday.plusDays(2).nn
+  private val friday: ZonedDateTime = monday.plusDays(4).nn
 
   private val employeeA: EmployeeId = EmployeeId(UUID.fromString("00000000-0000-0000-0000-0000000000a1").nn)
   private val employeeB: EmployeeId = EmployeeId(UUID.fromString("00000000-0000-0000-0000-0000000000b2").nn)
@@ -48,10 +46,10 @@ class SchedulingServiceTest extends AnyFlatSpecLike:
   private val manufacturingId: ScheduledManufacturingId = ScheduledManufacturingId(UUID.fromString("00000000-0000-0000-0000-000000000004").nn)
 
   private def employee(id: EmployeeId): Employee =
-    employee(id, 40, Nil, Contract.FullTime(monday.calendarDay.minusYears(1)))
+    employee(id, 40, Nil, Contract.FullTime(monday.toLocalDate.minusYears(1)))
 
   private def employee(id: EmployeeId, overrides: List[HoursOverride]): Employee =
-    employee(id, 40, overrides, Contract.FullTime(monday.calendarDay.minusYears(1)))
+    employee(id, 40, overrides, Contract.FullTime(monday.toLocalDate.minusYears(1)))
 
   private def employee(id: EmployeeId, contract: Contract): Employee =
     employee(id, 40, Nil, contract)
@@ -78,14 +76,14 @@ class SchedulingServiceTest extends AnyFlatSpecLike:
 
   private def manufacturing(
       id: ScheduledManufacturingId,
-      completionDate: DateTime,
+      completionDate: ZonedDateTime,
       tasks: NonEmptyList[ScheduledTask],
   ): ScheduledManufacturing =
     manufacturing(id, completionDate, tasks, ManufacturingDependencies())
 
   private def manufacturing(
       id: ScheduledManufacturingId,
-      completionDate: DateTime,
+      completionDate: ZonedDateTime,
       tasks: NonEmptyList[ScheduledTask],
       dependencies: ManufacturingDependencies,
   ): ScheduledManufacturing =
@@ -101,14 +99,14 @@ class SchedulingServiceTest extends AnyFlatSpecLike:
 
   private def order(
       id: OrderId,
-      deliveryDate: DateTime,
+      deliveryDate: ZonedDateTime,
       manufacturings: NonEmptyList[ScheduledManufacturing],
   ): InProgressOrder =
     order(id, deliveryDate, manufacturings, OrderPriority.Normal)
 
   private def order(
       id: OrderId,
-      deliveryDate: DateTime,
+      deliveryDate: ZonedDateTime,
       manufacturings: NonEmptyList[ScheduledManufacturing],
       priority: OrderPriority,
   ): InProgressOrder =
@@ -116,8 +114,8 @@ class SchedulingServiceTest extends AnyFlatSpecLike:
 
   private def order(
       id: OrderId,
-      deliveryDate: DateTime,
-      workDeadline: DateTime,
+      deliveryDate: ZonedDateTime,
+      workDeadline: ZonedDateTime,
       manufacturings: NonEmptyList[ScheduledManufacturing],
       priority: OrderPriority,
   ): InProgressOrder =
@@ -134,10 +132,10 @@ class SchedulingServiceTest extends AnyFlatSpecLike:
       workDeadline,
     )
 
-  private def request(start: DateTime, orderIds: List[OrderId]): PlanningRequest =
+  private def request(start: ZonedDateTime, orderIds: List[OrderId]): PlanningRequest =
     requestAt(start, monday, orderIds)
 
-  private def requestAt(start: DateTime, requestedOn: DateTime, orderIds: List[OrderId]): PlanningRequest =
+  private def requestAt(start: ZonedDateTime, requestedOn: ZonedDateTime, orderIds: List[OrderId]): PlanningRequest =
     PlanningRequest(
       PlanningRequestId(UUID.fromString("00000000-0000-0000-0000-000000000005").nn),
       start,
@@ -161,9 +159,9 @@ class SchedulingServiceTest extends AnyFlatSpecLike:
   ): SchedulingOutcome =
     SchedulingService.computeSchedule(planningRequest, orders, employees, calendar)
 
-  private def period(first: DateTime, last: DateTime, reason: String): CompanyClosure =
+  private def period(first: ZonedDateTime, last: ZonedDateTime, reason: String): CompanyClosure =
     CompanyClosure
-      .createPeriod(ClosureId(UUID.randomUUID().nn), first.calendarDay, last.calendarDay, reason)
+      .createPeriod(ClosureId(UUID.randomUUID().nn), first.toLocalDate, last.toLocalDate, reason)
       .fold(errors => fail(errors.toChain.toList.mkString), identity)
 
   private def annual(month: Int, day: Int, reason: String): CompanyClosure =
@@ -185,7 +183,7 @@ class SchedulingServiceTest extends AnyFlatSpecLike:
     // 125h/week is a valid `WeeklyHours` but more than 24h/day over five days: it used to make the capacity search loop forever.
     val task = pendingTask(TaskId(UUID.randomUUID().nn), 6)
     val theOrder = order(orderId, friday, NonEmptyList.one(manufacturing(manufacturingId, friday, NonEmptyList.one(task))))
-    val overloaded = employee(employeeA, 125, Nil, Contract.FullTime(monday.calendarDay.minusYears(1)))
+    val overloaded = employee(employeeA, 125, Nil, Contract.FullTime(monday.toLocalDate.minusYears(1)))
     val computation =
       Future(SchedulingService.computeSchedule(request(monday, List(orderId)), List(theOrder), List(overloaded), CompanyCalendar.empty))
 
@@ -205,7 +203,7 @@ class SchedulingServiceTest extends AnyFlatSpecLike:
   it should "cap today's capacity to the hours remaining when planning is requested late in the day" in:
     val task = pendingTask(TaskId(UUID.randomUUID().nn), 6)
     val theOrder = order(orderId, friday, NonEmptyList.one(manufacturing(manufacturingId, friday, NonEmptyList.one(task))))
-    val requestedAt5pm = requestAt(monday, monday.withTime(17, 0, 0, 0).nn, List(orderId))
+    val requestedAt5pm = requestAt(monday, monday.`with`(LocalTime.of(17, 0)).nn, List(orderId))
     val outcome = scheduleOrFail(requestedAt5pm, List(theOrder), List(employee(employeeA)))
 
     outcome.slices.map(slice =>
@@ -217,7 +215,7 @@ class SchedulingServiceTest extends AnyFlatSpecLike:
     // At 17:00 only 1h (60 min) of today's capacity is left; a 95-minute task spills 35 minutes onto the next day.
     val task = pendingTaskMinutes(TaskId(UUID.randomUUID().nn), 95)
     val theOrder = order(orderId, friday, NonEmptyList.one(manufacturing(manufacturingId, friday, NonEmptyList.one(task))))
-    val requestedAt5pm = requestAt(monday, monday.withTime(17, 0, 0, 0).nn, List(orderId))
+    val requestedAt5pm = requestAt(monday, monday.`with`(LocalTime.of(17, 0)).nn, List(orderId))
     val outcome = scheduleOrFail(requestedAt5pm, List(theOrder), List(employee(employeeA)))
 
     outcome.slices.map(slice => (slice.day, slice.candidateEmployee.assignedDuration.value, slice.remainingDurationAfterSlice.value)) shouldEqual
@@ -226,7 +224,7 @@ class SchedulingServiceTest extends AnyFlatSpecLike:
   it should "not count the lunch break as time remaining when planning is requested during it" in:
     val task = pendingTask(TaskId(UUID.randomUUID().nn), 4)
     val theOrder = order(orderId, friday, NonEmptyList.one(manufacturing(manufacturingId, friday, NonEmptyList.one(task))))
-    val requestedDuringLunch = requestAt(monday, monday.withTime(13, 30, 0, 0).nn, List(orderId))
+    val requestedDuringLunch = requestAt(monday, monday.`with`(LocalTime.of(13, 30)).nn, List(orderId))
     val outcome = scheduleOrFail(requestedDuringLunch, List(theOrder), List(employee(employeeA)))
 
     outcome.slices.map(slice => (slice.day, slice.candidateEmployee.assignedDuration.value / 60)) shouldEqual List((monday, 4))
@@ -234,7 +232,7 @@ class SchedulingServiceTest extends AnyFlatSpecLike:
   it should "move to the next production day when planning is requested after the workday ends" in:
     val task = pendingTask(TaskId(UUID.randomUUID().nn), 4)
     val theOrder = order(orderId, friday, NonEmptyList.one(manufacturing(manufacturingId, friday, NonEmptyList.one(task))))
-    val requestedAt7pm = requestAt(monday, monday.withTime(19, 0, 0, 0).nn, List(orderId))
+    val requestedAt7pm = requestAt(monday, monday.`with`(LocalTime.of(19, 0)).nn, List(orderId))
     val outcome = scheduleOrFail(requestedAt7pm, List(theOrder), List(employee(employeeA)))
 
     outcome.slices.map(_.day) shouldEqual List(tuesday)
@@ -249,7 +247,7 @@ class SchedulingServiceTest extends AnyFlatSpecLike:
 
   it should "give a task to the employee who completes it first" in:
     val task = pendingTask(TaskId(UUID.randomUUID().nn), 8)
-    val vacation = VacationOverride.createVacationOverride(monday.calendarDay, monday.calendarDay).toOption.getOrElse(fail("invalid vacation"))
+    val vacation = VacationOverride.createVacationOverride(monday.toLocalDate, monday.toLocalDate).toOption.getOrElse(fail("invalid vacation"))
     val theOrder = order(orderId, friday, NonEmptyList.one(manufacturing(manufacturingId, friday, NonEmptyList.one(task))))
     // A is off on Monday: B can do the whole task on Monday, while A could only start on Tuesday.
     val outcome = scheduleOrFail(
@@ -313,7 +311,7 @@ class SchedulingServiceTest extends AnyFlatSpecLike:
 
   it should "skip employee vacation days" in:
     val task = pendingTask(TaskId(UUID.randomUUID().nn), 8)
-    val vacation = VacationOverride.createVacationOverride(monday.calendarDay, monday.calendarDay).toOption.getOrElse(fail("invalid vacation"))
+    val vacation = VacationOverride.createVacationOverride(monday.toLocalDate, monday.toLocalDate).toOption.getOrElse(fail("invalid vacation"))
     val theOrder = order(orderId, friday, NonEmptyList.one(manufacturing(manufacturingId, friday, NonEmptyList.one(task))))
     val outcome = scheduleOrFail(request(monday, List(orderId)), List(theOrder), List(employee(employeeA, overrides = List(vacation))))
 
@@ -321,7 +319,7 @@ class SchedulingServiceTest extends AnyFlatSpecLike:
 
   it should "treat the last vacation day as a day off" in:
     val task = pendingTask(TaskId(UUID.randomUUID().nn), 8)
-    val vacation = VacationOverride.createVacationOverride(monday.calendarDay, tuesday.calendarDay).toOption.getOrElse(fail("invalid vacation"))
+    val vacation = VacationOverride.createVacationOverride(monday.toLocalDate, tuesday.toLocalDate).toOption.getOrElse(fail("invalid vacation"))
     val theOrder = order(orderId, friday, NonEmptyList.one(manufacturing(manufacturingId, friday, NonEmptyList.one(task))))
     val outcome = scheduleOrFail(request(monday, List(orderId)), List(theOrder), List(employee(employeeA, overrides = List(vacation))))
 
@@ -355,11 +353,11 @@ class SchedulingServiceTest extends AnyFlatSpecLike:
 
   it should "let a closure win over a working-day override" in:
     val task = pendingTask(TaskId(UUID.randomUUID().nn), 2)
-    val onMonday = WorkingDayOverride.createWorkingDayOverride(4, None, monday.calendarDay).toOption.getOrElse(fail("invalid override"))
-    val onTuesday = WorkingDayOverride.createWorkingDayOverride(4, None, tuesday.calendarDay).toOption.getOrElse(fail("invalid override"))
+    val onMonday = WorkingDayOverride.createWorkingDayOverride(4, None, monday.toLocalDate).toOption.getOrElse(fail("invalid override"))
+    val onTuesday = WorkingDayOverride.createWorkingDayOverride(4, None, tuesday.toLocalDate).toOption.getOrElse(fail("invalid override"))
     val theOrder = order(orderId, friday, NonEmptyList.one(manufacturing(manufacturingId, friday, NonEmptyList.one(task))))
     val closedMonday = CompanyCalendar(List(annual(6, 15, "Chiusura")))
-    val contract = Contract.FullTime(monday.calendarDay.minusYears(1))
+    val contract = Contract.FullTime(monday.toLocalDate.minusYears(1))
 
     val overrideOnly = employee(employeeA, 0, List(onMonday), contract)
     val unplanned = scheduleWith(closedMonday, request(monday, List(orderId)), List(theOrder), List(overrideOnly))
@@ -380,10 +378,10 @@ class SchedulingServiceTest extends AnyFlatSpecLike:
   it should "apply a working-day override whatever the time zone it was entered in" in:
     // Days entered in the UI arrive as UTC midnights, while planning days are midnights in the server zone: only the calendar day matters.
     val task = pendingTask(TaskId(UUID.randomUUID().nn), 2)
-    val enteredAsUtcMidnight = DateTime.parse("2026-06-15T00:00:00.000Z").calendarDay
+    val enteredAsUtcMidnight = ZonedDateTime.parse("2026-06-15T00:00:00.000Z").toLocalDate
     val dayOverride = WorkingDayOverride.createWorkingDayOverride(2, None, enteredAsUtcMidnight).toOption.getOrElse(fail("invalid override"))
     val theOrder = order(orderId, friday, NonEmptyList.one(manufacturing(manufacturingId, friday, NonEmptyList.one(task))))
-    val worker = employee(employeeA, 0, List(dayOverride), Contract.FullTime(monday.calendarDay.minusYears(1)))
+    val worker = employee(employeeA, 0, List(dayOverride), Contract.FullTime(monday.toLocalDate.minusYears(1)))
     val outcome = scheduleOrFail(request(monday, List(orderId)), List(theOrder), List(worker))
 
     outcome.slices.map(slice => (slice.day, slice.candidateEmployee.assignedDuration.value / 60)) shouldEqual List((monday, 2))
@@ -440,7 +438,7 @@ class SchedulingServiceTest extends AnyFlatSpecLike:
 
   it should "count the end date of a fixed-term contract as a working day" in:
     val task = pendingTask(TaskId(UUID.randomUUID().nn), 16)
-    val endsTuesday = Contract.FixedTerm(monday.calendarDay.minusDays(1), tuesday.calendarDay)
+    val endsTuesday = Contract.FixedTerm(monday.toLocalDate.minusDays(1), tuesday.toLocalDate)
     val theOrder = order(orderId, friday, NonEmptyList.one(manufacturing(manufacturingId, friday, NonEmptyList.one(task))))
     val outcome = scheduleOrFail(request(monday, List(orderId)), List(theOrder), List(employee(employeeA, contract = endsTuesday)))
 
@@ -452,7 +450,7 @@ class SchedulingServiceTest extends AnyFlatSpecLike:
     val normalTask = pendingTask(TaskId(UUID.randomUUID().nn), 8)
     val urgentManufacturingId: ScheduledManufacturingId = ScheduledManufacturingId(UUID.randomUUID().nn)
     // The contract's last day is Tuesday: two 8h days, enough for the urgent order only.
-    val limitedContract = Contract.FixedTerm(monday.calendarDay.minusDays(1), tuesday.calendarDay)
+    val limitedContract = Contract.FixedTerm(monday.toLocalDate.minusDays(1), tuesday.toLocalDate)
     val urgent =
       order(orderId, friday, NonEmptyList.one(manufacturing(urgentManufacturingId, friday, NonEmptyList.one(urgentTask))), OrderPriority.Urgent)
     val normal = order(otherOrderId, friday, NonEmptyList.one(manufacturing(manufacturingId, friday, NonEmptyList.one(normalTask))))
@@ -598,8 +596,8 @@ class SchedulingServiceTest extends AnyFlatSpecLike:
 
   it should "wait for future contracts and ignore expired contracts" in:
     val task = pendingTask(TaskId(UUID.randomUUID().nn), 8)
-    val futureContract = Contract.FullTime(wednesday.calendarDay)
-    val expiredContract = Contract.FixedTerm(monday.calendarDay.minusDays(10), monday.calendarDay.minusDays(1))
+    val futureContract = Contract.FullTime(wednesday.toLocalDate)
+    val expiredContract = Contract.FixedTerm(monday.toLocalDate.minusDays(10), monday.toLocalDate.minusDays(1))
     val theOrder = order(orderId, friday, NonEmptyList.one(manufacturing(manufacturingId, friday, NonEmptyList.one(task))))
     val outcome = scheduleOrFail(
       request(monday, List(orderId)),

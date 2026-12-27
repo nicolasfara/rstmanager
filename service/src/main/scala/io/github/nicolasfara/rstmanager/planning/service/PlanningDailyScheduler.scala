@@ -1,15 +1,13 @@
 package io.github.nicolasfara.rstmanager.planning.service
 
-import java.time.LocalDate
+import java.time.{ LocalDate, LocalTime, ZonedDateTime }
 
 import scala.concurrent.duration.*
 
-import io.github.nicolasfara.rstmanager.time.JodaInterop.*
+import io.github.nicolasfara.rstmanager.time.DateTimes.*
 
 import cats.effect.{ IO, Resource }
 import cats.syntax.all.*
-import com.github.nscala_time.time.Imports.DateTime
-import org.joda.time.LocalTime
 import org.typelevel.log4cats.slf4j.Slf4jLogger
 
 /**
@@ -72,7 +70,7 @@ object PlanningDailyScheduler:
         sleepUntil(clock, target)
     }
 
-  private def sleepUntil(clock: PlanningClock, target: DateTime): IO[Unit] =
+  private def sleepUntil(clock: PlanningClock, target: ZonedDateTime): IO[Unit] =
     clock.now.flatMap { now =>
       if !now.isBefore(target) then IO.unit
       else IO.sleep(durationBetween(now, target).min(maxSleepStep)) >> sleepUntil(clock, target)
@@ -82,21 +80,19 @@ object PlanningDailyScheduler:
    * The next occurrence of `atHour:00` wall-clock time in the zone of `now`, strictly in the future (a run exactly at `atHour:00` waits for the
    * following day). On a daylight-saving day the run stays at `atHour:00`; an hour skipped by the change falls back to the first instant after it.
    */
-  private[rstmanager] def nextRunAt(now: DateTime, atHour: Int): DateTime =
-    val todayRun = runOn(now.calendarDay, atHour, now)
-    if todayRun.isAfter(now) then todayRun else runOn(now.calendarDay.plusDays(1).nn, atHour, now)
+  private[rstmanager] def nextRunAt(now: ZonedDateTime, atHour: Int): ZonedDateTime =
+    val todayRun = runOn(now.toLocalDate, atHour, now)
+    if todayRun.isAfter(now) then todayRun else runOn(now.toLocalDate.plusDays(1).nn, atHour, now)
 
-  private def runOn(day: LocalDate, atHour: Int, reference: DateTime): DateTime =
-    val zone = reference.getZone
-    Either
-      .catchNonFatal[DateTime](day.toJoda.toLocalDateTime(new LocalTime(atHour, 0)).toDateTime(zone).nn)
-      .getOrElse(day.toJoda.toDateTimeAtStartOfDay(zone).plusHours(atHour).nn)
+  private def runOn(day: LocalDate, atHour: Int, reference: ZonedDateTime): ZonedDateTime =
+    // In a daylight-saving gap `of` moves the time forward by the gap: the first instant after the skipped hour.
+    ZonedDateTime.of(day, LocalTime.of(atHour, 0), reference.getZone).nn
 
   /** Time until the next `atHour:00` of the zone of `now` (see [[nextRunAt]]). */
-  private[rstmanager] def durationUntilNextRun(now: DateTime, atHour: Int): FiniteDuration =
+  private[rstmanager] def durationUntilNextRun(now: ZonedDateTime, atHour: Int): FiniteDuration =
     durationBetween(now, nextRunAt(now, atHour))
 
-  private def durationBetween(from: DateTime, to: DateTime): FiniteDuration = math.max(0L, to.getMillis - from.getMillis).millis
+  private def durationBetween(from: ZonedDateTime, to: ZonedDateTime): FiniteDuration = math.max(0L, to.epochMilli - from.epochMilli).millis
 
   /** `duration` as hours and minutes, for the logs (`5h 7m`). */
   private[rstmanager] def humanize(duration: FiniteDuration): String =

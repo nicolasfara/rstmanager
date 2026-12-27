@@ -1,6 +1,6 @@
 package io.github.nicolasfara.rstmanager.work.service
 
-import java.time.LocalDate
+import java.time.{ LocalDate, ZonedDateTime }
 import java.util.UUID
 
 import io.github.nicolasfara.rstmanager.service.http.ApiError
@@ -35,7 +35,6 @@ import cats.data.ValidatedNec
 import cats.effect.{ IO, Ref }
 import cats.effect.unsafe.implicits.global
 import cats.syntax.all.*
-import com.github.nscala_time.time.Imports.DateTime
 import io.circe.Json
 import io.circe.parser.decode
 import io.circe.syntax.*
@@ -225,7 +224,7 @@ class ManufacturingQuantityMaterialsDtosTest extends AnyFlatSpecLike:
 
   "OrderUpdateRequest" should "change the customer delivery date, parsed like at creation" in:
     val request = OrderUpdateRequest(None, None, None, Some("2026-06-26T17:00:00.000Z"))
-    valid(request.toCommands) shouldEqual List(OrderService.Command.UpdateDeliveryDate(DateTime.parse("2026-06-26T17:00:00.000Z")))
+    valid(request.toCommands) shouldEqual List(OrderService.Command.UpdateDeliveryDate(ZonedDateTime.parse("2026-06-26T17:00:00.000Z")))
     errors(request.copy(deliveryDate = Some("26/06/2026")).toCommands) shouldEqual List("deliveryDate must be an ISO-8601 date-time.")
 
   it should "decode a request without deliveryDate, as before the delivery date could change" in:

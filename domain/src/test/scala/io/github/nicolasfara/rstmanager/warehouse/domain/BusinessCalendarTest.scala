@@ -1,8 +1,9 @@
 package io.github.nicolasfara.rstmanager.warehouse.domain
 
-import java.time.{ Instant, LocalDate }
+import java.time.{ Instant, LocalDate, ZoneId }
 
-import com.github.nscala_time.time.Imports.{ DateTime, DateTimeZone }
+import io.github.nicolasfara.rstmanager.time.DateTimes
+
 import org.scalatest.flatspec.AnyFlatSpecLike
 import org.scalatest.matchers.should.Matchers.*
 
@@ -16,5 +17,5 @@ class BusinessCalendarTest extends AnyFlatSpecLike:
 
   it should "give the same day for a date-time whatever zone it is expressed in" in:
     val instant = Instant.parse("2026-06-14T23:30:00Z").nn
-    val inNewYork = new DateTime(instant.toEpochMilli, DateTimeZone.forID("America/New_York"))
+    val inNewYork = DateTimes.at(instant, ZoneId.of("America/New_York").nn)
     BusinessCalendar.day(inNewYork) shouldEqual BusinessCalendar.day(instant)

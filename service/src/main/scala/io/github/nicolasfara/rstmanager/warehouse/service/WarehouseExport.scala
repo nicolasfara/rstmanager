@@ -2,6 +2,7 @@ package io.github.nicolasfara.rstmanager.warehouse.service
 
 import java.io.ByteArrayOutputStream
 import java.time.{ Instant, LocalDate }
+import java.time.format.DateTimeFormatter
 
 import io.github.nicolasfara.rstmanager.warehouse.domain.*
 import io.github.nicolasfara.rstmanager.warehouse.domain.material.{ MovementKind, StockMovement, StockSnapshot }
@@ -11,7 +12,6 @@ import io.github.nicolasfara.rstmanager.warehouse.service.WarehouseHttpSupport.O
 import io.github.nicolasfara.rstmanager.work.domain.order.OrderId
 
 import cats.effect.{ IO, Resource }
-import com.github.nscala_time.time.Imports.DateTime
 import org.dhatim.fastexcel.{ Workbook as XlsxWorkbook, Worksheet }
 
 /**
@@ -249,8 +249,10 @@ object WarehouseExport:
 
   // ---- Info --------------------------------------------------------------------------------------
 
+  private val generatedFormat = DateTimeFormatter.ofPattern("dd/MM/yyyy HH:mm").nn
+
   def infoSheet(state: WarehouseState, movements: Int, generatedAt: Instant): Sheet =
-    val generated = new DateTime(generatedAt.toEpochMilli, BusinessCalendar.zone).toString("dd/MM/yyyy HH:mm")
+    val generated = generatedAt.atZone(BusinessCalendar.zone).nn.format(generatedFormat).nn
     Sheet(
       "Info",
       List(Column("Voce", 34), Column("Valore", 70)),

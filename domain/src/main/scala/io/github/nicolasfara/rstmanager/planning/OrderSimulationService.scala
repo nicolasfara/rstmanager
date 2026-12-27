@@ -1,11 +1,13 @@
 package io.github.nicolasfara.rstmanager.planning
 
 import java.nio.charset.StandardCharsets
+import java.time.ZonedDateTime
 import java.util.UUID
 
 import io.github.nicolasfara.rstmanager.customer.domain.CustomerId
 import io.github.nicolasfara.rstmanager.hr.domain.Employee
 import io.github.nicolasfara.rstmanager.hr.domain.calendar.CompanyCalendar
+import io.github.nicolasfara.rstmanager.time.DateTimes.*
 import io.github.nicolasfara.rstmanager.work.domain.manufacturing.{ Manufacturing, ManufacturingDependencies }
 import io.github.nicolasfara.rstmanager.work.domain.manufacturing.scheduled.{
   ScheduledManufacturing,
@@ -19,7 +21,6 @@ import io.github.nicolasfara.rstmanager.work.domain.task.scheduled.{ ScheduledTa
 import io.github.nicolasfara.rstmanager.work.domain.task.scheduled.ScheduledTask.PendingTask
 
 import cats.data.NonEmptyList
-import com.github.nscala_time.time.Imports.DateTime
 import io.github.iltotore.iron.*
 
 /**
@@ -56,8 +57,8 @@ object OrderSimulationService:
    */
   final case class SimulationResult(
       totalMinutes: Int,
-      startDate: Option[DateTime],
-      estimatedCompletionDate: Option[DateTime],
+      startDate: Option[ZonedDateTime],
+      estimatedCompletionDate: Option[ZonedDateTime],
       unplannedReasons: List[UnplannedReason],
   )
 
@@ -76,7 +77,7 @@ object OrderSimulationService:
    *   Work required by the hypothetical order.
    */
   def simulate(
-      now: DateTime,
+      now: ZonedDateTime,
       openOrders: List[Order],
       employees: List[Employee],
       calendar: CompanyCalendar,
@@ -95,12 +96,12 @@ object OrderSimulationService:
         SimulationResult(totalMinutes, None, None, unplanned.blockedTasks.toList.map(_.reason))
       case None =>
         val days = outcome.slices.filter(_.orderId == simulatedOrderId).map(_.day)
-        val completion = days.maxByOption(_.getMillis)
+        val completion = days.maxByOption(_.epochMilli)
         SimulationResult(
           totalMinutes,
-          days.minByOption(_.getMillis),
+          days.minByOption(_.epochMilli),
           // A demand of zero remaining minutes produces no slices and is deliverable right away.
-          completion.orElse(Some(now.withTimeAtStartOfDay().nn)),
+          completion.orElse(Some(now.startOfDay)),
           Nil,
         )
   end simulate
@@ -109,9 +110,9 @@ object OrderSimulationService:
    * Horizon pushing the synthetic order past every real one in [[PlanningPriorityPolicy]], so the simulation never steals capacity from current
    * commitments.
    */
-  private[planning] def horizon(now: DateTime): DateTime = now.plusYears(50).nn
+  private[planning] def horizon(now: ZonedDateTime): ZonedDateTime = now.plusYears(50).nn
 
-  private def syntheticOrder(now: DateTime, demand: SimulationDemand): InProgressOrder =
+  private def syntheticOrder(now: ZonedDateTime, demand: SimulationDemand): InProgressOrder =
     val deadline = horizon(now)
     val manufacturings = demand match
       case SimulationDemand.TotalDuration(duration) =>
@@ -131,7 +132,7 @@ object OrderSimulationService:
       deadline,
     )
 
-  private def durationOnlyManufacturing(duration: TaskDuration, deadline: DateTime): ScheduledManufacturing =
+  private def durationOnlyManufacturing(duration: TaskDuration, deadline: ZonedDateTime): ScheduledManufacturing =
     ScheduledManufacturing.NotStartedManufacturing(
       ScheduledManufacturingInfo(
         ScheduledManufacturingId(syntheticId("manufacturing/0")),
@@ -143,7 +144,7 @@ object OrderSimulationService:
     )
 
   /** Instantiates one catalog template as a not-started scheduled manufacturing, like an order created from the catalog would. */
-  private def fromTemplate(index: Int, template: Manufacturing, tasks: NonEmptyList[Task], deadline: DateTime): ScheduledManufacturing =
+  private def fromTemplate(index: Int, template: Manufacturing, tasks: NonEmptyList[Task], deadline: ZonedDateTime): ScheduledManufacturing =
     val scheduledTasks: NonEmptyList[ScheduledTask] =
       tasks.zipWithIndex.map { (task, taskIndex) =>
         PendingTask(ScheduledTaskId(syntheticId(s"task/$index/$taskIndex")), task.id, template.durationForTask(task.id, task.requiredDuration))

@@ -1,6 +1,6 @@
 package io.github.nicolasfara.rstmanager.service
 
-import java.time.LocalDate
+import java.time.{ LocalDate, ZonedDateTime }
 import java.util.UUID
 
 import io.github.nicolasfara.rstmanager.customer.service.CustomerHttpApi
@@ -40,7 +40,6 @@ import io.github.nicolasfara.rstmanager.work.service.OrderDtos.{
 import io.github.nicolasfara.rstmanager.work.service.TaskHttpApi.TaskRequest
 
 import cats.data.ValidatedNec
-import com.github.nscala_time.time.Imports.DateTime
 import io.github.iltotore.iron.*
 import org.scalatest.flatspec.AnyFlatSpecLike
 import org.scalatest.matchers.should.Matchers.*
@@ -50,7 +49,7 @@ import sttp.tapir.docs.openapi.OpenAPIDocsInterpreter
 class OpenApiExamplesTest extends AnyFlatSpecLike:
   private val id: UUID = UUID.fromString("00000000-0000-0000-0000-000000000999").nn
   private val generatedManufacturingId: UUID = UUID.fromString("00000000-0000-0000-0000-000000000998").nn
-  private val now: DateTime = DateTime.parse("2026-06-14T09:30:00.000Z")
+  private val now: ZonedDateTime = ZonedDateTime.parse("2026-06-14T09:30:00.000Z")
 
   /** The warehouse materials named by the material examples, active and priced at 18.5000 €. */
   private val exampleCatalog: MaterialCatalog =

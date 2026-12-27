@@ -1,6 +1,7 @@
 package io.github.nicolasfara.rstmanager.service.codecs
 
 import io.github.nicolasfara.rstmanager.service.codecs.WorkCodecs.given
+import io.github.nicolasfara.rstmanager.time.DateTimes.*
 import io.github.nicolasfara.rstmanager.work.domain.order.events.OrderEvent
 
 import org.scalatest.matchers.should.Matchers.*
@@ -100,7 +101,7 @@ class OrderEventSchemaTest extends JournalGoldenSuite[OrderEvent]("order-events"
 
   it should "read a delivery date change and a multiplier change with its rescaled values" in:
     decode("v5-order-delivery-date-changed") match
-      case OrderEvent.OrderDeliveryDateChanged(newDeliveryDate, _) => newDeliveryDate.getMillis shouldEqual 1797894000000L
+      case OrderEvent.OrderDeliveryDateChanged(newDeliveryDate, _) => newDeliveryDate.epochMilli shouldEqual 1797894000000L
       case other => fail(s"Unexpected event $other")
     decode("v5-manufacturing-quantity-changed") match
       case OrderEvent.ManufacturingQuantityChanged(_, newQuantity, taskExpectedDurations, materials, _) =>
@@ -111,14 +112,14 @@ class OrderEventSchemaTest extends JournalGoldenSuite[OrderEvent]("order-events"
 
   it should "read a manual completion that closes the open work" in:
     decode("v5-order-completed-with-work") match
-      case OrderEvent.OrderCompletedWithWork(completionDate) => completionDate.getMillis shouldEqual 1796054400000L
+      case OrderEvent.OrderCompletedWithWork(completionDate) => completionDate.epochMilli shouldEqual 1796054400000L
       case other => fail(s"Unexpected event $other")
 
   it should "read a manual manufacturing completion that closes its open tasks" in:
     decode("v5-manufacturing-completed-with-tasks") match
       case OrderEvent.ManufacturingCompletedWithTasks(manufacturingId, completedOn) =>
         manufacturingId.value.toString shouldEqual "00000000-0000-0000-0000-000000000701"
-        completedOn.getMillis shouldEqual 1796054400000L
+        completedOn.epochMilli shouldEqual 1796054400000L
       case other => fail(s"Unexpected event $other")
 
   it should "read a manual task completion with the prerequisites it closed" in:
@@ -126,6 +127,6 @@ class OrderEventSchemaTest extends JournalGoldenSuite[OrderEvent]("order-events"
       case OrderEvent.ManufacturingTasksCompleted(manufacturingId, taskIds, completedOn) =>
         manufacturingId.value.toString shouldEqual "00000000-0000-0000-0000-000000000701"
         taskIds.toList.map(_.value.toString) shouldEqual List("00000000-0000-0000-0000-000000000801", "00000000-0000-0000-0000-000000000802")
-        completedOn.getMillis shouldEqual 1796054400000L
+        completedOn.epochMilli shouldEqual 1796054400000L
       case other => fail(s"Unexpected event $other")
 end OrderEventSchemaTest

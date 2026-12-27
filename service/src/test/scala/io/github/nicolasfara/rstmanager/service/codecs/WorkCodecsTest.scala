@@ -1,5 +1,6 @@
 package io.github.nicolasfara.rstmanager.service.codecs
 
+import java.time.ZonedDateTime
 import java.util.UUID
 
 import io.github.nicolasfara.rstmanager.customer.domain.CustomerId
@@ -25,14 +26,13 @@ import io.github.nicolasfara.rstmanager.work.domain.task.{ TaskDuration, TaskId 
 import io.github.nicolasfara.rstmanager.work.domain.task.scheduled.{ ScheduledTask, ScheduledTaskId }
 
 import cats.data.NonEmptyList
-import com.github.nscala_time.time.Imports.DateTime
 import io.circe.syntax.*
 import io.github.iltotore.iron.*
 import org.scalatest.flatspec.AnyFlatSpecLike
 import org.scalatest.matchers.should.Matchers.*
 
 class WorkCodecsTest extends AnyFlatSpecLike:
-  private val day: DateTime = DateTime.parse("2026-06-15")
+  private val day: ZonedDateTime = ZonedDateTime.parse("2026-06-15T00:00:00Z")
   private val firstManufacturingId: ScheduledManufacturingId = ScheduledManufacturingId(UUID.fromString("00000000-0000-0000-0000-000000000701").nn)
   private val secondManufacturingId: ScheduledManufacturingId = ScheduledManufacturingId(UUID.fromString("00000000-0000-0000-0000-000000000702").nn)
 

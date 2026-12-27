@@ -1,5 +1,6 @@
 package io.github.nicolasfara.rstmanager.planning.service
 
+import java.time.ZonedDateTime
 import java.util.UUID
 
 import io.github.nicolasfara.rstmanager.planning.*
@@ -17,7 +18,6 @@ import io.github.nicolasfara.rstmanager.work.domain.task.scheduled.ScheduledTask
 
 import cats.data.ValidatedNec
 import cats.syntax.all.*
-import com.github.nscala_time.time.Imports.DateTime
 import edomata.backend.eventsourcing.AggregateState
 import io.circe.Codec as CirceCodec
 import io.circe.generic.semiauto.deriveCodec
@@ -35,7 +35,7 @@ object PlanningApiDtos:
       orderIds: Option[List[UUID]],
       employeeIds: Option[List[UUID]],
   ):
-    def toDomain(now: DateTime, generatedRequestId: UUID): ValidatedNec[String, PlanningAttemptInput] =
+    def toDomain(now: ZonedDateTime, generatedRequestId: UUID): ValidatedNec[String, PlanningAttemptInput] =
       (
         id.getOrElse(generatedRequestId).validNec,
         parseDate(startOn, "startOn"),
@@ -59,9 +59,9 @@ object PlanningApiDtos:
   /** A validated planning request draft together with optional entity selections the route must load before dispatching the command. */
   final case class PlanningAttemptInput(
       id: UUID,
-      startOn: DateTime,
+      startOn: ZonedDateTime,
       trigger: PlanningTrigger,
-      requestedOn: DateTime,
+      requestedOn: ZonedDateTime,
       orderIds: Option[List[UUID]],
       employeeIds: Option[List[UUID]],
   ):
@@ -389,7 +389,7 @@ object PlanningApiDtos:
   )
 
   object OrderFeasibilityResponse:
-    def fromDomain(deadline: DateTime, result: OrderFeasibilityService.FeasibilityResult): OrderFeasibilityResponse =
+    def fromDomain(deadline: ZonedDateTime, result: OrderFeasibilityService.FeasibilityResult): OrderFeasibilityResponse =
       OrderFeasibilityResponse(
         result.plannedCompletion.map(formatDate),
         formatDate(deadline),

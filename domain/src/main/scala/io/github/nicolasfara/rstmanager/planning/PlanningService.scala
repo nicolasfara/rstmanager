@@ -1,13 +1,15 @@
 package io.github.nicolasfara.rstmanager.planning
 
+import java.time.{ ZoneOffset, ZonedDateTime }
+
 import io.github.nicolasfara.rstmanager.hr.domain.Employee
 import io.github.nicolasfara.rstmanager.hr.domain.calendar.CompanyCalendar
+import io.github.nicolasfara.rstmanager.time.DateTimes
 import io.github.nicolasfara.rstmanager.work.domain.manufacturing.scheduled.ScheduledManufacturingId
 import io.github.nicolasfara.rstmanager.work.domain.order.{ Order, OrderId }
 
 import cats.Monad
 import cats.data.NonEmptyList
-import com.github.nscala_time.time.Imports.DateTime
 
 /**
  * Edomata service for the event-sourced [[Planning]] aggregate.
@@ -32,14 +34,14 @@ object PlanningService extends Planning.Service[PlanningService.Command, Plannin
     case PlanningRejected(requestId: PlanningRequestId, errors: NonEmptyList[PlanningError])
 
     /** Planning moved the computed completion of an order beyond its work deadline. */
-    case OrderDelayed(orderId: OrderId, deadline: DateTime, plannedCompletion: DateTime)
+    case OrderDelayed(orderId: OrderId, deadline: ZonedDateTime, plannedCompletion: ZonedDateTime)
 
     /** Planning computed a manufacturing completion beyond its expected completion date. */
     case ManufacturingDelayed(
         orderId: OrderId,
         manufacturingId: ScheduledManufacturingId,
-        expectedCompletionDate: DateTime,
-        computedCompletionDate: DateTime,
+        expectedCompletionDate: ZonedDateTime,
+        computedCompletionDate: ZonedDateTime,
     )
 
     /** Planning could not place an order with the known workforce and structural constraints. */
@@ -48,7 +50,7 @@ object PlanningService extends Planning.Service[PlanningService.Command, Plannin
 
   def apply[F[_]: Monad]: App[F, Unit] = App.router { case Command.ComputePlan(request, orders, employees, calendar) =>
     App.read.flatMap { context =>
-      val now = new DateTime(context.command.time.toEpochMilli)
+      val now = DateTimes.at(context.command.time, ZoneOffset.UTC)
       for
         inProgress <- App.decide(context.state.request(request))
         concluded <- App.decide(inProgress.conclude(SchedulingService.computeSchedule(request, orders, employees, calendar), now))

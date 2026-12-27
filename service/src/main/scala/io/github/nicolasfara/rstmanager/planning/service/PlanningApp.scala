@@ -1,6 +1,6 @@
 package io.github.nicolasfara.rstmanager.planning.service
 
-import java.time.Instant
+import java.time.{ Instant, ZonedDateTime }
 
 import io.github.nicolasfara.rstmanager.hr.domain.*
 import io.github.nicolasfara.rstmanager.hr.domain.calendar.CompanyCalendar
@@ -8,11 +8,11 @@ import io.github.nicolasfara.rstmanager.planning.*
 import io.github.nicolasfara.rstmanager.planning.PlanningService.{ Command, Notification }
 import io.github.nicolasfara.rstmanager.planning.events.PlanningEvent
 import io.github.nicolasfara.rstmanager.service.registry.{ EntityCommands, StreamReader }
+import io.github.nicolasfara.rstmanager.time.DateTimes.*
 import io.github.nicolasfara.rstmanager.work.domain.order.*
 
 import cats.data.NonEmptyChain
 import cats.effect.{ IO, IOApp, Resource }
-import com.github.nscala_time.time.Imports.DateTime
 import edomata.backend.Backend
 import edomata.backend.eventsourcing.{ AggregateState, Backend as EventSourcedBackend }
 import edomata.core.{ CommandMessage, DomainService }
@@ -61,7 +61,7 @@ object PlanningApp:
   /** Sends one `ComputePlan` command under a fresh command id; see [[computePlanWithCommandId]]. */
   def computePlan(
       backend: PlanningBackend,
-      now: DateTime,
+      now: ZonedDateTime,
       request: PlanningRequest,
       orders: List[Order],
       employees: List[Employee],
@@ -76,7 +76,7 @@ object PlanningApp:
   def computePlanWithCommandId(
       backend: PlanningBackend,
       commandId: String,
-      now: DateTime,
+      now: ZonedDateTime,
       request: PlanningRequest,
       orders: List[Order],
       employees: List[Employee],
@@ -84,7 +84,7 @@ object PlanningApp:
   ): IO[Either[NonEmptyChain[PlanningError], String]] =
     backend
       .service(
-        CommandMessage(commandId, Instant.ofEpochMilli(now.getMillis).nn, planningAddress, Command.ComputePlan(request, orders, employees, calendar)),
+        CommandMessage(commandId, Instant.ofEpochMilli(now.epochMilli).nn, planningAddress, Command.ComputePlan(request, orders, employees, calendar)),
       )
       .map(_.map(_ => commandId))
 end PlanningApp

@@ -1,6 +1,9 @@
 package io.github.nicolasfara.rstmanager.work.domain.order
 
+import java.time.{ ZoneOffset, ZonedDateTime }
+
 import io.github.nicolasfara.rstmanager.hr.domain.EmployeeId
+import io.github.nicolasfara.rstmanager.time.DateTimes
 import io.github.nicolasfara.rstmanager.warehouse.domain.material.MaterialId
 import io.github.nicolasfara.rstmanager.work.domain.manufacturing.ManufacturingDependencies
 import io.github.nicolasfara.rstmanager.work.domain.manufacturing.scheduled.{
@@ -15,27 +18,26 @@ import io.github.nicolasfara.rstmanager.work.domain.task.{ TaskDuration, TaskId 
 import io.github.nicolasfara.rstmanager.work.domain.task.scheduled.{ ScheduledTask, ScheduledTaskId }
 
 import cats.Monad
-import com.github.nscala_time.time.Imports.DateTime
 import edomata.core.Decision
 import io.github.iltotore.iron.*
 
 /** Edomata service for the event-sourced `Order` aggregate. */
 object OrderService extends Order.Service[OrderService.Command, OrderService.Notification]:
   enum Command derives CanEqual:
-    case Create(data: OrderData, promisedDeliveryDate: DateTime)
+    case Create(data: OrderData, promisedDeliveryDate: ZonedDateTime)
     case Suspend(reason: Option[String :| SuspensionReason])
     case Reactivate
     case Complete
     case Deliver
     case Cancel(reason: Option[String :| CancellationReason])
-    case UpdatePromisedDeliveryDate(newPromisedDeliveryDate: DateTime)
+    case UpdatePromisedDeliveryDate(newPromisedDeliveryDate: ZonedDateTime)
     case Reopen
     case ChangePriority(newPriority: OrderPriority)
     case ChangeDescription(newDescription: Option[String])
     case AddManufacturing(manufacturing: ScheduledManufacturing)
     case RemoveManufacturing(manufacturingId: ScheduledManufacturingId)
     case ChangeManufacturingDescription(manufacturingId: ScheduledManufacturingId, newDescription: Option[String])
-    case ChangeManufacturingCompletionDate(manufacturingId: ScheduledManufacturingId, newCompletionDate: DateTime)
+    case ChangeManufacturingCompletionDate(manufacturingId: ScheduledManufacturingId, newCompletionDate: ZonedDateTime)
     case SetPreferredEmployee(manufacturingId: ScheduledManufacturingId, employeeId: Option[EmployeeId])
     case SetTaskPreferredEmployee(manufacturingId: ScheduledManufacturingId, taskId: ScheduledTaskId, employeeId: Option[EmployeeId])
     case ChangeManufacturingStatus(manufacturingId: ScheduledManufacturingId, newStatus: ManufacturingStatus, reason: Option[String])
@@ -59,7 +61,7 @@ object OrderService extends Order.Service[OrderService.Command, OrderService.Not
     case ChangeManufacturingDependencies(dependencies: OrderDependencies)
     case ChangeTaskDependencies(manufacturingId: ScheduledManufacturingId, dependencies: ManufacturingDependencies)
     case SetManufacturingMaterials(manufacturingId: ScheduledManufacturingId, materials: List[ScheduledMaterial])
-    case UpdateDeliveryDate(newDeliveryDate: DateTime)
+    case UpdateDeliveryDate(newDeliveryDate: ZonedDateTime)
 
     /** `wholeUnitMaterials`: the materials of the manufacturing counted in whole units (pieces, packs), rounded up to a whole unit when rescaled. */
     case ChangeManufacturingQuantity(
@@ -87,7 +89,7 @@ object OrderService extends Order.Service[OrderService.Command, OrderService.Not
   }
 
   /** The decision a command takes on the current order at the instant `now` the command was issued. */
-  private def decisionFor(command: Command): (Order, DateTime) => Decision[OrderError, OrderEvent, Order] = command match
+  private def decisionFor(command: Command): (Order, ZonedDateTime) => Decision[OrderError, OrderEvent, Order] = command match
     case Command.Create(data, promisedDeliveryDate) => (order, _) => order.create(data, promisedDeliveryDate)
     case Command.Suspend(reason) => _.suspend(reason, _)
     case Command.Reactivate => _.reactivate(_)
@@ -127,8 +129,8 @@ object OrderService extends Order.Service[OrderService.Command, OrderService.Not
   end decisionFor
 
   /** Decides on the current state at the instant the command was issued, so events never read the clock. */
-  private def decideAt[F[_]: Monad](decision: (Order, DateTime) => Decision[OrderError, OrderEvent, Order]): App[F, Order] =
-    App.read.flatMap(context => App.decide(decision(context.state, new DateTime(context.command.time.toEpochMilli))))
+  private def decideAt[F[_]: Monad](decision: (Order, ZonedDateTime) => Decision[OrderError, OrderEvent, Order]): App[F, Order] =
+    App.read.flatMap(context => App.decide(decision(context.state, DateTimes.at(context.command.time, ZoneOffset.UTC))))
 
   /** Rejects a command whose order belongs to another stream, so the stream id and the stored order id always agree. */
   private def mustTargetOwnStream[F[_]: Monad](orderId: OrderId): App[F, Unit] =

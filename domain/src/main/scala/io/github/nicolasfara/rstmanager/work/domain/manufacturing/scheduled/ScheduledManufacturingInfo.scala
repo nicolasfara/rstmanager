@@ -1,5 +1,6 @@
 package io.github.nicolasfara.rstmanager.work.domain.manufacturing.scheduled
 
+import java.time.ZonedDateTime
 import java.util.UUID
 
 import io.github.nicolasfara.rstmanager.hr.domain.EmployeeId
@@ -8,7 +9,6 @@ import io.github.nicolasfara.rstmanager.work.domain.manufacturing.{ Manufacturin
 import io.github.nicolasfara.rstmanager.work.domain.task.scheduled.{ ScheduledTask, ScheduledTaskId }
 
 import cats.data.NonEmptyList
-import com.github.nscala_time.time.Imports.DateTime
 import io.github.iltotore.iron.*
 import io.github.iltotore.iron.constraint.all.*
 
@@ -59,7 +59,7 @@ type ManufacturingQuantity = DescribedAs[GreaterEqual[1] & LessEqual[999], "La q
 final case class ScheduledManufacturingInfo(
     id: ScheduledManufacturingId,
     code: String :| ManufacturingCode,
-    completionDate: DateTime,
+    completionDate: ZonedDateTime,
     tasks: NonEmptyList[ScheduledTask],
     dependencies: ManufacturingDependencies,
     description: Option[String] = None,

@@ -1,12 +1,12 @@
 package io.github.nicolasfara.rstmanager.planning
 
+import java.time.ZonedDateTime
+
 import io.github.nicolasfara.rstmanager.hr.domain.DailyHours
 import io.github.nicolasfara.rstmanager.work.domain.manufacturing.scheduled.ScheduledManufacturingId
 import io.github.nicolasfara.rstmanager.work.domain.order.OrderId
 import io.github.nicolasfara.rstmanager.work.domain.task.TaskDuration
 import io.github.nicolasfara.rstmanager.work.domain.task.scheduled.ScheduledTaskId
-
-import com.github.nscala_time.time.Imports.DateTime
 
 /**
  * Errors produced while computing, deciding, or applying a production plan.
@@ -24,28 +24,28 @@ enum PlanningError derives CanEqual:
    * `expectedDeliveryDate` is the work deadline and `promisedDeliveryDate` the planned completion: the names predate [[DelayedOrder]]'s and are kept
    * because they are part of the persisted error format.
    */
-  case InvalidOrderDelay(orderId: OrderId, expectedDeliveryDate: DateTime, promisedDeliveryDate: DateTime)
+  case InvalidOrderDelay(orderId: OrderId, expectedDeliveryDate: ZonedDateTime, promisedDeliveryDate: ZonedDateTime)
 
   /** Returned when a planned manufacturing delay does not actually move completion after the expected date. */
   case InvalidManufacturingDelay(
       orderId: OrderId,
       manufacturingId: ScheduledManufacturingId,
-      expectedCompletionDate: DateTime,
-      computedCompletionDate: DateTime,
+      expectedCompletionDate: ZonedDateTime,
+      computedCompletionDate: ZonedDateTime,
   )
 
   /** Returned when a daily schedule contains no task slices. */
-  case EmptyDailySchedule(day: DateTime)
+  case EmptyDailySchedule(day: ZonedDateTime)
 
   /** Returned when a task slice belongs to a different day than its containing daily schedule. */
-  case TaskSliceOutsideScheduleDay(scheduleDay: DateTime, sliceDay: DateTime)
+  case TaskSliceOutsideScheduleDay(scheduleDay: ZonedDateTime, sliceDay: ZonedDateTime)
 
   /** Returned when a manufacturing cannot complete by its expected date. */
   case ManufacturingDeadlineExceeded(
       orderId: OrderId,
       manufacturingId: ScheduledManufacturingId,
-      expectedDate: DateTime,
-      computedDate: DateTime,
+      expectedDate: ZonedDateTime,
+      computedDate: ZonedDateTime,
   )
 
   /**
@@ -57,7 +57,7 @@ enum PlanningError derives CanEqual:
       orderId: OrderId,
       manufacturingId: ScheduledManufacturingId,
       taskId: ScheduledTaskId,
-      day: DateTime,
+      day: ZonedDateTime,
       blockingConstraint: String,
   )
 

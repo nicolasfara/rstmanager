@@ -1,5 +1,7 @@
 package io.github.nicolasfara.rstmanager.work.domain.manufacturing.scheduled
 
+import java.time.ZonedDateTime
+
 import io.github.nicolasfara.rstmanager.hr.domain.EmployeeId
 import io.github.nicolasfara.rstmanager.warehouse.domain.Quantity
 import io.github.nicolasfara.rstmanager.warehouse.domain.material.MaterialId
@@ -11,7 +13,6 @@ import io.github.nicolasfara.rstmanager.work.domain.task.scheduled.ScheduledTask
 
 import cats.data.*
 import cats.syntax.all.*
-import com.github.nscala_time.time.Imports.DateTime
 import io.github.iltotore.iron.*
 
 /** Lifecycle status a manufacturing can be manually moved to (see [[ScheduledManufacturing.changeStatus]]). */
@@ -29,10 +30,10 @@ enum ManufacturingStatus derives CanEqual:
  */
 enum ScheduledManufacturing(val info: ScheduledManufacturingInfo) derives CanEqual:
   case NotStartedManufacturing(override val info: ScheduledManufacturingInfo) extends ScheduledManufacturing(info)
-  case InProgressManufacturing(override val info: ScheduledManufacturingInfo, startedAt: DateTime) extends ScheduledManufacturing(info)
-  case CompletedManufacturing(override val info: ScheduledManufacturingInfo, startedAt: DateTime, completedAt: DateTime)
+  case InProgressManufacturing(override val info: ScheduledManufacturingInfo, startedAt: ZonedDateTime) extends ScheduledManufacturing(info)
+  case CompletedManufacturing(override val info: ScheduledManufacturingInfo, startedAt: ZonedDateTime, completedAt: ZonedDateTime)
       extends ScheduledManufacturing(info)
-  case PausedManufacturing(override val info: ScheduledManufacturingInfo, reason: Option[String], startedAt: DateTime, pausedAt: DateTime)
+  case PausedManufacturing(override val info: ScheduledManufacturingInfo, reason: Option[String], startedAt: ZonedDateTime, pausedAt: ZonedDateTime)
       extends ScheduledManufacturing(info)
 
   /** Returns the sum of expected duration across all tasks, in minutes. */
@@ -69,7 +70,7 @@ enum ScheduledManufacturing(val info: ScheduledManufacturingInfo) derives CanEqu
     withInfo(info.copy(description = description))
 
   /** Changes the work deadline. */
-  def withCompletionDate(completionDate: DateTime): ScheduledManufacturing =
+  def withCompletionDate(completionDate: ZonedDateTime): ScheduledManufacturing =
     withInfo(info.copy(completionDate = completionDate))
 
   /** Sets (or clears) the preferred employee for this manufacturing. */
@@ -154,7 +155,7 @@ enum ScheduledManufacturing(val info: ScheduledManufacturingInfo) derives CanEqu
   def changeStatus(
       target: ManufacturingStatus,
       reason: Option[String],
-      at: DateTime,
+      at: ZonedDateTime,
   ): Either[ScheduledManufacturingError, ScheduledManufacturing] =
     val started = getStartedAt(this, at)
     target match
@@ -169,7 +170,7 @@ enum ScheduledManufacturing(val info: ScheduledManufacturingInfo) derives CanEqu
    * Closes the manufacturing at `at`, as when its whole order is completed by hand: every open task is closed (see [[ScheduledTask.closeAt]]) and the
    * manufacturing becomes completed. One that is already completed is unchanged.
    */
-  def closeAt(at: DateTime): ScheduledManufacturing = this match
+  def closeAt(at: ZonedDateTime): ScheduledManufacturing = this match
     case completed: CompletedManufacturing => completed
     case open => CompletedManufacturing(info.copy(tasks = info.tasks.map(_.closeAt(at))), getStartedAt(open, at), at)
 
@@ -186,7 +187,7 @@ enum ScheduledManufacturing(val info: ScheduledManufacturingInfo) derives CanEqu
    * Closes at `at` the open tasks among `taskIds` (see [[ScheduledTask.closeAt]]), starting the manufacturing if it had not started and completing it
    * when every task is then completed. Unknown or already completed ids are ignored; when none is left to close, the manufacturing is unchanged.
    */
-  def closeTasksAt(taskIds: Set[ScheduledTaskId], at: DateTime): ScheduledManufacturing =
+  def closeTasksAt(taskIds: Set[ScheduledTaskId], at: ZonedDateTime): ScheduledManufacturing =
     val toClose = (task: ScheduledTask) => taskIds.contains(task.id) && !task.isCompleted
     if !info.tasks.exists(toClose) then this
     else
@@ -197,22 +198,22 @@ enum ScheduledManufacturing(val info: ScheduledManufacturingInfo) derives CanEqu
   def allTasksCompleted: Boolean = areAllTasksCompleted(this)
 
   /** Advances an in-progress task by the given amount of minutes. */
-  def advanceTask(taskId: ScheduledTaskId, duration: TaskDuration, at: DateTime): Either[ScheduledManufacturingError, ScheduledManufacturing] =
+  def advanceTask(taskId: ScheduledTaskId, duration: TaskDuration, at: ZonedDateTime): Either[ScheduledManufacturingError, ScheduledManufacturing] =
     changeTaskState(taskId, at, _.advanceInProgressTask(duration))
 
   /** Rolls back progress on an in-progress task. */
-  def rollbackTask(taskId: ScheduledTaskId, duration: TaskDuration, at: DateTime): Either[ScheduledManufacturingError, ScheduledManufacturing] =
+  def rollbackTask(taskId: ScheduledTaskId, duration: TaskDuration, at: ZonedDateTime): Either[ScheduledManufacturingError, ScheduledManufacturing] =
     changeTaskState(taskId, at, _.rollbackInProgressTask(duration))
 
   /** Completes a task and promotes the manufacturing to completed when all tasks are done. */
-  def completeTask(taskId: ScheduledTaskId, duration: TaskDuration, at: DateTime): Either[ScheduledManufacturingError, ScheduledManufacturing] =
+  def completeTask(taskId: ScheduledTaskId, duration: TaskDuration, at: ZonedDateTime): Either[ScheduledManufacturingError, ScheduledManufacturing] =
     changeTaskState(taskId, at, _.completeTask(duration, at)).map(promoteWhenAllTasksCompleted(_, at))
 
   /** Sets the absolute completed duration of a task and promotes the manufacturing to completed when all tasks are done. */
   def setTaskProgress(
       taskId: ScheduledTaskId,
       completedDuration: TaskDuration,
-      at: DateTime,
+      at: ZonedDateTime,
   ): Either[ScheduledManufacturingError, ScheduledManufacturing] =
     changeTaskState(taskId, at, task => task.setProgress(completedDuration, at).asRight).map(promoteWhenAllTasksCompleted(_, at))
 
@@ -220,17 +221,17 @@ enum ScheduledManufacturing(val info: ScheduledManufacturingInfo) derives CanEqu
   def changeTaskExpectedDuration(
       taskId: ScheduledTaskId,
       expectedDuration: TaskDuration,
-      at: DateTime,
+      at: ZonedDateTime,
   ): Either[ScheduledManufacturingError, ScheduledManufacturing] =
     changeTaskState(taskId, at, task => task.changeExpectedDuration(expectedDuration, at).asRight).map(promoteWhenAllTasksCompleted(_, at))
 
   /** Reopens a completed task and, if necessary, reopens the manufacturing itself. */
-  def revertTaskToInProgress(taskId: ScheduledTaskId, at: DateTime): Either[ScheduledManufacturingError, ScheduledManufacturing] =
+  def revertTaskToInProgress(taskId: ScheduledTaskId, at: ZonedDateTime): Either[ScheduledManufacturingError, ScheduledManufacturing] =
     changeTaskState(taskId, at, _.revertToInProgress)
 
   private def changeTaskState(
       taskId: ScheduledTaskId,
-      at: DateTime,
+      at: ZonedDateTime,
       f: ScheduledTask => Either[ScheduledTaskError, ScheduledTask],
   ): Either[ScheduledManufacturingError, ScheduledManufacturing] =
     for
@@ -242,7 +243,7 @@ enum ScheduledManufacturing(val info: ScheduledManufacturingInfo) derives CanEqu
       newManufacturing = updateTasks(updatedTasks, info.dependencies)
     yield transitionToInProgressIfNeeded(newManufacturing, at)
 
-  private def promoteWhenAllTasksCompleted(manufacturing: ScheduledManufacturing, at: DateTime): ScheduledManufacturing =
+  private def promoteWhenAllTasksCompleted(manufacturing: ScheduledManufacturing, at: ZonedDateTime): ScheduledManufacturing =
     if areAllTasksCompleted(manufacturing) then transitionToCompleted(manufacturing, at) else manufacturing
 
   private def ensureTaskExists(taskId: ScheduledTaskId): Either[ScheduledManufacturingError, ScheduledTask] =
@@ -250,7 +251,7 @@ enum ScheduledManufacturing(val info: ScheduledManufacturingInfo) derives CanEqu
       case Some(task) => Right(task)
       case None => TaskIdNotFound(taskId).asLeft
 
-  private def transitionToInProgressIfNeeded(manufacturing: ScheduledManufacturing, at: DateTime): ScheduledManufacturing =
+  private def transitionToInProgressIfNeeded(manufacturing: ScheduledManufacturing, at: ZonedDateTime): ScheduledManufacturing =
     manufacturing match
       case NotStartedManufacturing(info) => InProgressManufacturing(info, at)
       case other => other
@@ -262,7 +263,7 @@ enum ScheduledManufacturing(val info: ScheduledManufacturingInfo) derives CanEqu
     }
 
   /** Start instant of a manufacturing that has already started, or `at` for one that is starting now. */
-  private def getStartedAt(manufacturing: ScheduledManufacturing, at: DateTime): DateTime =
+  private def getStartedAt(manufacturing: ScheduledManufacturing, at: ZonedDateTime): ZonedDateTime =
     manufacturing match
       case InProgressManufacturing(_, startedAt) => startedAt
       case PausedManufacturing(_, _, startedAt, _) => startedAt
@@ -270,7 +271,7 @@ enum ScheduledManufacturing(val info: ScheduledManufacturingInfo) derives CanEqu
       case NotStartedManufacturing(_) => at
 
   /** Completes a manufacturing whose tasks are all completed; one that is already completed keeps its completion instant. */
-  private def transitionToCompleted(manufacturing: ScheduledManufacturing, at: DateTime): ScheduledManufacturing =
+  private def transitionToCompleted(manufacturing: ScheduledManufacturing, at: ZonedDateTime): ScheduledManufacturing =
     manufacturing match
       case completed: CompletedManufacturing => completed
       case other => CompletedManufacturing(other.info, getStartedAt(other, at), at)

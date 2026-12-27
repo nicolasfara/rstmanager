@@ -1,5 +1,6 @@
 package io.github.nicolasfara.rstmanager.planning
 
+import io.github.nicolasfara.rstmanager.time.DateTimes.*
 import io.github.nicolasfara.rstmanager.work.domain.order.{ Order, OrderPriority }
 import io.github.nicolasfara.rstmanager.work.domain.order.Order.InProgressOrder
 
@@ -15,8 +16,8 @@ object PlanningPriorityPolicy:
     orders.collect { case order: InProgressOrder => order }.sortBy { order =>
       (
         priorityRank(order.data.priority),
-        order.promisedDeliveryDate.getMillis,
-        order.data.creationDate.getMillis,
+        order.promisedDeliveryDate.epochMilli,
+        order.data.creationDate.epochMilli,
         order.data.id.toString,
       )
     }

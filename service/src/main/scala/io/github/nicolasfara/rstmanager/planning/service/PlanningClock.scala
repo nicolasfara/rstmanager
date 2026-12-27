@@ -1,15 +1,15 @@
 package io.github.nicolasfara.rstmanager.planning.service
 
 import java.nio.charset.StandardCharsets
-import java.time.LocalDate
+import java.time.{ Instant, LocalDate, ZonedDateTime }
 import java.util.UUID
 
 import io.github.nicolasfara.rstmanager.planning.{ Planning, PlanningError, PlanningTrigger }
 import io.github.nicolasfara.rstmanager.planning.events.PlanningEvent
+import io.github.nicolasfara.rstmanager.time.DateTimes
 import io.github.nicolasfara.rstmanager.warehouse.domain.BusinessCalendar
 
 import cats.effect.IO
-import com.github.nscala_time.time.Imports.DateTime
 import edomata.backend.eventsourcing.AggregateState
 import org.typelevel.log4cats.slf4j.Slf4jLogger
 
@@ -18,7 +18,7 @@ import org.typelevel.log4cats.slf4j.Slf4jLogger
  * Italian midnight, the 05:00 consolidation is Italian time, and the remaining hours of today follow the Italian 09:00-18:00 workday.
  */
 trait PlanningClock:
-  def now: IO[DateTime]
+  def now: IO[ZonedDateTime]
 
   /** The business day the clock is on. */
   def today: IO[LocalDate] = now.map(BusinessCalendar.day)
@@ -26,11 +26,11 @@ trait PlanningClock:
 object PlanningClock:
   /** The system clock, expressed in the company's time zone. */
   val business: PlanningClock = new PlanningClock:
-    override def now: IO[DateTime] = IO(DateTime.now(BusinessCalendar.zone))
+    override def now: IO[ZonedDateTime] = IO(DateTimes.at(Instant.now().nn, BusinessCalendar.zone))
 
   /** A clock stopped at `instant`, for tests. */
-  def fixed(instant: DateTime): PlanningClock = new PlanningClock:
-    override def now: IO[DateTime] = IO.pure(instant)
+  def fixed(instant: ZonedDateTime): PlanningClock = new PlanningClock:
+    override def now: IO[ZonedDateTime] = IO.pure(instant)
 
 /** Whether the persisted plan is still anchored to today. */
 object PlanningFreshness:

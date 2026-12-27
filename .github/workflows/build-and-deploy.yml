@@ -21,7 +21,7 @@ jobs:
       - uses: nicolasfara/build-check-deploy-sbt-action@1.0.44
         with:
           should-run-codecov: ${{ runner.os == 'Linux' }}
-          check-command: sbt +scalafmtCheckAll +scalafmtSbtCheck '+scalafixAll --check' +test +coverageAggregate
+          check-command: sbt "+scalafmtCheckAll; +scalafmtSbtCheck; +scalafixAll --check; +test; +coverageAggregate"
           should-deploy: false
           maven-central-username: ${{ secrets.MAVEN_CENTRAL_USERNAME }}
           maven-central-password: ${{ secrets.MAVEN_CENTRAL_PASSWORD }}

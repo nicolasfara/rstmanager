@@ -16,4 +16,3 @@ object JodaInterop:
   extension (day: LocalDate)
     /** The same calendar day as a Joda `LocalDate`, for the date-time arithmetic still done with Joda. */
     def toJoda: org.joda.time.LocalDate = new org.joda.time.LocalDate(day.getYear, day.getMonthValue, day.getDayOfMonth)
-end JodaInterop

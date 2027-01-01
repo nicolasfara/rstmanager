@@ -10,6 +10,7 @@ lazy val tapirVersion = "1.14.2"
 lazy val log4catsVersion = "2.8.0"
 lazy val fastexcelVersion = "0.20.3"
 lazy val circeVersion = "0.14.17"
+lazy val testcontainersVersion = "2.0.5"
 lazy val projectScalacOptions = Seq(
   "-encoding",
   "utf-8",
@@ -132,7 +133,9 @@ lazy val service = project
       // commons-compress); the tests also read back the written files with it.
       "org.dhatim" % "fastexcel" % fastexcelVersion,
       "org.dhatim" % "fastexcel-reader" % fastexcelVersion,
-      "ch.qos.logback" % "logback-classic" % logbackVersion % Runtime
+      "ch.qos.logback" % "logback-classic" % logbackVersion % Runtime,
+      // A throwaway Postgres for the integration tests (PostgresIntegrationTest), the same image as docker-compose.yml.
+      "org.testcontainers" % "testcontainers-postgresql" % testcontainersVersion % Test,
     ) ++ sharedDependencies
   )
 

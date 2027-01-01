@@ -222,6 +222,10 @@ Using [Metals](https://scalameta.org/metals) with editors like [VS Code](https:/
 
 ## Making changes
 
+`scripts/check.sh` runs the definition of done (lint, format and the tests of the touched modules). The service tests include
+`PostgresIntegrationTest`, which starts a throwaway Postgres (`postgres:19`, as in Compose) with Testcontainers: it needs a running Docker, and is
+cancelled without one (on CI, where `CI` is set, it fails instead).
+
 If you make any changes to build.sbt or plugins.sbt, run `reload` in the sbt shell to apply the changes.
 
 To add Scala dependencies, add another line to `libraryDependencies` in `build.sbt`.

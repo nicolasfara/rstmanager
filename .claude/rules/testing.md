@@ -20,6 +20,7 @@ Il package rispecchia quello del codice testato.
 | Codec JSON e schema del journal | service `codecs/` | round-trip; `JournalGoldenSuite` per ogni famiglia di eventi |
 | DTO HTTP, esempi OpenAPI | service | `toDomain`/`fromDomain`, mapping `failure` |
 | Reazioni cross-context | service | idempotenza (stesso batch due volte = un effetto) |
+| Persistenza su Postgres vero (SQL di `StreamReader`, registry, outbox, replay, `JournalCheck`) | service `PostgresIntegrationTest` | Testcontainers con l'immagine del compose, un database per test; senza Docker è annullata, in CI (`CI`) fallisce |
 | Logica UI estratta | frontend `XSpec` | oggetti puri (`XForm`, `XDrafts`, …), niente DOM |
 
 ## Convenzioni

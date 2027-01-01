@@ -122,6 +122,14 @@ private[ui] object OrderMfgDraftCard:
       Var(Nil),
     )
 
+  /** The draft of a copied manufacturing (see [[OrderCopy]]); the hours matching the task catalog (`taskById`) keep following ×N. */
+  def copiedDraft(snapshot: MfgSnapshot, taskById: String => Option[TaskResponse], nextKey: () => Int): MfgDraft =
+    val times = OrderDrafts.quantityOf(snapshot.core)
+    val tasks = snapshot.tasks.map { task =>
+      TaskDraft(nextKey(), Var(task), Var(OrderCopy.durationEdited(task, times, taskById(task.taskId).map(_.requiredMinutes))))
+    }
+    MfgDraft(snapshot.key, Var(snapshot.core), Var(tasks), Var(snapshot.materials))
+
   def snapshotOf(m: MfgDraft): MfgSnapshot = MfgSnapshot(m.key, m.state.now(), m.tasks.now().map(_.state.now()), m.materials.now())
 
   def taskStatesOf(m: MfgDraft): Signal[List[(Int, TaskState)]] =

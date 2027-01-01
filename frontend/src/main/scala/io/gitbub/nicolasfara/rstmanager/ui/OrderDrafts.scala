@@ -32,13 +32,13 @@ object OrderDrafts:
       dependsOn: Set[String],
       taskEmployees: Map[String, String],
       quantity: String = "1",
-  )
+  ) derives CanEqual
 
   /**
    * A manufacturing draft resolved to plain data: its stable key, core fields, the state of its task drafts, and its material lines (see
    * [[MaterialDrafts]]; blank lines are ignored, none means no materials).
    */
-  final case class MfgSnapshot(key: Int, core: MfgCoreState, tasks: List[TaskState], materials: List[MaterialDrafts.Row] = Nil)
+  final case class MfgSnapshot(key: Int, core: MfgCoreState, tasks: List[TaskState], materials: List[MaterialDrafts.Row] = Nil) derives CanEqual
 
   /** Trims free text and collapses blank strings to `None` (an empty value clears the field). */
   private def normalizeStr(value: String): Option[String] = Some(value.trim.nn).filter(_.nonEmpty)
@@ -101,9 +101,9 @@ object OrderDrafts:
 
   /**
    * The template tasks with their effective duration (minutes): the per-task override configured on the catalog template, else the task-catalog
-   * duration. Shared by [[fromCatalog]] and the totals, so the preview always matches what is sent.
+   * duration. Shared by [[fromCatalog]], the totals and [[OrderCopy]], so the preview always matches what is sent.
    */
-  private def catalogMinutes(template: ManufacturingCatalogResponse): List[(TaskResponse, Int)] =
+  private[ui] def catalogMinutes(template: ManufacturingCatalogResponse): List[(TaskResponse, Int)] =
     val durationOverride = template.taskDurations.map(entry => entry.taskId -> entry.minutes).toMap
     template.tasks.map(task => task -> durationOverride.getOrElse(task.id, task.requiredMinutes))
 
@@ -369,9 +369,9 @@ object OrderDrafts:
     val delivery = header.deliveryDate.trim.nn
     deadline.nonEmpty && delivery.nonEmpty && deadline > delivery
 
-  /** True while nothing was entered: the header is still the initial one (created `today`) and no manufacturing was added. */
-  def isPristine(header: HeaderState, today: String, snapshots: List[MfgSnapshot]): Boolean =
-    snapshots.isEmpty && header == HeaderState.initial(today)
+  /** True while nothing was entered: header and manufacturings are still the ones the form started from (blank, or a copy of another order). */
+  def isPristine(header: HeaderState, snapshots: List[MfgSnapshot], initialHeader: HeaderState, initialSnapshots: List[MfgSnapshot]): Boolean =
+    header == initialHeader && snapshots == initialSnapshots
 
   // ---- Validation --------------------------------------------------------------------------------
 

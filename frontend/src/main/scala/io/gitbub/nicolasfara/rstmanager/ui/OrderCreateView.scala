@@ -102,24 +102,32 @@ end OrderCreateModel
 /**
  * The "Nuovo ordine" page: a full-page form in three numbered sections (Testata, Lavorazioni, Riepilogo e conferma) with a sticky summary sidebar (a
  * bottom bar on mobile). Every rule lives in the pure [[OrderDrafts]]; errors stay hidden until a field is left or a submit is attempted
- * ([[FormTouch]]), and an invalid submit reveals and focuses the first issue. Mounted fresh on every opening, so each one starts from a new draft.
- * The manufacturing cards are [[OrderMfgDraftCard]]s, shared with the new manufacturings of the edit page.
+ * ([[FormTouch]]), and an invalid submit reveals and focuses the first issue. Mounted fresh on every opening, so each one starts from a new draft:
+ * blank, or the copy of an existing order ([[OrderCopy]]). The manufacturing cards are [[OrderMfgDraftCard]]s, shared with the new manufacturings of
+ * the edit page.
  */
 object OrderCreateView:
   import OrderCreateModel.*
 
   private def normalizeStr(value: String): Option[String] = Some(value.trim.nn).filter(_.nonEmpty)
 
-  /** The page; `onExit` goes back to the orders list (after a creation or a confirmed abandon). */
-  def apply(deps: OrderFormView.Deps, onExit: () => Unit): HtmlElement =
+  /** The page, filled in with a copy of `source` if any; `onExit` goes back to the orders list (after a creation or a confirmed abandon). */
+  def apply(deps: OrderFormView.Deps, source: Option[OrderResponse], onExit: () => Unit): HtmlElement =
     var keyCounter = 0
     def nextKey(): Int =
       keyCounter += 1
       keyCounter
 
     val today = DayText.today()
-    val header = Var(HeaderState.initial(today))
-    val mfgs = Var(List.empty[MfgDraft])
+    val copied = source.map(OrderCopy.of(_, today, deps.catalogs.now(), () => nextKey()))
+    val initialSnapshots = copied.fold(List.empty[MfgSnapshot])(_.manufacturings)
+    // What the form started from: leaving it unchanged asks for no confirmation.
+    var initialHeader = copied.fold(HeaderState.initial(today))(_.header)
+    val header = Var(initialHeader)
+    val mfgs = Var {
+      val tasks = deps.tasks.now().map(task => task.id.toString -> task).toMap
+      initialSnapshots.map(OrderMfgDraftCard.copiedDraft(_, tasks.get, () => nextKey()))
+    }
     // Materials the draft lines are checked against, written by the drafts' materials editors once loaded.
     val materialsContext = Var(MaterialDrafts.Context.empty)
     // Synchronous mirrors of the loaded catalogs, read by event handlers and by submit.
@@ -192,7 +200,15 @@ object OrderCreateView:
     val stockWarningList: Signal[List[OrderDrafts.StockWarning]] = stockWarnings.map(_.values.toList.sortBy(_.internalCode))
     val stockFootnote = "Avviso non bloccante: l'ordine si può creare comunque."
 
-    def isDirty(): Boolean = !OrderDrafts.isPristine(header.now(), today, mfgs.now().map(OrderMfgDraftCard.snapshotOf))
+    def isDirty(): Boolean =
+      !OrderDrafts.isPristine(header.now(), mfgs.now().map(OrderMfgDraftCard.snapshotOf), initialHeader, initialSnapshots)
+
+    /** A copied customer that is no longer among the `loaded` ones is cleared, so the form asks for another instead of failing on creation. */
+    def dropUnknownCustomer(order: OrderResponse, loaded: List[(String, String)]): Unit =
+      val id = order.customerId.toString
+      if loaded.nonEmpty && !loaded.exists(_._1 == id) then
+        initialHeader = initialHeader.copy(customerId = "")
+        if header.now().customerId == id then header.update(_.copy(customerId = ""))
 
     // The inline message of the first issue of each target, indexed once per change, so each field looks its own up.
     val messageByTarget: Signal[Map[IssueTarget, String]] =
@@ -646,7 +662,24 @@ object OrderCreateView:
           pending.foreach((request, _) => create(request)),
       )
 
-    formPage(PageHeader(OrderFormView.backLabel, () => requestLeave(), Signal.fromValue("Nuovo ordine"), initialFocus = PageFocus.FirstField))(
+    val copyNotes: List[HtmlElement] =
+      source.toList.map(order =>
+        infoNote(
+          s"Copia dell'ordine ${order.number}: indica la nuova data di consegna e modifica ciò che serve. Date e avanzamento non sono copiati; " +
+            "i materiali usano i prezzi di listino attuali.",
+        ),
+      ) ++ copied.flatMap(copy => OrderCopy.omittedText(copy.omitted)).map(warningNote)
+
+    formPage(
+      PageHeader(
+        OrderFormView.backLabel,
+        () => requestLeave(),
+        Signal.fromValue(source.fold("Nuovo ordine")(order => s"Nuovo ordine da ${order.number}")),
+        notes = copyNotes,
+        initialFocus = PageFocus.FirstField,
+      ),
+    )(
+      source.map(order => deps.customerOptions --> (loaded => dropUnknownCustomer(order, loaded))),
       NavigationGuard.guard("Abbandonare il nuovo ordine?", "L'ordine non è stato creato: i dati inseriti andranno persi.", () => isDirty()),
       mirrors.bind,
       summaryLayout(div(cls := "space-y-6", headerSection, mfgsSection, confirmSection), sidebar, mobileBar),

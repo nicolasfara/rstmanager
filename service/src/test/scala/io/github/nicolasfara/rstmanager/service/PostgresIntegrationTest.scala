@@ -113,6 +113,7 @@ class PostgresIntegrationTest extends AnyFlatSpecLike with BeforeAndAfterAll:
         afterDelete shouldEqual None
         stored shouldEqual Some(StoredSupplier(renamed, deleted = true))
         listedAfterDelete shouldEqual List(ferramenta)
+      end for
     }
   }
 

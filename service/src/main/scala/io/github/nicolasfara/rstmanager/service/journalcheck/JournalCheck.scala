@@ -117,10 +117,14 @@ object JournalCheck extends IOApp:
         .withDatabase(database.database)
         .withUserAndPassword(database.user, database.password)
         .single
-        .use(session => namespaces.flatTraverse(namespace => checkNamespace(session, namespace)))
+        .use(check)
       failed = reports.count((_, report) => report.exists(!_.ok))
       _ <- IO.println(if failed == 0 then "All journals can be read by this release." else s"$failed table(s) cannot be read by this release.")
     yield if failed == 0 then ExitCode.Success else ExitCode.Error
+
+  /** Checks every namespace of [[namespaces]] through `session`: the report of each table, `None` for a table the database does not hold. */
+  def check(session: Session[IO]): IO[List[(String, Option[RowReport])]] =
+    namespaces.flatTraverse(namespace => checkNamespace(session, namespace))
 
   private def checkNamespace(session: Session[IO], namespace: CheckedNamespace): IO[List[(String, Option[RowReport])]] =
     List(

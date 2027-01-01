@@ -42,14 +42,15 @@ habit.
 
 **AppBus (`ui/AppBus.scala`) is the single refresh mechanism.** It exposes one
 tick `Signal[Int]` per data domain (`ordersTicks`, `employeesTicks`,
-`customersTicks`, `tasksTicks`, `manufacturingsTicks`, `planningTicks`). Rules:
+`customersTicks`, `tasksTicks`, `manufacturingsTicks`, `planningTicks`,
+`warehouseTicks`, `calendarTicks`). Rules:
 
 - A page subscribes **only** to the ticks of the domains it renders — never a
   global "refresh everything". Adding a domain means adding its `Var`/signal and
   a `mutatedX()` method.
-- After a successful mutation, call the matching `AppBus.mutatedX()`. Order and
-  employee mutations additionally fire **delayed settle ticks** on
-  `planningTicks` (the backend recalculates the plan asynchronously via an
+- After a successful mutation, call the matching `AppBus.mutatedX()`. Order,
+  employee and calendar mutations additionally fire **delayed settle ticks** on
+  `planningTicks` (orders on `warehouseTicks` too) (the backend recalculates the plan asynchronously via an
   outbox consumer) — reuse that mechanism; don't invent per-page polling.
 - Reloads are **in place**: use `Components.loadable(tick)(load)` which keeps the
   previous value visible during refetch (no spinner flash) and `distinct`s
@@ -69,8 +70,10 @@ returns `Signal[Option[Result[A]]]` via `flatMapSwitch` + `toWeakSignal` +
 - Keep subscriptions owned by the element tree so Laminar manages their
   lifecycle; avoid manual `addObserver`/leaking `setTimeout` outside the bus's
   established use.
-- Use `DirtyTracker` to detect editor divergence from the loaded snapshot rather
-  than ad-hoc equality checks.
+- Use `DraftGuard` (with `FormTouch` for field errors) to detect editor
+  divergence from the loaded snapshot and guard leaving with unsaved changes,
+  rather than ad-hoc equality checks. Forms follow the `XForm` (pure state) /
+  `XFormView` (Laminar) split — see `ui/warehouse/SupplierForm*`.
 
 ## The API client
 
@@ -135,6 +138,14 @@ objects (the `OrderDrafts` pattern: immutable snapshots in, DTOs out, `newId`
 injected) and unit-tested with the Scala.js ScalaTest infra (`sbt frontend/test`).
 When you add non-trivial mapping/validation/derivation logic, factor it out and
 test it rather than burying it in a component.
+
+## Repo harness
+
+Authoritative conventions: `.claude/rules/frontend.md`, `scala-style.md`,
+`testing.md`, `workflow.md`. For a new CRUD form/list follow the skill
+`new-frontend-form`; finish with `scripts/check.sh` (skill `verify`). The
+`scala_guard.py` hook flags house-rule violations (wrong `io.github` package,
+direct `dom.fetch`, casts, nulls) right after each edit.
 
 ## How you operate
 

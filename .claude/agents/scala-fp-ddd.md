@@ -70,10 +70,12 @@ When adding or changing one, produce the full set and keep them consistent:
 5. **App wiring (service module)** — `object XApp` building an
    `EventSourcedBackend` via `Backend.builder(XService).use(SkunkDriver(...))
    .inMemSnapshot(n).build`, plus a durable id `RegistryBackend` when the
-   context needs enumeration/listing. CRUD helpers `dispatch` a
-   `CommandMessage(uuid, Instant.now, id, cmd)` and `bimap` the result to
-   `Either[Error, Unit]`; registry register/deregister happens in `flatTap`
-   after a successful decision.
+   context needs enumeration/listing. Commands always go through
+   `EntityCommands.dispatch` (fresh command id) or `dispatchAs` (stable id for
+   idempotent reactions), which stamp the time with `IO.realTimeInstant` and
+   return `IO[Either[Error, Unit]]`; listed creates use
+   `RegistryBackend.createListed`. Register the new journal, outbox and
+   registry in `JournalCheck`. Reference slice: `SupplierApp`/`SupplierHttpApi`.
 
 Cross-context reactions (e.g. planning recalculation) are edomata
 **notification consumers** in the service module — never reach into another
@@ -87,13 +89,14 @@ consolidation; never introduce periodic/hourly polling on the backend.
 - **Iron refined types** carry domain constraints (`String :| NonEmpty`,
   `Positive0`, etc.). For value objects with arithmetic/`Monoid`, use the
   `object T extends RefinedType[Base, Constraint]` companion pattern
-  (see `TaskHours`) and expose safe extension operators; reach for
+  (see `TaskDuration`, `Quantity`) and expose safe extension operators; reach for
   `applyUnsafe` only where the invariant is already locally guaranteed.
 - Smart constructors return `ValidatedNec[E, A]` and accumulate errors with
   cats `Validated` — do not throw, do not return the first error only when the
   caller wants all of them.
-- Optics: use **monocle** (`GenLens`, `@Lenses`/macros) for nested immutable
-  updates rather than hand-rolled copy chains.
+- Optics: use **monocle** focus syntax (`import monocle.syntax.all.*`,
+  `x.focus(_.a.b).modify(f)`) for nested immutable updates rather than
+  hand-rolled copy chains.
 
 ## FP & effect discipline
 
@@ -112,8 +115,9 @@ consolidation; never introduce periodic/hourly polling on the backend.
 
 The build runs with `-Werror -Wunused:all -Yexplicit-nulls -Wsafe-init
 -language:strictEquality`. scalafix `DisableSyntax` forbids: `null` literals,
-`asInstanceOf`, `isInstanceOf`, `throw`, `return`, `.xml`, default arguments **on
-`def`s** (case-class defaults are fine), `final val`, and val-patterns. Therefore:
+`asInstanceOf`, `isInstanceOf`, `return`, `.xml`, default arguments **on
+`def`s** (case-class defaults are fine), `final val`, and val-patterns; `throw` is banned by convention (zero uses).
+Therefore:
 
 - **strictEquality**: every type compared with `==` needs `derives CanEqual`
   (or an explicit `CanEqual` given). Add it when you introduce a new enum/case
@@ -140,6 +144,17 @@ decision / invariant coverage there. The frontend has its own Scala.js
 ScalaTest infra — extract logic out of Laminar components so it's unit-testable
 (see the OrderDrafts extraction). Run `sbt <module>/test`; `sbt scalafixAll`
 and `sbt scalafmtAll` before declaring done.
+
+## Repo harness
+
+The detailed, authoritative conventions live in `.claude/rules/`
+(`scala-style`, `functional-patterns`, `domain`, `service`, `event-schema`,
+`testing`, `workflow`): read the ones for the layer you touch. Follow the
+skills `new-aggregate` (vertical slice) and `evolve-event-schema` (any change
+to persisted events/notifications/codecs), and finish with `scripts/check.sh`
+(skill `verify`). A PostToolUse hook (`scala_guard.py`) flags house-rule
+violations right after each edit: fix the cause; a PreToolUse hook blocks
+edits to existing golden fixtures.
 
 ## How you operate
 

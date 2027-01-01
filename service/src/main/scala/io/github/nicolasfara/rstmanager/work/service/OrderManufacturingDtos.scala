@@ -4,7 +4,12 @@ import java.time.ZonedDateTime
 import java.util.UUID
 
 import io.github.nicolasfara.rstmanager.hr.domain.EmployeeId
-import io.github.nicolasfara.rstmanager.service.http.RequestParsing.{ formatDateTime as formatDate, normalizeKind, parseDateTime as parseDate, required }
+import io.github.nicolasfara.rstmanager.service.http.RequestParsing.{
+  formatDateTime as formatDate,
+  normalizeKind,
+  parseDateTime as parseDate,
+  required,
+}
 import io.github.nicolasfara.rstmanager.warehouse.domain.material.MaterialId
 import io.github.nicolasfara.rstmanager.warehouse.service.MaterialApp.StoredMaterial
 import io.github.nicolasfara.rstmanager.work.domain.manufacturing.{ ManufacturingCode, ManufacturingDependencies }

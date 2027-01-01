@@ -26,10 +26,10 @@ object TaskId:
   given CanEqual[TaskId, TaskId] = CanEqual.derived
 
 /** Refined constraint for a non-empty task name. */
-type TaskName = DescribedAs[Not[Empty], "The task name cannot be empty"]
+type TaskName = DescribedAs[Not[Empty], "Il nome della task non può essere vuoto"]
 
 /** Refined constraint for a non-empty task description. */
-type TaskDescription = DescribedAs[Not[Empty], "The task description, if provided, cannot be empty"]
+type TaskDescription = DescribedAs[Not[Empty], "La descrizione della task, se indicata, non può essere vuota"]
 
 /** Estimated duration of a task, expressed in total minutes. */
 type TaskDuration = TaskDuration.T

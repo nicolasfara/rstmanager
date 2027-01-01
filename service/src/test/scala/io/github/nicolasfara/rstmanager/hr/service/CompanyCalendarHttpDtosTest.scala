@@ -33,11 +33,11 @@ class CompanyCalendarHttpDtosTest extends AnyFlatSpecLike:
 
   it should "report every missing or invalid field" in:
     errors(ClosureRequest("period", "", None, Some("not a date"), None, None).toDomain(id)) shouldEqual
-      List("startDate is required.", "endDate must be an ISO-8601 date.")
-    errors(ClosureRequest("annual", "Aprile", None, None, Some(4), None).toDomain(id)) shouldEqual List("day is required.")
-    errors(ClosureRequest("annual", "Aprile", None, None, Some(4), Some(31)).toDomain(id)) shouldEqual List("Day 31 does not exist in month 4")
+      List("startDate: campo obbligatorio.", "endDate: deve essere una data ISO-8601 (AAAA-MM-GG).")
+    errors(ClosureRequest("annual", "Aprile", None, None, Some(4), None).toDomain(id)) shouldEqual List("day: campo obbligatorio.")
+    errors(ClosureRequest("annual", "Aprile", None, None, Some(4), Some(31)).toDomain(id)) shouldEqual List("Il giorno 31 non esiste nel mese 4")
     errors(ClosureRequest("weekly", "Mai", None, None, None, None).toDomain(id)) shouldEqual
-      List("kind 'weekly' is not supported. Use period or annual.")
+      List("kind 'weekly' non è un valore ammesso: usa period oppure annual.")
 
   "A closure response" should "write periods with dates and annual closures with month and day" in:
     val period = validOrFail(ClosureRequest.example.toDomain(id))

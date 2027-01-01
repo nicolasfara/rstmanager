@@ -173,7 +173,7 @@ object PlanningApiDtos:
         case "workforce_capacity_changed" | "workforcecapacitychanged" => PlanningTrigger.WorkforceCapacityChanged.validNec
         case "manual_recovery" | "manualrecovery" => PlanningTrigger.ManualRecovery.validNec
         case other =>
-          s"$path.kind '$other' is not supported. Use daily_planning, order_changed, manufacturing_changed, task_changed, workforce_capacity_changed, or manual_recovery.".invalidNec
+          s"$path.kind '$other' non è un valore ammesso: usa daily_planning, order_changed, manufacturing_changed, task_changed, workforce_capacity_changed oppure manual_recovery.".invalidNec
   end PlanningTriggerDto
 
   object PlanningTriggerDto:

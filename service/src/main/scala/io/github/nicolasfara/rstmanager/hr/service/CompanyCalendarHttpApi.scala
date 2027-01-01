@@ -45,7 +45,7 @@ object CompanyCalendarHttpApi:
           (required(month, "month"), required(day, "day")).mapN((_, _)).andThen { case (closureMonth, closureDay) =>
             CompanyClosure.createAnnual(ClosureId(id), closureMonth, closureDay, reason)
           }
-        case other => s"kind '$other' is not supported. Use period or annual.".invalidNec
+        case other => s"kind '$other' non è un valore ammesso: usa period oppure annual.".invalidNec
   end ClosureRequest
 
   object ClosureRequest:

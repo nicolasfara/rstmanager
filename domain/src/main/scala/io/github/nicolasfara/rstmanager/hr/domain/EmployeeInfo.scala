@@ -10,10 +10,10 @@ import io.github.iltotore.iron.constraint.all.*
 import io.github.iltotore.iron.constraint.any.DescribedAs
 
 /** Refined constraint for a non-empty employee first name. */
-type Name = DescribedAs[Not[Empty], "The employee name cannot be empty"]
+type Name = DescribedAs[Not[Empty], "Il nome del dipendente non può essere vuoto"]
 
 /** Refined constraint for a non-empty employee surname. */
-type Surname = DescribedAs[Not[Empty], "The employee surname cannot be empty"]
+type Surname = DescribedAs[Not[Empty], "Il cognome del dipendente non può essere vuoto"]
 
 /**
  * Employee personal information stored independently from contract data.

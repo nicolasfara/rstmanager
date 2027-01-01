@@ -15,7 +15,7 @@ import io.github.iltotore.iron.constraint.any.DescribedAs
 type DailyHours = DailyHours.T
 
 /** Refined constraint for a non-empty override reason. */
-type OverrideReason = DescribedAs[Not[Empty], "The override reason, if provided, cannot be empty"]
+type OverrideReason = DescribedAs[Not[Empty], "Il motivo della variazione, se indicato, non può essere vuoto"]
 
 /** Refined type companion for `DailyHours`. */
 object DailyHours extends RefinedType[Int, GreaterEqual[0] & LessEqual[24]]
@@ -84,5 +84,5 @@ object VacationOverride:
     Validated.condNec(
       !lastDay.isBefore(firstDay),
       VacationOverride(firstDay, lastDay),
-      "The vacation end date must be on or after the start date",
+      "La fine delle ferie non può precedere l'inizio",
     )

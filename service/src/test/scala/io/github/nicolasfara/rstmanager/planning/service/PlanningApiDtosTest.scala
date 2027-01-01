@@ -51,7 +51,7 @@ class PlanningApiDtosTest extends AnyFlatSpecLike:
       Some(List(employeeId)),
     )
 
-    val input = validOrFail(request.toDomain(now, UUID.randomUUID().nn))
+    val input = validOrFail(request.toDomain(now, generatedId))
 
     input.orderIds shouldEqual Some(List(orderId))
     input.employeeIds shouldEqual Some(List(employeeId))

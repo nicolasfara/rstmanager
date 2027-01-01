@@ -275,8 +275,8 @@ class ManufacturingTest extends AnyFlatSpecLike:
       ),
     )
     result.fold(_.toChain.toList, _ => Nil) shouldEqual List(
-      s"Materials must appear in one line only (with the total quantity per unit): ${profile.value}",
-      s"Material quantities must be positive: ${glass.value}",
+      s"Ogni materiale deve comparire in una sola riga (con la quantità totale per unità): ${profile.value}",
+      s"Le quantità dei materiali devono essere maggiori di zero: ${glass.value}",
     )
 
   "ManufacturingService" should "create a catalog manufacturing through the event-sourced service" in:

@@ -21,8 +21,8 @@ import io.github.iltotore.iron.*
 import io.github.iltotore.iron.constraint.all.*
 import monocle.syntax.all.*
 
-type CancellationReason = DescribedAs[Not[Empty], "The reason, if provided, cannot be empty"]
-type SuspensionReason = DescribedAs[Not[Empty], "The suspension reason, if provided, cannot be empty"]
+type CancellationReason = DescribedAs[Not[Empty], "Il motivo, se indicato, non può essere vuoto"]
+type SuspensionReason = DescribedAs[Not[Empty], "Il motivo della sospensione, se indicato, non può essere vuoto"]
 
 /**
  * Event-sourced aggregate root representing an order lifecycle.

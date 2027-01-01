@@ -226,7 +226,9 @@ class ManufacturingQuantityMaterialsDtosTest extends AnyFlatSpecLike:
   "OrderUpdateRequest" should "change the customer delivery date, parsed like at creation" in:
     val request = OrderUpdateRequest(None, None, None, Some("2026-06-26T17:00:00.000Z"))
     valid(request.toCommands) shouldEqual List(OrderService.Command.UpdateDeliveryDate(ZonedDateTime.parse("2026-06-26T17:00:00.000Z")))
-    errors(request.copy(deliveryDate = Some("26/06/2026")).toCommands) shouldEqual List("deliveryDate must be an ISO-8601 date-time.")
+    errors(request.copy(deliveryDate = Some("26/06/2026")).toCommands) shouldEqual List(
+      "deliveryDate: deve essere una data e ora ISO-8601 (es. 2026-06-15T09:00:00.000Z).",
+    )
 
   it should "decode a request without deliveryDate, as before the delivery date could change" in:
     val json = Json.obj("priority" -> Json.fromString("urgent"))

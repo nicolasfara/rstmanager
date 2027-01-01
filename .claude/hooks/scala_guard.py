@@ -68,7 +68,7 @@ RULES: list[Rule] = [
     Rule(R(r"(?<![\w.])null(?![\w])"), "literal `null` vietato (explicit-nulls: usa Option / `.nn` al confine Java/JS)", _everywhere),
     Rule(R(r"\.asInstanceOf\b"), "`asInstanceOf` vietato: restringi con pattern matching (o facade `@js.native trait` nel frontend)", _everywhere),
     Rule(R(r"\.isInstanceOf\b"), "`isInstanceOf` vietato: usa pattern matching", _everywhere),
-    Rule(R(r"(?<![\w.])throw\s"), "`throw` vietato per convenzione: errori come valori (Either / ValidatedNec / IO.raiseError al confine)", _everywhere),
+    Rule(R(r"(?<![\w.])throw\s"), "`throw` vietato (scalafix noThrows): errori come valori (Either / ValidatedNec / IO.raiseError al confine)", _everywhere),
     Rule(R(r"(?<![\w.`])return(?![\w`])"), "`return` vietato: espressioni, non salti", _everywhere),
     Rule(R(r"\bfinal\s+val\b"), "`final val` vietato da scalafix: usa `val`", _everywhere),
     # --- domain purity ---

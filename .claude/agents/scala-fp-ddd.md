@@ -115,9 +115,8 @@ consolidation; never introduce periodic/hourly polling on the backend.
 
 The build runs with `-Werror -Wunused:all -Yexplicit-nulls -Wsafe-init
 -language:strictEquality`. scalafix `DisableSyntax` forbids: `null` literals,
-`asInstanceOf`, `isInstanceOf`, `return`, `.xml`, default arguments **on
-`def`s** (case-class defaults are fine), `final val`, and val-patterns; `throw` is banned by convention (zero uses).
-Therefore:
+`asInstanceOf`, `isInstanceOf`, `throw`, `return`, `.xml`, default arguments **on
+`def`s** (case-class defaults are fine), `final val`, and val-patterns. Therefore:
 
 - **strictEquality**: every type compared with `==` needs `derives CanEqual`
   (or an explicit `CanEqual` given). Add it when you introduce a new enum/case

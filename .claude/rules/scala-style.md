@@ -89,9 +89,9 @@ inutilizzati sono errori di compilazione.
   al confine (`trim.nn`, `toLowerCase(Locale.ROOT).nn`, `UUID.fromString(s).nn`).
   Un `.nn` superfluo è il warning E216, quindi un errore: togli quelli che il
   compilatore segnala.
-- Vietati `null`, `asInstanceOf`, `isInstanceOf`, `return`, `final val`, i
+- Vietati `null`, `asInstanceOf`, `isInstanceOf`, `throw`, `return`, `final val`, i
   val-pattern (`val (a, b) = ...` fuori dai for). Restringi con il pattern matching.
-- `throw` non si usa (convenzione, il codice ne ha zero): errori come valori.
+- `throw` vietato (scalafix `noThrows`): errori come valori.
   Al confine effettuale: `IO.raiseError` solo per guasti davvero imprevisti.
 - Stringhe case-insensitive: sempre con `Locale.ROOT`.
 

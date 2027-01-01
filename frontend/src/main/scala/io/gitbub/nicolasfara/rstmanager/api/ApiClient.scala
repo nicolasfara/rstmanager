@@ -253,12 +253,12 @@ object ApiClient:
 
   // ---- Orders ------------------------------------------------------------------------------------
 
-  /** The page of the orders `query` asks for, with `status` (any when `None`). */
-  def pageOfOrders(query: ListQuery, status: Option[String]): Future[Result[Page[OrderResponse]]] =
-    get(s"/orders/page${queryString(query.toParams :+ (OrderList.statusParam -> status))}")
+  /** The page of the orders `query` asks for, with one of `statuses` (any when empty). */
+  def pageOfOrders(query: ListQuery, statuses: List[String]): Future[Result[Page[OrderResponse]]] =
+    get(s"/orders${queryString(query.toParams ++ statuses.map(status => OrderList.statusParam -> Some(status)))}")
 
   /** The orders in progress or suspended. */
-  def listActiveOrders(): Future[Result[List[OrderResponse]]] = get("/orders/active")
+  def allOpenOrders(): Future[Result[List[OrderResponse]]] = PagedReads.all(pageOfOrders(_, OrderList.openStatuses))
   def nextOrderNumber(): Future[Result[NextOrderNumberResponse]] = get("/orders/next-number")
   def getOrder(id: UUID): Future[Result[OrderResponse]] = get(s"/orders/$id")
   def createOrder(request: OrderRequest): Future[Result[OrderResponse]] =
@@ -329,8 +329,8 @@ object ApiClient:
   // ---- Warehouse ---------------------------------------------------------------------------------
 
   /** Every active supplier, for the selectors; the registry reads [[pageOfSuppliers]]. */
-  def listSuppliers(): Future[Result[List[SupplierResponse]]] = get("/warehouse/suppliers")
-  def pageOfSuppliers(query: ListQuery): Future[Result[Page[SupplierResponse]]] = get(s"/warehouse/suppliers/page${queryString(query.toParams)}")
+  def allSuppliers(): Future[Result[List[SupplierResponse]]] = PagedReads.all(pageOfSuppliers)
+  def pageOfSuppliers(query: ListQuery): Future[Result[Page[SupplierResponse]]] = get(s"/warehouse/suppliers${queryString(query.toParams)}")
   def getSupplier(id: UUID): Future[Result[SupplierResponse]] = get(s"/warehouse/suppliers/$id")
   def createSupplier(request: SupplierRequest): Future[Result[SupplierResponse]] =
     post("/warehouse/suppliers", jsonBody(request))
@@ -339,12 +339,10 @@ object ApiClient:
   def deleteSupplier(id: UUID): Future[Result[Unit]] = deleteUnit(s"/warehouse/suppliers/$id")
 
   /** Every material, for the selectors; the registry reads [[pageOfMaterials]]. */
-  def listMaterials(includeArchived: Boolean): Future[Result[List[MaterialResponse]]] =
-    val query = if includeArchived then "?includeArchived=true" else ""
-    get(s"/warehouse/materials$query")
+  def allMaterials(includeArchived: Boolean): Future[Result[List[MaterialResponse]]] = PagedReads.all(pageOfMaterials(_, includeArchived))
   def pageOfMaterials(query: ListQuery, includeArchived: Boolean): Future[Result[Page[MaterialResponse]]] =
     val archived = MaterialList.includeArchivedParam -> Option.when(includeArchived)("true")
-    get(s"/warehouse/materials/page${queryString(query.toParams :+ archived)}")
+    get(s"/warehouse/materials${queryString(query.toParams :+ archived)}")
 
   /** A material, active or archived. */
   def getMaterial(id: UUID): Future[Result[MaterialResponse]] = get(s"/warehouse/materials/$id")
@@ -411,7 +409,7 @@ object ApiClient:
         DeliveryNoteList.toParam -> to,
         DeliveryNoteList.supplierParam -> supplierId.map(_.toString),
       )
-    get(s"/warehouse/delivery-notes/page${queryString(query.toParams ++ filters)}")
+    get(s"/warehouse/delivery-notes${queryString(query.toParams ++ filters)}")
   def getDeliveryNote(id: UUID): Future[Result[DeliveryNoteResponse]] = get(s"/warehouse/delivery-notes/$id")
 
   /** Registers a delivery note (Operator): it loads the stock of every material of its lines. */

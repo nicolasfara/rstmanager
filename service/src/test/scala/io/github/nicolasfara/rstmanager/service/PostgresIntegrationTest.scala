@@ -4,6 +4,7 @@ import java.time.LocalDate
 import java.util.UUID
 
 import io.github.nicolasfara.rstmanager.TestIds
+import io.github.nicolasfara.rstmanager.api.list.OrderList
 import io.github.nicolasfara.rstmanager.customer.service.CustomerApp
 import io.github.nicolasfara.rstmanager.customer.service.CustomerHttpApi.{ CustomerRequest, given }
 import io.github.nicolasfara.rstmanager.service.http.ListParams
@@ -196,7 +197,7 @@ class PostgresIntegrationTest extends AnyFlatSpecLike with BeforeAndAfterAll:
     }
   }
 
-  "GET /orders/page on Postgres" should "search by customer, filter by status, and complete only the orders of the page" in withDatabase { pool =>
+  "GET /orders on Postgres" should "search by customer, filter by status, and complete only the orders of the page" in withDatabase { pool =>
     val ids = TestIds()
     val customerId = UUID.fromString("00000000-0000-0000-0000-000000000c0a").nn
     val request = OrderRequest.example.copy(
@@ -213,18 +214,17 @@ class PostgresIntegrationTest extends AnyFlatSpecLike with BeforeAndAfterAll:
       .toDomain(customerId)
       .fold(errors => fail(errors.toChain.toList.mkString(", ")), identity)
     (OrderApp.build(pool), CustomerApp.build(pool), MaterialApp.build(pool)).tupled.use { (store, customers, materials) =>
-      val page = OrderHttpApi.pageLogic(store, customers, materials)
+      val page = OrderHttpApi.listLogic(store, customers, materials)
       val firstTwo = ListParams(None, Some(2), Some("azzurro ord-"), Some("number"), None)
       for
         _ <- CustomerApp.create(customers, customer).map(_ shouldEqual Right(()))
         _ <- orders.traverse((data, promised) => OrderApp.create(store, data, promised).map(_ shouldEqual Right(())))
         cancelled <- orders.lastOption.traverse((data, _) => OrderApp.delete(store, data.id, None))
-        first <- page(firstTwo, None)
-        last <- page(firstTwo.copy(offset = Some(2)), None)
-        open <- page(firstTwo, Some("in_progress"))
-        nobody <- page(firstTwo.copy(search = Some("rossini")), None)
-        invalid <- page(firstTwo.copy(limit = Some(0)), Some("open"))
-        active <- OrderApp.listActive(store)
+        first <- page(firstTwo, Nil)
+        last <- page(firstTwo.copy(offset = Some(2)), Nil)
+        open <- page(firstTwo, OrderList.openStatuses)
+        nobody <- page(firstTwo.copy(search = Some("rossini")), Nil)
+        invalid <- page(firstTwo.copy(limit = Some(0)), List("open"))
       yield
         cancelled shouldEqual Some(Right(()))
         first.map(found => (found.items.map(_.number), found.total, found.offset)) shouldEqual Right((List("ORD-1", "ORD-9"), 3, 0))
@@ -232,7 +232,6 @@ class PostgresIntegrationTest extends AnyFlatSpecLike with BeforeAndAfterAll:
         open.map(found => (found.items.map(_.number), found.total)) shouldEqual Right((List("ORD-9", "ORD-10"), 2))
         nobody.map(_.total) shouldEqual Right(0)
         invalid.leftMap((status, error) => (status.code, error.details.size)) shouldEqual Left((422, 2))
-        active.flatMap(_.orderData).map(_.number: String) should contain theSameElementsAs List("ORD-9", "ORD-10")
       end for
     }
   }
@@ -248,8 +247,8 @@ class PostgresIntegrationTest extends AnyFlatSpecLike with BeforeAndAfterAll:
 
   "The warehouse pages on Postgres" should "search, sort and cut the suppliers and the materials" in withDatabase { pool =>
     (SupplierApp.build(pool), MaterialApp.build(pool)).tupled.use { (suppliers, materials) =>
-      val supplierPage = SupplierHttpApi.pageLogic(suppliers)
-      val materialPage = MaterialHttpApi.pageLogic(materials, suppliers)
+      val supplierPage = SupplierHttpApi.listLogic(suppliers)
+      val materialPage = MaterialHttpApi.listLogic(materials, suppliers)
       val first = ListParams(None, Some(1), None, None, None)
       for
         _ <- List(tessuti, ferramenta).traverse(SupplierApp.create(suppliers, _).map(_ shouldEqual Right(())))
@@ -292,7 +291,7 @@ class PostgresIntegrationTest extends AnyFlatSpecLike with BeforeAndAfterAll:
       )
       valid(request.parse.andThen(DeliveryNoteHttpApi.check(DeliveryNoteId(UUID.fromString(f"00000000-0000-0000-0000-$id%012d").nn), _, context)))
     (DeliveryNoteApp.build(pool), MaterialApp.build(pool), SupplierApp.build(pool)).tupled.use { (notes, materials, suppliers) =>
-      val page = DeliveryNoteHttpApi.pageLogic(notes, materials, suppliers)
+      val page = DeliveryNoteHttpApi.listLogic(notes, materials, suppliers)
       val first = ListParams(None, Some(1), None, None, None)
       val cancelled = note(23, "7", "2026-05-20", "100")
       for
@@ -306,10 +305,10 @@ class PostgresIntegrationTest extends AnyFlatSpecLike with BeforeAndAfterAll:
         other <- page(first, None, None, Some(ferramenta.id.value))
         invalid <- page(first.copy(limit = Some(0)), Some("2026-05-02"), Some("2026-05-01"), None)
       yield
-        may.map(found => (found.page.items.map(_.number), found.page.total, found.inPeriod, found.amount)) shouldEqual
+        may.map(found => (found.items.map(_.number), found.total, found.inPeriod, found.amount)) shouldEqual
           Right((List("7"), 3, 3, "7.00"))
-        second.map(_.page.items.flatMap(found => found.number :: found.lines.map(_.internalCode))) shouldEqual Right(List("9", "TES-10"))
-        other.map(found => (found.page.total, found.inPeriod)) shouldEqual Right((0, 0))
+        second.map(_.items.flatMap(found => found.number :: found.lines.map(_.internalCode))) shouldEqual Right(List("9", "TES-10"))
+        other.map(found => (found.total, found.inPeriod)) shouldEqual Right((0, 0))
         invalid.leftMap((status, error) => (status.code, error.details.size)) shouldEqual Left((422, 2))
       end for
     }

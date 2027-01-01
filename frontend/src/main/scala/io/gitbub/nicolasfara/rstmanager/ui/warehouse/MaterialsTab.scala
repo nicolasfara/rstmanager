@@ -61,7 +61,7 @@ object MaterialsTab:
     val wide = mediaMatches("(min-width: 1024px)")
     // Whole lists for the form pages (supplier selector, type suggestions): loaded only while one of them is open.
     val allMaterials = MaterialsEditor.activeMaterials()
-    val suppliers = loadable(AppBus.warehouseTicks)(() => ApiClient.listSuppliers())
+    val suppliers = loadable(AppBus.warehouseTicks)(() => ApiClient.allSuppliers())
     val query = Var("")
     val pager = Pagination(Paging.defaultPageSize)
     val sort = TableSort.remote(pager)

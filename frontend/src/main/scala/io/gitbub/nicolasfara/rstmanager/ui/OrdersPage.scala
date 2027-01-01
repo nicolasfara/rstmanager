@@ -63,7 +63,7 @@ object OrdersPage:
       pagedLoadable(AppBus.ordersTicks.combineWith(AppBus.customersTicks), pager.query(query.signal, sort.current.signal).combineWith(statusFilter)) {
         (asked, status) =>
           val filtered = status.nonEmpty || asked.search.trim.nn.nonEmpty
-          ApiClient.pageOfOrders(asked, Option.when(status.nonEmpty)(status)).map(_.map(ShownOrders(_, filtered)))
+          ApiClient.pageOfOrders(asked, List(status).filter(_.nonEmpty)).map(_.map(ShownOrders(_, filtered)))
       }
     val customersData = loadable(AppBus.customersTicks)(() => ApiClient.listCustomers())
     val tasksData = loadable(AppBus.tasksTicks)(() => ApiClient.listTasks())

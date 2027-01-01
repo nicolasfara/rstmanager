@@ -55,7 +55,7 @@ object PlanningPage:
     val planningTick: Signal[Any] = AppBus.planningTicks.combineWith(pollTick.signal)
 
     val planningData = loadable(planningTick)(() => ApiClient.currentPlanning())
-    val ordersData = loadable(AppBus.ordersTicks)(() => ApiClient.listActiveOrders())
+    val ordersData = loadable(AppBus.ordersTicks)(() => ApiClient.allOpenOrders())
     val employeesData = loadable(AppBus.employeesTicks)(() => ApiClient.listEmployees())
     val customersData = loadable(AppBus.customersTicks)(() => ApiClient.listCustomers())
     val tasksData = loadable(AppBus.tasksTicks)(() => ApiClient.listTasks())

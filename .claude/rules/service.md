@@ -59,11 +59,12 @@ Un `object` per risorsa, in quest'ordine:
 
 - Path REST: `/api/v1/<context>/<plural>` e `/{id}`; `POST` crea (id generato
   dal server con `IO.randomUUID`), `PUT` sostituisce, `DELETE` → `204`.
-- Liste paginate (modello: `GET /orders/page`): `ListParams.input(colonne)` per i
-  parametri, `toQuery` per validarli (422 con tutti gli errori), `XList.page` di
-  `shared` per cercare, ordinare e tagliare. Il path è `/<plural>/page`, prima di
-  `/{id}`: la lista intera `GET /<plural>` resta, deprecata, per le SPA aperte
-  prima del deploy.
+- Collezioni (modello: `GET /orders`): `GET /<plural>` risponde **sempre** con una
+  pagina (`Page`: `items`, `total`, `offset`, `limit`), mai con un array.
+  `ListParams.input(colonne)` per i parametri, `toQuery` per validarli (422 con
+  tutti gli errori), `XList.page` di `shared` per cercare, ordinare e tagliare. I
+  filtri sono query parameter della collezione (`?status=…`, ripetibile): niente
+  path come `/page` o `/active`.
 - Le regole cross-aggregato (es. "fornitore usato da materiali") si verificano
   nella logica dell'endpoint, prima del comando, con un `conflict` esplicito.
 - I DTO dell'API stanno nel modulo `shared` (`shared/src/.../api/XDtos.scala`),

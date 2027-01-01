@@ -102,13 +102,6 @@ object OrderApp:
   def list(store: Store): IO[List[Order]] =
     RegistryBackend.ids(store.registry).map(_.toList.map(OrderId(_))).flatMap(ids => getMany(store, ids).map(found => ids.flatMap(found.get)))
 
-  /** The orders still being worked on, in progress or suspended: unlike [[list]], it does not grow with the closed orders of the past years. */
-  def listActive(store: Store): IO[List[Order]] = list(store).map(_.filter(isActive))
-
-  private[service] def isActive(order: Order): Boolean = order match
-    case Order.InProgressOrder(_, _) | Order.SuspendedOrder(_, _, _, _) => true
-    case Order.NewOrder | Order.CompletedOrder(_, _, _) | Order.DeliveredOrder(_, _, _) | Order.CancelledOrder(_, _, _) => false
-
   private def dispatch(store: Store, id: OrderId, command: OrderService.Command): IO[Either[OrderError, Unit]] =
     EntityCommands.dispatch(store.service, id.toString, command)
 end OrderApp

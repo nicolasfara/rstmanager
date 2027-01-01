@@ -1,8 +1,8 @@
 package io.github.nicolasfara.rstmanager.hr.domain
 
 import java.time.LocalDate
-import java.util.UUID
 
+import io.github.nicolasfara.rstmanager.TestIds
 import io.github.nicolasfara.rstmanager.hr.domain.calendar.{ ClosureId, CompanyCalendar, CompanyClosure }
 
 import cats.data.ValidatedNec
@@ -11,6 +11,8 @@ import org.scalatest.flatspec.AnyFlatSpecLike
 import org.scalatest.matchers.should.Matchers.*
 
 class EmployeeTest extends AnyFlatSpecLike:
+  private val ids: TestIds = TestIds()
+
   /** Fixed reference day: the domain never reads the clock, so the tests must not either. */
   private val today: LocalDate = LocalDate.parse("2026-06-15")
 
@@ -24,7 +26,7 @@ class EmployeeTest extends AnyFlatSpecLike:
       weeklyHours: Int,
       overrides: List[HoursOverride],
   ): ValidatedNec[String, Employee] =
-    Employee.createEmployee(EmployeeId(UUID.randomUUID().nn), name, surname, contract, weeklyHours, overrides)
+    Employee.createEmployee(EmployeeId(ids.next()), name, surname, contract, weeklyHours, overrides)
 
   "Contract.createFixedTerm" should "reject an end date before the start date" in:
     Contract.createFixedTerm(today, today.minusDays(1)).isValid shouldBe false
@@ -34,7 +36,7 @@ class EmployeeTest extends AnyFlatSpecLike:
 
   "Employee.createEmployee" should "accumulate nested validation errors" in:
     val contract = Contract.createFullTime(today.minusMonths(1))
-    val result = Employee.createEmployee(EmployeeId(UUID.randomUUID().nn), "", "Doe", contract, -1, Nil)
+    val result = Employee.createEmployee(EmployeeId(ids.next()), "", "Doe", contract, -1, Nil)
 
     result.isValid shouldBe false
     result.swap.foreach(_.length shouldEqual 2L)
@@ -123,7 +125,7 @@ class EmployeeTest extends AnyFlatSpecLike:
   it should "give no hours on a company closure, even with a working-day override for that day" in:
     val workingDay = validOrFail(WorkingDayOverride.createWorkingDayOverride(6, Some("Straordinario"), today))
     val employee = validOrFail(createEmployee("Lia", "Monti", Contract.createFullTime(today.minusMonths(1)), 40, List(workingDay)))
-    val closure = validOrFail(CompanyClosure.createPeriod(ClosureId(UUID.randomUUID().nn), today, today.plusDays(1), "Inventario"))
+    val closure = validOrFail(CompanyClosure.createPeriod(ClosureId(ids.next()), today, today.plusDays(1), "Inventario"))
     val calendar = CompanyCalendar(List(closure))
 
     employee.hoursOn(today, CompanyCalendar.empty).value shouldEqual 6

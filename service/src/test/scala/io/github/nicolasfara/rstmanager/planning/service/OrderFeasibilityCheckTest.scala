@@ -3,6 +3,7 @@ package io.github.nicolasfara.rstmanager.planning.service
 import java.time.{ LocalDate, ZonedDateTime }
 import java.util.UUID
 
+import io.github.nicolasfara.rstmanager.TestIds
 import io.github.nicolasfara.rstmanager.hr.domain.*
 import io.github.nicolasfara.rstmanager.hr.domain.calendar.CompanyCalendar
 import io.github.nicolasfara.rstmanager.planning.OrderFeasibilityService
@@ -20,6 +21,8 @@ import org.scalatest.matchers.should.Matchers.*
  * dates filled with the work deadline), planned in the business zone, and the request rebuilt after "Usa data proposta".
  */
 class OrderFeasibilityCheckTest extends AnyFlatSpecLike:
+  private val ids: TestIds = TestIds()
+
   private val monday: LocalDate = LocalDate.of(2026, 6, 15)
   private val now: ZonedDateTime = monday.atStartOfDay(BusinessCalendar.zone).nn
 
@@ -40,7 +43,7 @@ class OrderFeasibilityCheckTest extends AnyFlatSpecLike:
       code,
       completionDate,
       "not_started",
-      List(ScheduledTaskDto(UUID.fromString(f"00000000-0000-0000-0000-$n%012d").nn, UUID.randomUUID().nn, "pending", hours * 60, Some(0), None)),
+      List(ScheduledTaskDto(UUID.fromString(f"00000000-0000-0000-0000-$n%012d").nn, ids.next(), "pending", hours * 60, Some(0), None)),
       Nil,
       None,
       None,
@@ -49,11 +52,11 @@ class OrderFeasibilityCheckTest extends AnyFlatSpecLike:
     )
 
   private def request(deadline: String, manufacturings: List[ManufacturingDto]): OrderRequest =
-    OrderRequest(UUID.randomUUID().nn, iso("2026-06-01"), iso("2026-06-30"), deadline, "normal", manufacturings)
+    OrderRequest(ids.next(), iso("2026-06-01"), iso("2026-06-30"), deadline, "normal", manufacturings)
 
   private def check(body: OrderRequest): OrderFeasibilityResponse =
     body
-      .toDomain(OrderFeasibilityService.candidateId.value, OrderFeasibilityService.candidateNumber, () => UUID.randomUUID().nn, MaterialCatalog.empty)
+      .toDomain(OrderFeasibilityService.candidateId.value, OrderFeasibilityService.candidateNumber, () => ids.next(), MaterialCatalog.empty)
       .fold(
         errors => fail(errors.toChain.toList.mkString(", ")),
         (data, deadline) =>

@@ -3,6 +3,7 @@ package io.github.nicolasfara.rstmanager.work.domain.manufacturing.scheduled
 import java.time.ZonedDateTime
 import java.util.UUID
 
+import io.github.nicolasfara.rstmanager.TestIds
 import io.github.nicolasfara.rstmanager.hr.domain.EmployeeId
 import io.github.nicolasfara.rstmanager.warehouse.domain.{ Amount, Quantity, UnitPrice }
 import io.github.nicolasfara.rstmanager.warehouse.domain.material.MaterialId
@@ -22,13 +23,15 @@ import org.scalatest.matchers.should.Matchers.*
 import org.scalatestplus.scalacheck.ScalaCheckPropertyChecks
 
 class ScheduledManufacturingTest extends AnyFlatSpecLike, ScalaCheckPropertyChecks:
+  private val ids: TestIds = TestIds()
+
   private val at: ZonedDateTime = ZonedDateTime.parse("2026-06-15T10:00:00Z")
 
   // ---------------------------------------------------------------------------
   // Generators
   // ---------------------------------------------------------------------------
 
-  private val genUUID: Gen[UUID] = Gen.delay(UUID.randomUUID().nn)
+  private val genUUID: Gen[UUID] = Gen.uuid
   private val genScheduledTaskId: Gen[ScheduledTaskId] = genUUID.map(ScheduledTaskId(_))
   private val genTaskId: Gen[TaskId] = genUUID.map(TaskId(_))
   private val genScheduledManufacturingId: Gen[ScheduledManufacturingId] = genUUID.map(ScheduledManufacturingId(_))
@@ -63,7 +66,7 @@ class ScheduledManufacturingTest extends AnyFlatSpecLike, ScalaCheckPropertyChec
   private val fixedCode: String :| ManufacturingCode = "MFG-TEST".refineUnsafe[ManufacturingCode]
 
   private def genInfo(tasks: NonEmptyList[ScheduledTask]): Gen[ScheduledManufacturingInfo] =
-    genScheduledManufacturingId.map(ScheduledManufacturingInfo(_, fixedCode, ZonedDateTime.now(), tasks, ManufacturingDependencies()))
+    genScheduledManufacturingId.map(ScheduledManufacturingInfo(_, fixedCode, at, tasks, ManufacturingDependencies()))
 
   private val genNonEmptyTaskList: Gen[NonEmptyList[ScheduledTask]] =
     Gen.nonEmptyListOf(genScheduledTask).map(NonEmptyList.fromListUnsafe)
@@ -282,10 +285,10 @@ class ScheduledManufacturingTest extends AnyFlatSpecLike, ScalaCheckPropertyChec
     val started = at.minusDays(10).nn
     val completedOn = at.minusDays(5).nn
     val later = at.plusDays(30).nn
-    val first = CompletedTask(ScheduledTaskId(UUID.randomUUID().nn), TaskId(UUID.randomUUID().nn), TaskDuration(60), TaskDuration(60), completedOn)
-    val second = CompletedTask(ScheduledTaskId(UUID.randomUUID().nn), TaskId(UUID.randomUUID().nn), TaskDuration(30), TaskDuration(40), completedOn)
+    val first = CompletedTask(ScheduledTaskId(ids.next()), TaskId(ids.next()), TaskDuration(60), TaskDuration(60), completedOn)
+    val second = CompletedTask(ScheduledTaskId(ids.next()), TaskId(ids.next()), TaskDuration(30), TaskDuration(40), completedOn)
     val info = ScheduledManufacturingInfo(
-      ScheduledManufacturingId(UUID.randomUUID().nn),
+      ScheduledManufacturingId(ids.next()),
       fixedCode,
       at,
       NonEmptyList.of(first, second),
@@ -306,12 +309,12 @@ class ScheduledManufacturingTest extends AnyFlatSpecLike, ScalaCheckPropertyChec
 
   it should "reopen when a correction leaves a task open, and when an open task is added" in:
     val completedOn = at.minusDays(5).nn
-    val done = CompletedTask(ScheduledTaskId(UUID.randomUUID().nn), TaskId(UUID.randomUUID().nn), TaskDuration(60), TaskDuration(60), completedOn)
+    val done = CompletedTask(ScheduledTaskId(ids.next()), TaskId(ids.next()), TaskDuration(60), TaskDuration(60), completedOn)
     val info =
-      ScheduledManufacturingInfo(ScheduledManufacturingId(UUID.randomUUID().nn), fixedCode, at, NonEmptyList.one(done), ManufacturingDependencies())
+      ScheduledManufacturingInfo(ScheduledManufacturingId(ids.next()), fixedCode, at, NonEmptyList.one(done), ManufacturingDependencies())
     val completed = CompletedManufacturing(info, at.minusDays(10).nn, completedOn)
     completed.changeTaskExpectedDuration(done.id, TaskDuration(90), at).map(_.status) shouldEqual Right(ManufacturingStatus.InProgress)
-    val pending = PendingTask(ScheduledTaskId(UUID.randomUUID().nn), TaskId(UUID.randomUUID().nn), TaskDuration(15))
+    val pending = PendingTask(ScheduledTaskId(ids.next()), TaskId(ids.next()), TaskDuration(15))
     completed.addTask(pending, Set.empty, None).status shouldEqual ManufacturingStatus.InProgress
 
   "withMaterials" should "keep a completed manufacturing completed, with its timestamps" in:
@@ -337,14 +340,14 @@ class ScheduledManufacturingTest extends AnyFlatSpecLike, ScalaCheckPropertyChec
       fixedCode,
       at,
       NonEmptyList.one(
-        PendingTask(ScheduledTaskId(UUID.fromString("00000000-0000-0000-0000-000000000801").nn), TaskId(UUID.randomUUID().nn), TaskDuration(60)),
+        PendingTask(ScheduledTaskId(UUID.fromString("00000000-0000-0000-0000-000000000801").nn), TaskId(ids.next()), TaskDuration(60)),
       ),
       ManufacturingDependencies(),
       materials = List(
         // 2.5 m at 18.50 €/m = 46.25 €
-        ScheduledMaterial(MaterialId(UUID.randomUUID().nn), Quantity(2500L), UnitPrice(185000L)),
+        ScheduledMaterial(MaterialId(ids.next()), Quantity(2500L), UnitPrice(185000L)),
         // 0.333 kg at 0.1000 €/kg = 0.0333 € → 0.03 €
-        ScheduledMaterial(MaterialId(UUID.randomUUID().nn), Quantity(333L), UnitPrice(1000L)),
+        ScheduledMaterial(MaterialId(ids.next()), Quantity(333L), UnitPrice(1000L)),
       ),
     )
 

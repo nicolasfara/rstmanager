@@ -3,6 +3,7 @@ package io.github.nicolasfara.rstmanager.work.domain.task.scheduled
 import java.time.ZonedDateTime
 import java.util.UUID
 
+import io.github.nicolasfara.rstmanager.TestIds
 import io.github.nicolasfara.rstmanager.work.domain.task.{ TaskDuration, TaskId }
 import io.github.nicolasfara.rstmanager.work.domain.task.scheduled.ScheduledTask.*
 import io.github.nicolasfara.rstmanager.work.domain.task.scheduled.ScheduledTaskError.*
@@ -13,13 +14,15 @@ import org.scalatest.matchers.should.Matchers.*
 import org.scalatestplus.scalacheck.ScalaCheckPropertyChecks
 
 class ScheduledTaskTest extends AnyFlatSpecLike, ScalaCheckPropertyChecks:
+  private val ids: TestIds = TestIds()
+
   private val at: ZonedDateTime = ZonedDateTime.parse("2026-06-15T10:00:00Z")
 
   // ---------------------------------------------------------------------------
   // Generators
   // ---------------------------------------------------------------------------
 
-  private val genUUID: Gen[UUID] = Gen.delay(UUID.randomUUID().nn)
+  private val genUUID: Gen[UUID] = Gen.uuid
   private val genScheduledTaskId: Gen[ScheduledTaskId] = genUUID.map(ScheduledTaskId(_))
   private val genTaskId: Gen[TaskId] = genUUID.map(TaskId(_))
   private val genHours: Gen[TaskDuration] = Gen.posNum[Int].map(TaskDuration.applyUnsafe)
@@ -61,7 +64,7 @@ class ScheduledTaskTest extends AnyFlatSpecLike, ScalaCheckPropertyChecks:
       taskId <- genTaskId
       expectedDuration <- genHours
       completedDuration <- genHours
-    yield CompletedTask(id, taskId, expectedDuration, completedDuration, ZonedDateTime.now())
+    yield CompletedTask(id, taskId, expectedDuration, completedDuration, at)
 
   private val zeroHours: TaskDuration = TaskDuration.applyUnsafe(0)
 
@@ -221,5 +224,5 @@ class ScheduledTaskTest extends AnyFlatSpecLike, ScalaCheckPropertyChecks:
 
   it should "fail for zero or negative expectedDuration" in:
     forAll(Gen.chooseNum(Int.MinValue, -1)): hours =>
-      ScheduledTask.createScheduledTask(ScheduledTaskId(UUID.randomUUID().nn), TaskId(UUID.randomUUID().nn), hours).isValid shouldEqual false
+      ScheduledTask.createScheduledTask(ScheduledTaskId(ids.next()), TaskId(ids.next()), hours).isValid shouldEqual false
 end ScheduledTaskTest

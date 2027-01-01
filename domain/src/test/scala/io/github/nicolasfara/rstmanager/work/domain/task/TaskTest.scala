@@ -15,7 +15,7 @@ class TaskTest extends AnyFlatSpecLike, ScalaCheckPropertyChecks:
   // Generators
   // ---------------------------------------------------------------------------
 
-  private val genUUID: Gen[UUID] = Gen.delay(UUID.randomUUID().nn)
+  private val genUUID: Gen[UUID] = Gen.uuid
   private val genTaskId: Gen[TaskId] = genUUID.map(TaskId(_))
   private val genOptionEmployee: Gen[Option[EmployeeId]] = Gen.option(genUUID.map(EmployeeId(_)))
   private val genNonEmptyString: Gen[String] = Gen.alphaNumStr.suchThat(_.nonEmpty)

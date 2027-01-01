@@ -3,6 +3,7 @@ package io.github.nicolasfara.rstmanager.planning
 import java.time.ZonedDateTime
 import java.util.UUID
 
+import io.github.nicolasfara.rstmanager.TestIds
 import io.github.nicolasfara.rstmanager.customer.domain.CustomerId
 import io.github.nicolasfara.rstmanager.hr.domain.{ DailyHours, EmployeeId }
 import io.github.nicolasfara.rstmanager.planning.Planning.*
@@ -23,6 +24,8 @@ import org.scalatest.flatspec.AnyFlatSpecLike
 import org.scalatest.matchers.should.Matchers.*
 
 class PlanningModelTest extends AnyFlatSpecLike:
+  private val ids: TestIds = TestIds()
+
   private def validOrFail[A](value: ValidatedNec[PlanningError, A]): A =
     value.fold(errors => fail(errors.toChain.toList.mkString(", ")), identity)
 
@@ -72,7 +75,7 @@ class PlanningModelTest extends AnyFlatSpecLike:
     OrderData(
       id,
       s"ORD-$id".refineUnsafe[OrderNumber],
-      CustomerId(UUID.randomUUID().nn),
+      CustomerId(ids.next()),
       creationDate,
       deliveryDate,
       priority,
@@ -85,7 +88,7 @@ class PlanningModelTest extends AnyFlatSpecLike:
         manufacturingId,
         "MFG-TEST".refineUnsafe[ManufacturingCode],
         nextDay,
-        NonEmptyList.one(PendingTask(ScheduledTaskId(UUID.randomUUID().nn), TaskId(UUID.randomUUID().nn), TaskDuration(8))),
+        NonEmptyList.one(PendingTask(ScheduledTaskId(ids.next()), TaskId(ids.next()), TaskDuration(8))),
         ManufacturingDependencies(),
       ),
     )

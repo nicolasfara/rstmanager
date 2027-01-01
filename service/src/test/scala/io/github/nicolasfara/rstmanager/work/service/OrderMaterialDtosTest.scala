@@ -3,6 +3,7 @@ package io.github.nicolasfara.rstmanager.work.service
 import java.time.LocalDate
 import java.util.UUID
 
+import io.github.nicolasfara.rstmanager.TestIds
 import io.github.nicolasfara.rstmanager.warehouse.domain.{ Quantity, UnitOfMeasure, UnitPrice }
 import io.github.nicolasfara.rstmanager.warehouse.domain.material.{ MaterialCode, MaterialDescription, MaterialId, MaterialInfo, MaterialRecord }
 import io.github.nicolasfara.rstmanager.warehouse.service.MaterialApp.StoredMaterial
@@ -20,6 +21,8 @@ import org.scalatest.flatspec.AnyFlatSpecLike
 import org.scalatest.matchers.should.Matchers.*
 
 class OrderMaterialDtosTest extends AnyFlatSpecLike:
+  private val ids: TestIds = TestIds()
+
   private val profileId: UUID = UUID.fromString("00000000-0000-0000-0000-000000000901").nn
   private val screwsId: UUID = UUID.fromString("00000000-0000-0000-0000-000000000902").nn
   private val oldId: UUID = UUID.fromString("00000000-0000-0000-0000-000000000903").nn
@@ -116,7 +119,7 @@ class OrderMaterialDtosTest extends AnyFlatSpecLike:
     val withOld =
       MaterialCatalog(catalog.materials.updated(MaterialId(oldId), stored(oldId, "OLD-1", UnitOfMeasure.Kilograms, 0L, archived = false)._2))
     val (data, promised) = request
-      .toDomain(UUID.randomUUID().nn, "ORD-1", () => UUID.randomUUID().nn, withOld)
+      .toDomain(ids.next(), "ORD-1", () => ids.next(), withOld)
       .fold(errors => fail(errors.toChain.toList.mkString), identity)
     val order = Order.InProgressOrder(data, promised)
     // The archived material is shown as archived, an unknown one by its id only.

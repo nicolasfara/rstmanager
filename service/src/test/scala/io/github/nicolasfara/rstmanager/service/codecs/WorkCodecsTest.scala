@@ -3,6 +3,7 @@ package io.github.nicolasfara.rstmanager.service.codecs
 import java.time.ZonedDateTime
 import java.util.UUID
 
+import io.github.nicolasfara.rstmanager.TestIds
 import io.github.nicolasfara.rstmanager.customer.domain.CustomerId
 import io.github.nicolasfara.rstmanager.hr.domain.EmployeeId
 import io.github.nicolasfara.rstmanager.service.codecs.WorkCodecs.given
@@ -32,6 +33,8 @@ import org.scalatest.flatspec.AnyFlatSpecLike
 import org.scalatest.matchers.should.Matchers.*
 
 class WorkCodecsTest extends AnyFlatSpecLike:
+  private val ids: TestIds = TestIds()
+
   private val day: ZonedDateTime = ZonedDateTime.parse("2026-06-15T00:00:00Z")
   private val firstManufacturingId: ScheduledManufacturingId = ScheduledManufacturingId(UUID.fromString("00000000-0000-0000-0000-000000000701").nn)
   private val secondManufacturingId: ScheduledManufacturingId = ScheduledManufacturingId(UUID.fromString("00000000-0000-0000-0000-000000000702").nn)
@@ -43,7 +46,7 @@ class WorkCodecsTest extends AnyFlatSpecLike:
         "MFG-TEST".refineUnsafe[ManufacturingCode],
         day,
         NonEmptyList.one(
-          ScheduledTask.PendingTask(ScheduledTaskId(UUID.randomUUID().nn), TaskId(UUID.randomUUID().nn), TaskDuration(8)),
+          ScheduledTask.PendingTask(ScheduledTaskId(ids.next()), TaskId(ids.next()), TaskDuration(8)),
         ),
         ManufacturingDependencies(),
       ),

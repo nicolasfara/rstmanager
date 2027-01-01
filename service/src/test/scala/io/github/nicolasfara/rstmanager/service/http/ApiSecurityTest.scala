@@ -3,6 +3,7 @@ package io.github.nicolasfara.rstmanager.service.http
 import java.security.{ KeyPair, KeyPairGenerator }
 import java.security.interfaces.RSAPublicKey
 import java.time.Instant
+import java.util.UUID
 
 import io.github.nicolasfara.rstmanager.service.auth.{ AuthConfig, JwtValidator, Role }
 
@@ -57,11 +58,24 @@ class ApiSecurityTest extends AnyFlatSpecLike:
       .flatMap(response => response.as[String].map(response.status -> _))
       .unsafeRunSync()
 
-  "ApiSecurity.guarded" should "answer an unexpected failure of the logic with onError" in:
-    ApiSecurity.guarded[Int]("GET /failing", ApiError.internal)(IO.raiseError(boom)).unsafeRunSync() shouldEqual Left(ApiError.internal(boom))
+  "ApiSecurity.guarded" should "answer an unexpected failure of the logic with onError, under a fresh reference" in:
+    val answer = ApiSecurity.guarded[Int]("GET /failing", ApiError.internal)(IO.raiseError(boom)).unsafeRunSync()
+
+    answer match
+      case Left((status, error)) =>
+        status shouldEqual StatusCode.InternalServerError
+        error.code shouldEqual "internal-error"
+        error.details should have size 1
+        error.details.headOption.getOrElse("") should startWith("Riferimento: ")
+      case other => fail(s"Expected a failure, got: $other")
+
+  it should "never send the error itself to the client" in:
+    val answer = ApiSecurity.guarded[Int]("GET /failing", ApiError.internal)(IO.raiseError(boom)).unsafeRunSync()
+
+    answer.left.toOption.map((_, error) => (error.message :: error.details).exists(_.contains("boom"))) shouldEqual Some(false)
 
   it should "leave the answers of the logic as they are" in:
-    val missing = ApiError.notFound("Order", "1")
+    val missing = ApiError.notFound("L'ordine richiesto non esiste.", List("1"))
 
     ApiSecurity.guarded[Int]("GET /failing", ApiError.internal)(IO.pure(Right(1))).unsafeRunSync() shouldEqual Right(1)
     ApiSecurity.guarded[Int]("GET /failing", ApiError.internal)(IO.pure(Left(missing))).unsafeRunSync() shouldEqual Left(missing)
@@ -70,10 +84,12 @@ class ApiSecurityTest extends AnyFlatSpecLike:
     val (status, body) = call(security.secure(failing, Role.Viewer)(_ => IO.raiseError(boom)))
 
     status shouldEqual Status.InternalServerError
-    io.circe.parser.decode[ApiError](body) shouldEqual Right(ApiError("internal-error", "Unexpected service error.", List(boom.toString)))
+    io.circe.parser.decode[ApiError](body).map(error => (error.code, error.details.exists(_.contains("boom")))) shouldEqual Right(
+      ("internal-error", false),
+    )
 
   it should "answer an unexpected failure with the given onError" in:
-    val onError = (_: Throwable) => StatusCode.InternalServerError -> ApiError("errore-interno", "Errore inatteso.", Nil)
+    val onError = (_: UUID) => StatusCode.InternalServerError -> ApiError("errore-interno", "Errore inatteso.", Nil)
     val (status, body) = call(security.secure(failing, Role.Viewer, onError)(_ => IO.raiseError(boom)))
 
     status shouldEqual Status.InternalServerError

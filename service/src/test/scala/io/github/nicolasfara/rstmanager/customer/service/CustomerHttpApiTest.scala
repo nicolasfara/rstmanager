@@ -3,6 +3,7 @@ package io.github.nicolasfara.rstmanager.customer.service
 import java.util.UUID
 
 import io.github.nicolasfara.rstmanager.customer.domain.{ CustomerError, CustomerType }
+import io.github.nicolasfara.rstmanager.service.http.ApiError
 
 import org.scalatest.flatspec.AnyFlatSpecLike
 import org.scalatest.matchers.should.Matchers.*
@@ -27,5 +28,9 @@ class CustomerHttpApiTest extends AnyFlatSpecLike:
     )
 
   it should "name the missing customer" in:
-    CustomerHttpApi.failure(CustomerError.CustomerNotFound, id)._2.message shouldEqual s"Customer $id was not found."
+    CustomerHttpApi.failure(CustomerError.CustomerNotFound, id)._2 shouldEqual ApiError(
+      "not-found",
+      "Il cliente richiesto non esiste.",
+      List(id.toString),
+    )
 end CustomerHttpApiTest

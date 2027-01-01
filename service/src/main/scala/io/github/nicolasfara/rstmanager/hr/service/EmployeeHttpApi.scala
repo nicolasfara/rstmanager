@@ -127,13 +127,16 @@ object EmployeeHttpApi:
 
   /** The answer to a rejected command on employee `id`. */
   private[service] def failure(error: EmployeeError, id: UUID): ApiFailure = error match
-    case EmployeeError.EmployeeAlreadyExists => ApiError.conflict("employee-already-exists", "An employee with this id already exists.", Nil)
-    case EmployeeError.EmployeeNotFound => ApiError.notFound("Employee", id.toString)
+    case EmployeeError.EmployeeAlreadyExists => ApiError.conflict("employee-already-exists", "Esiste già un dipendente con questo id.", Nil)
+    case EmployeeError.EmployeeNotFound => ApiError.notFound("Il dipendente richiesto non esiste.", List(id.toString))
     case EmployeeError.ConflictingHoursOverrides =>
       ApiError.validation(
-        NonEmptyChain.one("Hours overrides conflict: vacations overlap, a working day falls inside a vacation, or a day has two overrides"),
+        NonEmptyChain.one(
+          "Le variazioni di orario sono in conflitto: due ferie si sovrappongono, un giorno lavorativo cade dentro le ferie, oppure un giorno ha due variazioni.",
+        ),
       )
-    case EmployeeError.EmployeeIdMismatch => ApiError.conflict("employee-id-mismatch", "The employee id does not match the addressed employee.", Nil)
+    case EmployeeError.EmployeeIdMismatch =>
+      ApiError.conflict("employee-id-mismatch", "L'id del dipendente non corrisponde al dipendente indicato nel percorso.", Nil)
 
   given Codec[EmployeeContractDto] = deriveCodec
   given Codec[HoursOverrideDto] = deriveCodec
@@ -194,7 +197,9 @@ object EmployeeHttpApi:
     EmployeeApp.list(store).map(_.map(EmployeeResponse.fromDomain).asRight)
 
   private def readLogic(store: EmployeeApp.Store)(id: UUID): IO[Either[ApiFailure, EmployeeResponse]] =
-    EmployeeApp.get(store, EmployeeId(id)).map(_.map(EmployeeResponse.fromDomain).toRight(ApiError.notFound("Employee", id.toString)))
+    EmployeeApp
+      .get(store, EmployeeId(id))
+      .map(_.map(EmployeeResponse.fromDomain).toRight(ApiError.notFound("Il dipendente richiesto non esiste.", List(id.toString))))
 
   private def updateLogic(store: EmployeeApp.Store)(id: UUID, request: EmployeeRequest): IO[Either[ApiFailure, EmployeeResponse]] =
     request.toDomain(id).toEither match

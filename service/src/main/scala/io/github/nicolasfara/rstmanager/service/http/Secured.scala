@@ -1,5 +1,7 @@
 package io.github.nicolasfara.rstmanager.service.http
 
+import java.util.UUID
+
 import io.github.nicolasfara.rstmanager.service.auth.{ AuthedUser, JwtValidator, Role }
 
 import cats.effect.IO
@@ -21,18 +23,18 @@ object Secured:
     ApiError.base.securityIn(auth.bearer[String](WWWAuthenticateChallenge.bearer).securitySchemeName("bearerAuth"))
 
   def unauthorized(reason: String): ApiFailure =
-    StatusCode.Unauthorized -> ApiError("unauthorized", "A valid bearer token is required.", List(reason))
+    StatusCode.Unauthorized -> ApiError("unauthorized", "Sessione non valida o scaduta: accedi di nuovo.", List(reason))
 
   def forbidden(required: Role): ApiFailure =
-    StatusCode.Forbidden -> ApiError("forbidden", s"This operation requires the '${required.name}' role.", Nil)
+    StatusCode.Forbidden -> ApiError("forbidden", s"Non hai i permessi per questa operazione (serve il ruolo '${required.name}').", Nil)
 end Secured
 
 /**
  * Applies token validation and the per-endpoint required role, leaving the business logic untouched.
  *
- * It is also the safety net of every endpoint: an unexpected failure of the logic is logged and answered with the documented [[ApiError]] payload
- * (status 500), never with the plain-text error of the interpreter. The logic therefore only maps the failures it expects (rejections, missing
- * entities) and lets the unexpected ones raise.
+ * It is also the safety net of every endpoint: an unexpected failure of the logic is logged under a fresh reference id and answered with the
+ * documented [[ApiError]] payload (status 500) carrying only that reference, never with the error itself nor the plain-text error of the interpreter.
+ * The logic therefore only maps the failures it expects (rejections, missing entities) and lets the unexpected ones raise.
  */
 final class ApiSecurity(validator: JwtValidator):
   import ApiError.ApiFailure
@@ -42,7 +44,7 @@ final class ApiSecurity(validator: JwtValidator):
     secure(e, required, ApiError.internal)(logic)
 
   /** Like [[secure]], answering an unexpected failure with `onError` (the warehouse endpoints answer in Italian). */
-  def secure[I, R](e: Secured.SecuredEndpoint[I, R], required: Role, onError: Throwable => ApiFailure)(
+  def secure[I, R](e: Secured.SecuredEndpoint[I, R], required: Role, onError: UUID => ApiFailure)(
       logic: I => IO[Either[ApiFailure, R]],
   ): ServerEndpoint[Any, IO] =
     e.serverSecurityLogic(token => validator.authorize(token, required))
@@ -52,8 +54,10 @@ end ApiSecurity
 object ApiSecurity:
   private val logger = Slf4jLogger.getLogger[IO]
 
-  /** Runs `logic`, logging an unexpected failure (with the endpoint `name`) and answering it with `onError`. */
-  private[http] def guarded[R](name: String, onError: Throwable => ApiError.ApiFailure)(
+  /** Runs `logic`, logging an unexpected failure (with the endpoint `name` and a fresh reference) and answering it with `onError(reference)`. */
+  private[http] def guarded[R](name: String, onError: UUID => ApiError.ApiFailure)(
       logic: IO[Either[ApiError.ApiFailure, R]],
   ): IO[Either[ApiError.ApiFailure, R]] =
-    logic.handleErrorWith(error => logger.error(error)(s"Unexpected failure of $name.").as(onError(error).asLeft))
+    logic.handleErrorWith { error =>
+      IO.randomUUID.flatTap(reference => logger.error(error)(s"Unexpected failure of $name (reference $reference).")).map(onError(_).asLeft)
+    }

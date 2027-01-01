@@ -133,14 +133,15 @@ class ManufacturingQuantityMaterialsDtosTest extends AnyFlatSpecLike:
     result.leftMap(_._1) shouldEqual Left(StatusCode.NotFound)
     replaced.get.unsafeRunSync() shouldBe false
 
-  it should "replace an existing template and turn a failing read into a 500" in:
+  it should "replace an existing template and let a failing read raise (ApiSecurity answers it with a 500)" in:
     val template = valid(request(Nil).toDomain(id, MaterialCatalog.empty, Nil))
     ManufacturingHttpApi.updateExisting(id, IO.pure(Some(template)))(found => IO.pure(Right(found.id))).unsafeRunSync() shouldEqual
       Right(template.id)
     ManufacturingHttpApi
       .updateExisting(id, IO.raiseError[Option[Manufacturing]](new RuntimeException("database down")))(_ => IO.pure(Right(())))
+      .attempt
       .unsafeRunSync()
-      .leftMap(_._1) shouldEqual Left(StatusCode.InternalServerError)
+      .leftMap(_.getMessage) shouldEqual Left("database down")
 
   "ManufacturingResponse" should "show the materials with their warehouse master data and survive a JSON round trip" in:
     val template: Manufacturing =

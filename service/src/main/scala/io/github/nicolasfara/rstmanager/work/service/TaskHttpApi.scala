@@ -36,9 +36,9 @@ object TaskHttpApi:
 
   /** The answer to a rejected command on task `id`. */
   private[service] def failure(error: TaskError, id: UUID): ApiFailure = error match
-    case TaskError.TaskAlreadyExists => ApiError.conflict("task-already-exists", "A task with this id already exists.", Nil)
-    case TaskError.TaskNotFound => ApiError.notFound("Task", id.toString)
-    case TaskError.TaskIdMismatch => ApiError.conflict("task-id-mismatch", "The task id does not match the addressed task.", Nil)
+    case TaskError.TaskAlreadyExists => ApiError.conflict("task-already-exists", "Esiste già una task con questo id.", Nil)
+    case TaskError.TaskNotFound => ApiError.notFound("La task richiesta non esiste.", List(id.toString))
+    case TaskError.TaskIdMismatch => ApiError.conflict("task-id-mismatch", "L'id della task non corrisponde alla task indicata nel percorso.", Nil)
 
   given Codec[TaskRequest] = deriveCodec
   given Codec[TaskResponse] = deriveCodec
@@ -95,7 +95,7 @@ object TaskHttpApi:
     TaskApp.list(store).map(_.map(TaskResponse.fromDomain).asRight)
 
   private def readLogic(store: TaskApp.Store)(id: UUID): IO[Either[ApiFailure, TaskResponse]] =
-    TaskApp.get(store, TaskId(id)).map(_.map(TaskResponse.fromDomain).toRight(ApiError.notFound("Task", id.toString)))
+    TaskApp.get(store, TaskId(id)).map(_.map(TaskResponse.fromDomain).toRight(ApiError.notFound("La task richiesta non esiste.", List(id.toString))))
 
   private def updateLogic(store: TaskApp.Store)(id: UUID, request: TaskRequest): IO[Either[ApiFailure, TaskResponse]] =
     request.toDomain(id).toEither match

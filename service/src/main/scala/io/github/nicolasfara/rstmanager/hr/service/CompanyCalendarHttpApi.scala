@@ -70,12 +70,12 @@ object CompanyCalendarHttpApi:
         ClosureResponse(id.value, "annual", reason, None, None, Some(month), Some(dayOfMonth))
 
   private[service] def failure(error: CompanyCalendarError, id: UUID): ApiFailure = error match
-    case CompanyCalendarError.ClosureNotFound => ApiError.notFound("Closure", id.toString)
-    case CompanyCalendarError.ClosureAlreadyExists => ApiError.conflict("closure-already-exists", "A closure with this id already exists.", Nil)
+    case CompanyCalendarError.ClosureNotFound => ApiError.notFound("La chiusura richiesta non esiste.", List(id.toString))
+    case CompanyCalendarError.ClosureAlreadyExists => ApiError.conflict("closure-already-exists", "Esiste già una chiusura con questo id.", Nil)
     case CompanyCalendarError.OverlappingClosures =>
       ApiError.conflict(
         "overlapping-closures",
-        "The closure overlaps another one: two periods share a day, or two annual closures fall on the same day and month.",
+        "La chiusura si sovrappone a un'altra: due periodi hanno un giorno in comune, oppure due chiusure annuali cadono nello stesso giorno e mese.",
         Nil,
       )
 

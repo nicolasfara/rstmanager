@@ -200,12 +200,14 @@ object ManufacturingHttpApi:
   end ManufacturingResponse
 
   /** The answer to a rejected command on template `id`. */
+  private def manufacturingNotFound(id: UUID): ApiFailure = ApiError.notFound("La lavorazione richiesta non esiste.", List(id.toString))
+
   private[service] def failure(error: ManufacturingError, id: UUID): ApiFailure = error match
     case ManufacturingError.ManufacturingAlreadyExists =>
-      ApiError.conflict("manufacturing-already-exists", "A manufacturing with this id already exists.", Nil)
-    case ManufacturingError.ManufacturingNotFound => ApiError.notFound("Manufacturing", id.toString)
+      ApiError.conflict("manufacturing-already-exists", "Esiste già una lavorazione con questo id.", Nil)
+    case ManufacturingError.ManufacturingNotFound => manufacturingNotFound(id)
     case ManufacturingError.ManufacturingIdMismatch =>
-      ApiError.conflict("manufacturing-id-mismatch", "The manufacturing id does not match the addressed manufacturing.", Nil)
+      ApiError.conflict("manufacturing-id-mismatch", "L'id della lavorazione non corrisponde alla lavorazione indicata nel percorso.", Nil)
 
   given Codec[ManufacturingDependencyDto] = deriveCodec
   given Codec[TaskDefaultEmployeeDto] = deriveCodec
@@ -309,7 +311,7 @@ object ManufacturingHttpApi:
   private def readLogic(catalog: Catalog)(id: UUID): IO[Either[ApiFailure, ManufacturingResponse]] =
     ManufacturingApp.get(catalog.store, ManufacturingId(id)).flatMap {
       case Some(manufacturing) => hydrate(catalog, manufacturing)
-      case None => IO.pure(ApiError.notFound("Manufacturing", id.toString).asLeft)
+      case None => IO.pure(manufacturingNotFound(id).asLeft)
     }
 
   /** Replaces the template; materials it already has may stay archived (see [[ManufacturingRequest.toDomain]]). */
@@ -325,15 +327,14 @@ object ManufacturingHttpApi:
 
   /**
    * Runs `replace` on the stored template `id` read by `load`: a missing template is a 404 at once, before the request is validated (so an unknown or
-   * archived material in it never turns the 404 into a 400), and a failing read a 500.
+   * archived material in it never turns the 404 into a 400). A failing read raises, so that `ApiSecurity.secure` logs it and answers 500.
    */
   private[service] def updateExisting[R](id: UUID, load: IO[Option[Manufacturing]])(
       replace: Manufacturing => IO[Either[ApiFailure, R]],
   ): IO[Either[ApiFailure, R]] =
-    load.attempt.flatMap {
-      case Left(error) => IO.pure(ApiError.internal(error).asLeft)
-      case Right(None) => IO.pure(ApiError.notFound("Manufacturing", id.toString).asLeft)
-      case Right(Some(current)) => replace(current)
+    load.flatMap {
+      case None => IO.pure(manufacturingNotFound(id).asLeft)
+      case Some(current) => replace(current)
     }
 
   private def deleteLogic(store: ManufacturingApp.Store)(id: UUID): IO[Either[ApiFailure, Unit]] =
@@ -362,12 +363,12 @@ object ManufacturingHttpApi:
     val ids = manufacturing.taskIds.toList
     (loadMaterials(catalog, manufacturing.materials.map(_.materialId)), TaskApp.getMany(catalog.tasks, ids)).mapN { (materials, found) =>
       val missing = ids.filterNot(found.contains)
-      if missing.nonEmpty then ApiError.notFound("Task", missing.mkString(", ")).asLeft
+      if missing.nonEmpty then ApiError.notFound("Una o più task richieste non esistono.", missing.map(_.toString)).asLeft
       else ManufacturingResponse.fromDomain(manufacturing, ids.flatMap(found.get), materials).asRight
     }
 
   private def validateTaskIds(tasks: TaskApp.Store, taskIds: List[TaskId]): IO[Option[ApiFailure]] =
     TaskApp.getMany(tasks, taskIds.distinct).map(found => taskIds.distinct.filterNot(found.contains)).map { missing =>
-      if missing.nonEmpty then Some(ApiError.notFound("Task", missing.mkString(", "))) else None
+      if missing.nonEmpty then Some(ApiError.notFound("Una o più task richieste non esistono.", missing.map(_.toString))) else None
     }
 end ManufacturingHttpApi

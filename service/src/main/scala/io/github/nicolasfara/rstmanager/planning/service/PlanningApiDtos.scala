@@ -88,7 +88,7 @@ object PlanningApiDtos:
         case AggregateState.Conflicted(_, _, errors) =>
           ApiError(
             "planning-state-conflicted",
-            "Planning state cannot be replayed cleanly from the event journal.",
+            "Lo stato della pianificazione non si può ricostruire dallo storico degli eventi.",
             errors.toChain.toList.map(PlanningDomainErrorDto.fromDomain(_).message),
           ).asLeft
 
@@ -292,7 +292,7 @@ object PlanningApiDtos:
         case UnplannedReason.NoFutureCapacity(requiredDuration) =>
           UnplannedReasonDto(
             "no_future_capacity",
-            s"No future production day can provide ${formatDuration(requiredDuration.value)} of work.",
+            s"Nessun giorno di produzione futuro ha ${formatDuration(requiredDuration.value)} ore di lavoro disponibili.",
             Some(requiredDuration.value),
             Nil,
             None,
@@ -300,7 +300,7 @@ object PlanningApiDtos:
         case UnplannedReason.DependencyCycle(cycle) =>
           UnplannedReasonDto(
             "dependency_cycle",
-            "The manufacturing dependency graph contains a cycle.",
+            "Le dipendenze fra le task della lavorazione formano un ciclo.",
             None,
             cycle.toList.map(_.value).sortBy(_.toString),
             None,
@@ -308,7 +308,7 @@ object PlanningApiDtos:
         case UnplannedReason.MissingManufacturingDependency(dependency) =>
           UnplannedReasonDto(
             "missing_manufacturing_dependency",
-            s"Manufacturing dependency $dependency is not part of the order.",
+            s"La lavorazione $dependency da cui dipende non fa parte dell'ordine.",
             None,
             Nil,
             Some(dependency.value),
@@ -316,7 +316,7 @@ object PlanningApiDtos:
         case UnplannedReason.ManufacturingDependencyCycle(cycle) =>
           UnplannedReasonDto(
             "manufacturing_dependency_cycle",
-            "The order's manufacturing dependency graph contains a cycle.",
+            "Le dipendenze fra le lavorazioni dell'ordine formano un ciclo.",
             None,
             cycle.toList.map(_.value).sortBy(_.toString),
             None,
@@ -324,13 +324,19 @@ object PlanningApiDtos:
         case UnplannedReason.MissingDependency(dependency) =>
           UnplannedReasonDto(
             "missing_dependency",
-            s"Task dependency $dependency is not present in the manufacturing.",
+            s"La task $dependency da cui dipende non fa parte della lavorazione.",
             None,
             Nil,
             Some(dependency.value),
           )
         case UnplannedReason.BlockedByDependency(dependency) =>
-          UnplannedReasonDto("blocked_by_dependency", s"The task is blocked by unplanned dependency $dependency.", None, Nil, Some(dependency.value))
+          UnplannedReasonDto(
+            "blocked_by_dependency",
+            s"La task è bloccata dalla task $dependency, che non è pianificata.",
+            None,
+            Nil,
+            Some(dependency.value),
+          )
   end UnplannedReasonDto
 
   final case class PlanningWarningDto(message: String)
@@ -411,41 +417,41 @@ object PlanningApiDtos:
         case PlanningError.InvalidEmployeeAssignment(availableHours, assignedDuration) =>
           PlanningDomainErrorDto(
             "invalid_employee_assignment",
-            s"Assigned work ${formatDuration(assignedDuration.value)} exceeds available ${availableHours.value} hours.",
+            s"Il lavoro assegnato (${formatDuration(assignedDuration.value)}) supera le ${availableHours.value} ore disponibili.",
           )
         case PlanningError.InvalidOrderDelay(orderId, expectedDeliveryDate, promisedDeliveryDate) =>
           PlanningDomainErrorDto(
             "invalid_order_delay",
-            s"Order $orderId planned completion ${formatDate(promisedDeliveryDate)} is not after work deadline ${formatDate(expectedDeliveryDate)}.",
+            s"Ordine $orderId: il completamento pianificato ${formatDate(promisedDeliveryDate)} non è successivo alla scadenza del lavoro ${formatDate(expectedDeliveryDate)}.",
           )
         case PlanningError.InvalidManufacturingDelay(orderId, manufacturingId, expectedCompletionDate, computedCompletionDate) =>
           PlanningDomainErrorDto(
             "invalid_manufacturing_delay",
-            s"Manufacturing $manufacturingId for order $orderId computed date ${formatDate(computedCompletionDate)} is not after expected date ${formatDate(expectedCompletionDate)}.",
+            s"Lavorazione $manufacturingId dell'ordine $orderId: la data calcolata ${formatDate(computedCompletionDate)} non è successiva alla data prevista ${formatDate(expectedCompletionDate)}.",
           )
         case PlanningError.EmptyDailySchedule(day) =>
-          PlanningDomainErrorDto("empty_daily_schedule", s"Daily schedule for ${formatDate(day)} has no task slices.")
+          PlanningDomainErrorDto("empty_daily_schedule", s"Il piano del giorno ${formatDate(day)} non contiene lavoro.")
         case PlanningError.TaskSliceOutsideScheduleDay(scheduleDay, sliceDay) =>
           PlanningDomainErrorDto(
             "task_slice_outside_schedule_day",
-            s"Task slice day ${formatDate(sliceDay)} is outside schedule day ${formatDate(scheduleDay)}.",
+            s"Una parte di task del ${formatDate(sliceDay)} è fuori dal giorno pianificato ${formatDate(scheduleDay)}.",
           )
         case PlanningError.ManufacturingDeadlineExceeded(orderId, manufacturingId, expectedDate, computedDate) =>
           PlanningDomainErrorDto(
             "manufacturing_deadline_exceeded",
-            s"Manufacturing $manufacturingId for order $orderId completes on ${formatDate(computedDate)} after expected date ${formatDate(expectedDate)}.",
+            s"Lavorazione $manufacturingId dell'ordine $orderId: termina il ${formatDate(computedDate)}, dopo la data prevista ${formatDate(expectedDate)}.",
           )
         case PlanningError.TaskCannotBeScheduled(orderId, manufacturingId, taskId, day, blockingConstraint) =>
           PlanningDomainErrorDto(
             "task_cannot_be_scheduled",
-            s"Task $taskId for manufacturing $manufacturingId and order $orderId cannot be scheduled on ${formatDate(day)}: $blockingConstraint.",
+            s"La task $taskId della lavorazione $manufacturingId (ordine $orderId) non si può pianificare il ${formatDate(day)}: $blockingConstraint.",
           )
         case PlanningError.PlanningAlreadyInProgress(requestId) =>
-          PlanningDomainErrorDto("planning_already_in_progress", s"Planning request $requestId is already in progress.")
+          PlanningDomainErrorDto("planning_already_in_progress", s"La pianificazione $requestId è già in corso.")
         case PlanningError.PlanningMustBeInProgress =>
-          PlanningDomainErrorDto("planning_must_be_in_progress", "Planning must be in progress for this operation.")
+          PlanningDomainErrorDto("planning_must_be_in_progress", "Questa operazione richiede una pianificazione in corso.")
         case PlanningError.PlanningMustBeConcluded =>
-          PlanningDomainErrorDto("planning_must_be_concluded", "The planning attempt was not concluded.")
+          PlanningDomainErrorDto("planning_must_be_concluded", "La pianificazione non si è conclusa.")
   end PlanningDomainErrorDto
 
   /** Formats a duration given in total minutes as `H:MM` (e.g. 95 -> "1:35"). */

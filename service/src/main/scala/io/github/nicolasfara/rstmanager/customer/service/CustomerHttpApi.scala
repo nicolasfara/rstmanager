@@ -141,13 +141,14 @@ object CustomerHttpApi:
 
   /** The answer to a rejected command on customer `id`. */
   private[service] def failure(error: CustomerError, id: UUID): ApiFailure = error match
-    case CustomerError.CustomerAlreadyExists => ApiError.conflict("customer-already-exists", "A customer with this id already exists.", Nil)
-    case CustomerError.CustomerNotFound => ApiError.notFound("Customer", id.toString)
+    case CustomerError.CustomerAlreadyExists => ApiError.conflict("customer-already-exists", "Esiste già un cliente con questo id.", Nil)
+    case CustomerError.CustomerNotFound => ApiError.notFound("Il cliente richiesto non esiste.", List(id.toString))
     case CustomerError.TaxCodeDoesNotMatchCustomerType(customerType) =>
       ApiError.validation(NonEmptyChain.one(customerType match
-        case CustomerType.Individual => "An individual customer needs a valid Italian fiscal code"
-        case CustomerType.Company => "A company customer needs a valid 11-digit VAT number"))
-    case CustomerError.CustomerIdMismatch => ApiError.conflict("customer-id-mismatch", "The customer id does not match the addressed customer.", Nil)
+        case CustomerType.Individual => "Un cliente privato deve avere un codice fiscale italiano valido"
+        case CustomerType.Company => "Un cliente azienda deve avere una partita IVA valida di 11 cifre"))
+    case CustomerError.CustomerIdMismatch =>
+      ApiError.conflict("customer-id-mismatch", "L'id del cliente non corrisponde al cliente indicato nel percorso.", Nil)
 
   given Codec[CustomerRequest] = deriveCodec
   given Codec[CustomerResponse] = deriveCodec
@@ -204,7 +205,9 @@ object CustomerHttpApi:
     CustomerApp.list(store).map(_.map(CustomerResponse.fromDomain).asRight)
 
   private def readLogic(store: CustomerApp.Store)(id: UUID): IO[Either[ApiFailure, CustomerResponse]] =
-    CustomerApp.get(store, CustomerId(id)).map(_.map(CustomerResponse.fromDomain).toRight(ApiError.notFound("Customer", id.toString)))
+    CustomerApp
+      .get(store, CustomerId(id))
+      .map(_.map(CustomerResponse.fromDomain).toRight(ApiError.notFound("Il cliente richiesto non esiste.", List(id.toString))))
 
   private def updateLogic(store: CustomerApp.Store)(id: UUID, request: CustomerRequest): IO[Either[ApiFailure, CustomerResponse]] =
     request.toDomain(id).toEither match

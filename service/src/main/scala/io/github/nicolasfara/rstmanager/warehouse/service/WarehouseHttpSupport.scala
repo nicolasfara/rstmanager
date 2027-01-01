@@ -14,7 +14,7 @@ import io.github.nicolasfara.rstmanager.work.service.OrderApp
 import cats.data.{ NonEmptyChain, ValidatedNec }
 import cats.effect.IO
 import cats.syntax.all.*
-import sttp.model.{ MediaType, StatusCode }
+import sttp.model.MediaType
 import sttp.tapir.{ CodecFormat, EndpointIO, RawBodyType }
 
 /**
@@ -52,17 +52,16 @@ object WarehouseHttpSupport:
   val maxReportYears: Int = 5
 
   /** A request whose content is not valid, listing every problem (`Etichetta: problema`). */
-  def validation(errors: NonEmptyChain[String]): ApiFailure =
-    StatusCode.UnprocessableEntity -> ApiError("invalid-request", "La richiesta non è valida.", errors.toChain.toList)
+  def validation(errors: NonEmptyChain[String]): ApiFailure = ApiError.validation(errors)
 
-  def notFound(message: String, details: List[String]): ApiFailure = StatusCode.NotFound -> ApiError("not-found", message, details)
+  def notFound(message: String, details: List[String]): ApiFailure = ApiError.notFound(message, details)
 
   def materialNotFound(id: UUID): ApiFailure = notFound("Il materiale richiesto non esiste.", List(id.toString))
 
   def conflict(code: String, message: String, details: List[String]): ApiFailure = ApiError.conflict(code, message, details)
 
-  def internal(error: Throwable): ApiFailure =
-    StatusCode.InternalServerError -> ApiError("internal-error", "Errore imprevisto del servizio di magazzino.", List(error.toString))
+  /** An unexpected failure of a warehouse endpoint, logged under `reference` (see [[ApiError.internal]]). */
+  def internal(reference: UUID): ApiFailure = ApiError.internal("Errore imprevisto del servizio di magazzino.", reference)
 
   /** The business day of the current instant: the "today" of a request. */
   def today: IO[LocalDate] = IO(BusinessCalendar.day(Instant.now().nn))

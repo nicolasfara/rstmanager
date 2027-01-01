@@ -167,5 +167,6 @@ object MaterialRequirementsHttpApi:
         MaterialRequirements.compute(orders, materials, day, excludeOrder.map(OrderId(_))),
         materials,
       )
-    computed.attempt.map(_.leftMap(internal))
+    // An unexpected failure raises: `ApiSecurity.secure` logs it under a reference and answers 500 ([[internal]]).
+    computed.map(_.asRight)
 end MaterialRequirementsHttpApi

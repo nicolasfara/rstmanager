@@ -127,8 +127,8 @@ class MaterialRequirementsHttpApiTest extends AnyFlatSpecLike:
     response.materials.map(_.committed) shouldEqual List("6.000", "0.000")
     response.shortages shouldBe empty
 
-  it should "turn an unexpected failure into a 500" in:
+  it should "let an unexpected failure raise, for ApiSecurity to log and answer with a 500" in:
     val broken = new FixedGateway(Map.empty, Nil):
       override def listMaterials: IO[List[MaterialRecord]] = IO.raiseError(new RuntimeException("database down"))
-    requirementsLogic(broken, IO.pure(today))(None).unsafeRunSync().isLeft shouldBe true
+    requirementsLogic(broken, IO.pure(today))(None).attempt.unsafeRunSync().isLeft shouldBe true
 end MaterialRequirementsHttpApiTest

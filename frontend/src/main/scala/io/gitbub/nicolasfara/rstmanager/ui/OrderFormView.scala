@@ -8,9 +8,13 @@ import io.gitbub.nicolasfara.rstmanager.api.Dtos.*
 import io.gitbub.nicolasfara.rstmanager.auth.{ AuthService, Role }
 import io.gitbub.nicolasfara.rstmanager.ui.Components.*
 
-/** What the orders page shows in place of its list: the create page, the edit page of an editable order, or the read-only detail of any other. */
+/**
+ * What the orders page shows in place of its list: the create page (blank, or filled in with a copy of an order), the edit page of an editable order,
+ * or the read-only detail of any other.
+ */
 enum OrderTarget derives CanEqual:
   case Create
+  case Duplicate(order: OrderResponse)
   case Edit(order: OrderResponse)
   case Detail(order: OrderResponse)
 
@@ -20,11 +24,14 @@ enum OrderTarget derives CanEqual:
  */
 object OrderFormView:
 
-  /** The shared data of the orders page the form pages need. `knownOrderIds` is `None` until the order list loaded successfully. */
+  /**
+   * The shared data of the orders page the form pages need. `knownOrderIds` is `None` until the order list loaded successfully; `tasks` and
+   * `catalogs` can be read at once, to fill in the copy of an order.
+   */
   final case class Deps(
       customerOptions: Signal[List[(String, String)]],
-      tasks: Signal[List[TaskResponse]],
-      catalogs: Signal[List[ManufacturingCatalogResponse]],
+      tasks: StrictSignal[List[TaskResponse]],
+      catalogs: StrictSignal[List[ManufacturingCatalogResponse]],
       employeeOptions: Signal[List[(String, String)]],
       knownOrderIds: Signal[Option[Set[UUID]]],
   )
@@ -60,7 +67,8 @@ object OrderFormView:
 
   /** The page of `target`; `onExit` goes back to the orders list. */
   def apply(deps: Deps, target: OrderTarget, onExit: () => Unit): HtmlElement = target match
-    case OrderTarget.Create => OrderCreateView(deps, onExit)
+    case OrderTarget.Create => OrderCreateView(deps, None, onExit)
+    case OrderTarget.Duplicate(order) => OrderCreateView(deps, Some(order), onExit)
     case OrderTarget.Edit(order) => OrderEditView(deps, order, true, onExit)
     case OrderTarget.Detail(order) => OrderEditView(deps, order, false, onExit)
 

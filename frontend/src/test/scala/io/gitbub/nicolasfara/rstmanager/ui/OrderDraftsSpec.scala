@@ -271,13 +271,14 @@ final class OrderDraftsSpec extends AnyFunSuite with Matchers:
     OrderDrafts.deadlineAfterDelivery(validHeader.withDeadline("2026-09-11")) shouldBe true
     OrderDrafts.deadlineAfterDelivery(validHeader.copy(deliveryDate = "")) shouldBe false
 
-  test("isPristine holds for the initial header without manufacturings only"):
+  test("isPristine holds only while the form is what it started from"):
     val initial = HeaderState.initial("2026-07-01")
-    OrderDrafts.isPristine(initial, "2026-07-01", Nil) shouldBe true
-    OrderDrafts.isPristine(initial.copy(description = "x"), "2026-07-01", Nil) shouldBe false
-    OrderDrafts.isPristine(initial.copy(priority = "urgent"), "2026-07-01", Nil) shouldBe false
-    OrderDrafts.isPristine(initial.copy(creationDate = "2026-06-30"), "2026-07-01", Nil) shouldBe false
-    OrderDrafts.isPristine(initial, "2026-07-01", List(MfgSnapshot(1, baseCore, Nil))) shouldBe false
+    OrderDrafts.isPristine(initial, Nil, initial, Nil) shouldBe true
+    OrderDrafts.isPristine(initial.copy(description = "x"), Nil, initial, Nil) shouldBe false
+    OrderDrafts.isPristine(initial.copy(priority = "urgent"), Nil, initial, Nil) shouldBe false
+    OrderDrafts.isPristine(initial.copy(creationDate = "2026-06-30"), Nil, initial, Nil) shouldBe false
+    OrderDrafts.isPristine(initial, List(MfgSnapshot(1, baseCore, Nil)), initial, Nil) shouldBe false
+    OrderDrafts.isPristine(initial, List(MfgSnapshot(1, baseCore, Nil)), initial, List(MfgSnapshot(1, baseCore, Nil))) shouldBe true
 
   // ---- validation --------------------------------------------------------------------------------
 

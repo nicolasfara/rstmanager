@@ -13,9 +13,10 @@ import io.gitbub.nicolasfara.rstmanager.ui.Components.*
 import io.gitbub.nicolasfara.rstmanager.ui.Sorting.Column
 
 /**
- * Orders: filterable list with lifecycle transitions. "+ Nuovo ordine", "Modifica" and "Dettagli" open the order form page ([[OrderFormView]]) in
- * place of the list, which stays mounted but hidden ([[SubView]]), so its filters, search, page and scroll survive. Completing or delivering an order
- * asks for an explicit acknowledgement first. Each order expands inline into a summary of its manufacturings and tasks ([[OrderSummaryPanel]]).
+ * Orders: filterable list with lifecycle transitions. "+ Nuovo ordine", "Duplica", "Modifica" and "Dettagli" open the order form page
+ * ([[OrderFormView]]) in place of the list, which stays mounted but hidden ([[SubView]]), so its filters, search, page and scroll survive. Completing
+ * or delivering an order asks for an explicit acknowledgement first. Each order expands inline into a summary of its manufacturings and tasks
+ * ([[OrderSummaryPanel]]).
  */
 object OrdersPage:
 
@@ -55,6 +56,7 @@ object OrdersPage:
     val manufacturingCatalogData = loadable(AppBus.manufacturingsTicks)(() => ApiClient.listManufacturingCatalog())
     val employeesData = loadable(AppBus.employeesTicks)(() => ApiClient.listEmployees())
     val manufacturingCatalogs = Var(List.empty[ManufacturingCatalogResponse])
+    val taskCatalog = Var(List.empty[TaskResponse])
     // Ids of the orders whose summary is open (several at once).
     val expanded = Var(Set.empty[String])
 
@@ -67,7 +69,7 @@ object OrdersPage:
     // The form pages get the shared loaded data; each opening mounts a fresh page, so it starts from a fresh draft.
     val formDeps = OrderFormView.Deps(
       customerOptions,
-      tasksData.loadedOr(List.empty[TaskResponse])(identity),
+      taskCatalog.signal,
       manufacturingCatalogs.signal,
       employeeOptions,
       ordersData.loadedOr(Option.empty[Set[UUID]])(list => Some(list.map(_.id).toSet)),
@@ -140,11 +142,14 @@ object OrdersPage:
         openLabel(order),
         onClick --> (_ => view.open(OrderFormView.targetFor(order))),
       )
+      // Any order can be copied, closed ones included: the copy is a new order, created only on submit.
+      val duplicateButton =
+        button(tpe := "button", cls := btnSmall, "Duplica", onClick --> (_ => view.open(OrderTarget.Duplicate(order))))
       // Cancelling removes the order (DELETE), which the server restricts to admins.
       val cancelButton =
         if order.status == "cancelled" || !AuthService.currentHasRole(Role.Admin) then Nil
         else List(button(tpe := "button", cls := btnDanger, "Annulla ordine", onClick --> (_ => requestTransition(order, "cancel"))))
-      detailsButton :: (if canOperate then transitionButtons(order) else Nil) ++ cancelButton
+      detailsButton :: (if canOperate then duplicateButton :: transitionButtons(order) else Nil) ++ cancelButton
 
     // ---- Inline summary ----------------------------------------------------------------------------
     def isOpen(order: OrderResponse): Signal[Boolean] = expanded.signal.map(_.contains(order.id.toString)).distinct
@@ -379,6 +384,10 @@ object OrdersPage:
     div(
       manufacturingCatalogData --> {
         case Some(Right(list)) => manufacturingCatalogs.set(list)
+        case _ => ()
+      },
+      tasksData --> {
+        case Some(Right(list)) => taskCatalog.set(list)
         case _ => ()
       },
       div(

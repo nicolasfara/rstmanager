@@ -121,6 +121,8 @@ class OpenApiExamplesTest extends AnyFlatSpecLike:
     yaml should include("2026-01-01T00:00:00.000Z")
     yaml should include("MFG-2026-001")
     yaml should include("/api/v1/orders/next-number")
+    yaml should include("/api/v1/orders/page")
+    yaml should include("/api/v1/orders/active")
     yaml should include("/api/v1/warehouse/suppliers/{id}")
     yaml should include("/api/v1/warehouse/materials/{id}")
     yaml should include("includeArchived")

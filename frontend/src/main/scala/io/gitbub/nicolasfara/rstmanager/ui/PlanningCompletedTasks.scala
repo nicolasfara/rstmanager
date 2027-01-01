@@ -3,16 +3,16 @@ package io.gitbub.nicolasfara.rstmanager.ui
 import java.util.UUID
 
 import io.github.nicolasfara.rstmanager.api.Dtos.OrderResponse
+import io.github.nicolasfara.rstmanager.api.list.Sorting.Column
 
 import com.raquo.laminar.api.L.*
 import io.gitbub.nicolasfara.rstmanager.auth.{ AuthService, Role }
 import io.gitbub.nicolasfara.rstmanager.ui.Components.*
 import io.gitbub.nicolasfara.rstmanager.ui.PlanningBoard.{ completedRows, CompletedRow }
-import io.gitbub.nicolasfara.rstmanager.ui.Sorting.Column
 
 /**
- * The "Task completati" section of the planning page: the completed tasks of the orders, searched, sorted and paged, each with the "Riattiva" button
- * of an editable order (built by the page, `reactivateButton(row, extraCls)`, which opens its reactivation page).
+ * The "Task completati" section of the planning page: the completed tasks of the open orders, searched, sorted and paged, each with the "Riattiva"
+ * button of an editable order (built by the page, `reactivateButton(row, extraCls)`, which opens its reactivation page).
  */
 object PlanningCompletedTasks:
 

@@ -5,6 +5,7 @@ import java.util.UUID
 import scala.concurrent.ExecutionContext.Implicits.global
 
 import io.github.nicolasfara.rstmanager.api.Dtos.*
+import io.github.nicolasfara.rstmanager.api.list.SearchTerms
 
 import com.raquo.laminar.api.L.*
 import io.gitbub.nicolasfara.rstmanager.Equality.given

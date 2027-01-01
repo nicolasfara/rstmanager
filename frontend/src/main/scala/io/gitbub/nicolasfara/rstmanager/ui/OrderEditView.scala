@@ -3,6 +3,7 @@ package io.gitbub.nicolasfara.rstmanager.ui
 import io.github.nicolasfara.rstmanager.api.Dtos.*
 
 import com.raquo.laminar.api.L.*
+import io.gitbub.nicolasfara.rstmanager.api.ApiClient
 import io.gitbub.nicolasfara.rstmanager.ui.Components.*
 import io.gitbub.nicolasfara.rstmanager.ui.OrderEditCards.{ mfgTitle, mfgTotals }
 import io.gitbub.nicolasfara.rstmanager.ui.OrderEditDraft.{ EditField, HeaderPart }
@@ -234,6 +235,11 @@ object OrderEditView:
       draft.signal.map(_.mfgs.exists(_.targetQuantity.isDefined)).distinct,
     )
 
+    // Asked for this order alone: the list behind this page holds one page of the orders, so an order it lacks is not a deleted one.
+    val missing: Signal[Boolean] = loadable(AppBus.ordersTicks)(() => ApiClient.getOrder(orderId)).map {
+      case Some(Left(error)) => error.code == "not-found"
+      case _ => false
+    }
     val goneReason =
       s"L'ordine «$number» non esiste più: potrebbe essere stato eliminato da un altro utente. Le modifiche non possono essere salvate."
 
@@ -351,7 +357,7 @@ object OrderEditView:
         initialFocus = PageFocus.Title,
       ),
     )(
-      DraftGuard.trackGone(deps.knownOrderIds.map(_.exists(ids => !ids.contains(orderId))), goneFlag)(() => ()),
+      DraftGuard.trackGone(missing, goneFlag)(() => ()),
       mirrors.bind,
       if editable then
         List(

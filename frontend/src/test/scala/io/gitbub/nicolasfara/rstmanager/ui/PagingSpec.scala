@@ -1,11 +1,13 @@
 package io.gitbub.nicolasfara.rstmanager.ui
 
+import io.github.nicolasfara.rstmanager.api.list.Page
+
 import org.scalatest.funsuite.AnyFunSuite
 import org.scalatest.matchers.should.Matchers
 
 import Paging.*
 
-/** Unit tests for the client-side pagination of the list pages. */
+/** Unit tests for the pagination of the list pages. */
 final class PagingSpec extends AnyFunSuite with Matchers:
 
   private val rows = (1 to 23).toList
@@ -15,6 +17,10 @@ final class PagingSpec extends AnyFunSuite with Matchers:
 
   test("the first page holds the first `size` rows"):
     slice(rows, 0, 10) shouldBe PageSlice((1 to 10).toList, 0, 3, 23, 1, 10)
+
+  test("a page cut by the server shows like the same page cut here"):
+    List(0, 1, 2).foreach(n => Paging.of(Page.of(rows, n * 10, 10)) shouldBe slice(rows, n, 10))
+    Paging.of(Page.of(List.empty[Int], 0, 10)) shouldBe slice(List.empty[Int], 0, 10)
 
   test("the last page may be partial"):
     slice(rows, 2, 10) shouldBe PageSlice(List(21, 22, 23), 2, 3, 23, 21, 23)

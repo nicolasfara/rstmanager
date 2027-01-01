@@ -45,8 +45,14 @@ ui/Components.scala   primitive condivise (card, field, input, modal, loadable, 
   pattern regex e stesso messaggio in sostanza), errori sotto il campo dopo il
   blur o dopo il submit (`FormTouch`), focus sul primo errore, `DraftGuard` per
   le modifiche non salvate, barra azioni sticky.
-- Liste: ricerca e paginazione lato client con `Pagination`/`Paging` +
-  `Components.searchBox`/`searchedPages`, campi cercabili in `ListSearch`.
+- Liste paginate dal server (modello: `OrdersPage`): `Pagination.query` +
+  `TableSort.remote` compongono la richiesta, `Components.pagedLoadable` la
+  invia (con debounce) e `pager.controls(Paging.of(page))` mostra il pager. Una
+  pagina non è la lista intera: non usarla come lookup per id né per decidere
+  che un record non esiste più.
+- Liste ancora caricate per intero (in migrazione): `Pagination.view` +
+  `Components.searchBox`/`searchedPages`. Campi cercabili (`ListSearch`),
+  ricerca (`SearchTerms`) e ordinamento (`Sorting`) stanno in `shared`, `api.list`.
 - Errori: tutto confluisce in `ErrorCenter` e si mostra con
   `Components.errorBanner`. Le conferme con `Notifications` (toast) e `Dialogs`.
 - Il role gating (`Components.roleGated`) è **cosmetico**: l'autorizzazione vera

@@ -5,13 +5,14 @@ import java.util.UUID
 import scala.concurrent.ExecutionContext.Implicits.global
 
 import io.github.nicolasfara.rstmanager.api.Dtos.*
+import io.github.nicolasfara.rstmanager.api.list.OrderList.Columns
+import io.github.nicolasfara.rstmanager.api.list.Page
 
 import com.raquo.laminar.api.L.*
 import io.gitbub.nicolasfara.rstmanager.Equality.given
 import io.gitbub.nicolasfara.rstmanager.api.ApiClient
 import io.gitbub.nicolasfara.rstmanager.auth.{ AuthService, Role }
 import io.gitbub.nicolasfara.rstmanager.ui.Components.*
-import io.gitbub.nicolasfara.rstmanager.ui.Sorting.Column
 
 /**
  * Orders: filterable list with lifecycle transitions. "+ Nuovo ordine", "Duplica", "Modifica" and "Dettagli" open the order form page
@@ -42,6 +43,11 @@ object OrdersPage:
   /** The banner of a refused lifecycle action, over the list. */
   private val listErrorId = "order-list-error"
 
+  /** A loaded page of the orders, and whether a search or a status filter was asked for (an empty page then does not mean "no orders yet"). */
+  private final case class ShownOrders(page: Page[OrderResponse], filtered: Boolean) derives CanEqual
+
+  private val noOrders: Paging.PageSlice[OrderResponse] = Paging.slice(Nil, 0, Paging.defaultPageSize)
+
   /** A lifecycle transition awaiting an explicit user acknowledgement. */
   private final case class ConfirmData(orderId: UUID, action: String, title: String, message: String)
 
@@ -51,7 +57,14 @@ object OrdersPage:
     val statusFilter = Var("")
     val query = Var("")
     val pager = Pagination(Paging.defaultPageSize)
-    val ordersData = loadable(AppBus.ordersTicks)(() => ApiClient.listOrders())
+    val sort = TableSort.remote(pager)
+    // Searched, filtered, sorted and cut by the server, which also reads the customer names: a renamed customer reloads the page too.
+    val ordersData: Signal[Option[ApiClient.Result[ShownOrders]]] =
+      pagedLoadable(AppBus.ordersTicks.combineWith(AppBus.customersTicks), pager.query(query.signal, sort.current.signal).combineWith(statusFilter)) {
+        (asked, status) =>
+          val filtered = status.nonEmpty || asked.search.trim.nn.nonEmpty
+          ApiClient.pageOfOrders(asked, Option.when(status.nonEmpty)(status)).map(_.map(ShownOrders(_, filtered)))
+      }
     val customersData = loadable(AppBus.customersTicks)(() => ApiClient.listCustomers())
     val tasksData = loadable(AppBus.tasksTicks)(() => ApiClient.listTasks())
     val manufacturingCatalogData = loadable(AppBus.manufacturingsTicks)(() => ApiClient.listManufacturingCatalog())
@@ -73,7 +86,6 @@ object OrdersPage:
       taskCatalog.signal,
       manufacturingCatalogs.signal,
       employeeOptions,
-      ordersData.loadedOr(Option.empty[Set[UUID]])(list => Some(list.map(_.id).toSet)),
     )
 
     // The names the inline summaries show, from the catalogs already loaded.
@@ -283,22 +295,6 @@ object OrdersPage:
       )
     end renderRow
 
-    // Status in lifecycle order, priority urgent first: sorting by them groups the rows the way the filter chips list them.
-    val statusRank = statusFilters.map(_._1).filter(_.nonEmpty).zipWithIndex.toMap
-    val sort = TableSort[OrderResponse](
-      customersMap.map { customers =>
-        Map(
-          "number" -> Column.text(_.number),
-          "customer" -> Column.optionalText(o => customers.get(o.customerId)),
-          "status" -> Column.by(o => statusRank.getOrElse(o.status, statusRank.size)),
-          "priority" -> Column.by(o => if o.priority == "urgent" then 0 else 1),
-          "delivery" -> Column.text(_.deliveryDate),
-          "manufacturings" -> Column.by(_.manufacturings.size),
-        )
-      },
-      pager,
-    )
-
     val filterBar =
       div(
         cls := "mb-4 flex flex-wrap items-center gap-2",
@@ -315,70 +311,56 @@ object OrdersPage:
           cls := "w-full md:hidden",
           sort.picker(
             List(
-              "number" -> "Ordine",
-              "customer" -> "Cliente",
-              "status" -> "Stato",
-              "priority" -> "Priorità",
-              "delivery" -> "Consegna",
-              "manufacturings" -> "Lavorazioni",
+              Columns.number -> "Ordine",
+              Columns.customer -> "Cliente",
+              Columns.status -> "Stato",
+              Columns.priority -> "Priorità",
+              Columns.delivery -> "Consegna",
+              Columns.manufacturings -> "Lavorazioni",
             ),
           ),
         ),
       )
 
-    val searchFields: Signal[OrderResponse => List[String]] =
-      customersMap.map(customers => order => ListSearch.order(order, customers.get(order.customerId)))
-
-    def ordersTable(orders: List[OrderResponse]): HtmlElement =
-      // The text each order is searched in is built when the orders, their sort or the names change, not on every keystroke.
-      val indexed = sort.sorted(orders).combineWith(searchFields).map((sorted, fieldsOf) => sorted.map(o => o -> SearchTerms.haystack(fieldsOf(o))))
-      val filtered = indexed.combineWith(statusFilter.signal, query.signal).map { (rows, filter, typed) =>
-        val matches = SearchTerms.haystackMatcher(typed)
-        rows.collect { case (o, text) if (filter.isEmpty || o.status == filter) && matches(text) => o }
-      }
-      pager.view(filtered) { visible =>
-        if visible.isEmpty then div(cls := "p-4", emptyState("Nessun ordine corrisponde ai filtri."))
-        else
-          val visibleIds = visible.map(_.id.toString).toSet
-          val allOpen = expanded.signal.map(open => visibleIds.subsetOf(open)).distinct
-          div(
+    def ordersTable(visible: List[OrderResponse]): HtmlElement =
+      val visibleIds = visible.map(_.id.toString).toSet
+      val allOpen = expanded.signal.map(open => visibleIds.subsetOf(open)).distinct
+      div(
+        div(
+          cls := "flex justify-end border-b border-slate-100 px-4 py-2",
+          button(
+            tpe := "button",
+            cls := s"$btnSmall min-h-10 md:min-h-0",
+            child.text <-- allOpen.map(all => if all then "Comprimi tutto" else "Espandi tutto"),
+            onClick --> (_ => expanded.update(open => if visibleIds.subsetOf(open) then open -- visibleIds else open ++ visibleIds)),
+          ),
+        ),
+        // Only the layout on screen is built: the cards below `md`, the table from `md` up.
+        child <-- desktop.map { onDesktop =>
+          if !onDesktop then div(cls := "divide-y divide-slate-100 md:hidden", visible.map(renderOrderCard))
+          else
             div(
-              cls := "flex justify-end border-b border-slate-100 px-4 py-2",
-              button(
-                tpe := "button",
-                cls := s"$btnSmall min-h-10 md:min-h-0",
-                child.text <-- allOpen.map(all => if all then "Comprimi tutto" else "Espandi tutto"),
-                onClick --> (_ => expanded.update(open => if visibleIds.subsetOf(open) then open -- visibleIds else open ++ visibleIds)),
-              ),
-            ),
-            // Only the layout on screen is built: the cards below `md`, the table from `md` up.
-            child <-- desktop.map { onDesktop =>
-              if !onDesktop then div(cls := "divide-y divide-slate-100 md:hidden", visible.map(renderOrderCard))
-              else
-                div(
-                  cls := "@container hidden overflow-x-auto md:block",
-                  table(
-                    cls := "w-full text-sm",
-                    thead(
-                      cls := "border-b border-slate-200 bg-slate-50 text-left text-xs uppercase tracking-wide text-slate-500",
-                      tr(
-                        th(cls := "w-12 py-2 pl-2 pr-0", span(cls := "sr-only", "Riepilogo")),
-                        sort.header("number", "Ordine", "px-4 py-2"),
-                        sort.header("customer", "Cliente", "px-4 py-2"),
-                        sort.header("status", "Stato", "px-4 py-2"),
-                        sort.header("priority", "Priorità", "px-4 py-2"),
-                        sort.header("delivery", "Consegna", "px-4 py-2"),
-                        sort.header("manufacturings", "Lavorazioni", "px-4 py-2"),
-                        th(cls := "px-4 py-2"),
-                      ),
-                    ),
-                    visible.map(renderRow),
+              cls := "@container hidden overflow-x-auto md:block",
+              table(
+                cls := "w-full text-sm",
+                thead(
+                  cls := "border-b border-slate-200 bg-slate-50 text-left text-xs uppercase tracking-wide text-slate-500",
+                  tr(
+                    th(cls := "w-12 py-2 pl-2 pr-0", span(cls := "sr-only", "Riepilogo")),
+                    sort.header(Columns.number, "Ordine", "px-4 py-2"),
+                    sort.header(Columns.customer, "Cliente", "px-4 py-2"),
+                    sort.header(Columns.status, "Stato", "px-4 py-2"),
+                    sort.header(Columns.priority, "Priorità", "px-4 py-2"),
+                    sort.header(Columns.delivery, "Consegna", "px-4 py-2"),
+                    sort.header(Columns.manufacturings, "Lavorazioni", "px-4 py-2"),
+                    th(cls := "px-4 py-2"),
                   ),
-                )
-            },
-          )
-        end if
-      }
+                ),
+                visible.map(renderRow),
+              ),
+            )
+        },
+      )
     end ordersTable
 
     // ---- Page layout -----------------------------------------------------------------------------
@@ -409,10 +391,13 @@ object OrdersPage:
         filterBar,
         card(
           cls := "overflow-hidden",
-          renderResult(ordersData) { orders =>
-            if orders.isEmpty then div(cls := "p-4", emptyState("Nessun ordine. Crea il primo ordine."))
-            else ordersTable(orders)
+          renderResult(ordersData) { shown =>
+            if shown.page.items.nonEmpty then ordersTable(shown.page.items)
+            else if shown.filtered then div(cls := "p-4", emptyState("Nessun ordine corrisponde ai filtri."))
+            else div(cls := "p-4", emptyState("Nessun ordine. Crea il primo ordine."))
           },
+          // Outside the rows, which are rebuilt on every load: the arrow just used keeps the keyboard focus.
+          pager.controls(ordersData.loadedOr(noOrders)(shown => Paging.of(shown.page))),
         ),
       ),
       view.page(target => OrderFormView(formDeps, target, () => view.close())),

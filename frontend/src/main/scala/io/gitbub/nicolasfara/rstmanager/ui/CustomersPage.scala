@@ -3,12 +3,13 @@ package io.gitbub.nicolasfara.rstmanager.ui
 import scala.concurrent.ExecutionContext.Implicits.global
 
 import io.github.nicolasfara.rstmanager.api.Dtos.*
+import io.github.nicolasfara.rstmanager.api.list.ListSearch
+import io.github.nicolasfara.rstmanager.api.list.Sorting.Column
 
 import com.raquo.laminar.api.L.*
 import io.gitbub.nicolasfara.rstmanager.api.ApiClient
 import io.gitbub.nicolasfara.rstmanager.auth.Role
 import io.gitbub.nicolasfara.rstmanager.ui.Components.*
-import io.gitbub.nicolasfara.rstmanager.ui.Sorting.Column
 
 /**
  * Customer registry: a full-width, searched and paged list; "+ Nuovo cliente" and "Modifica" open the [[CustomerFormView]] page in its place. Needed

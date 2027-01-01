@@ -2,16 +2,23 @@ package io.github.nicolasfara.rstmanager.service
 
 import java.util.UUID
 
+import io.github.nicolasfara.rstmanager.TestIds
+import io.github.nicolasfara.rstmanager.customer.service.CustomerApp
+import io.github.nicolasfara.rstmanager.customer.service.CustomerHttpApi.{ CustomerRequest, given }
+import io.github.nicolasfara.rstmanager.service.http.ListParams
 import io.github.nicolasfara.rstmanager.service.journalcheck.JournalCheck
 import io.github.nicolasfara.rstmanager.service.outbox.OutboxRelay
 import io.github.nicolasfara.rstmanager.service.registry.{ EntityCommands, RegistryBackend }
 import io.github.nicolasfara.rstmanager.warehouse.domain.supplier.{ Supplier, SupplierError, SupplierId, SupplierService }
-import io.github.nicolasfara.rstmanager.warehouse.service.SupplierApp
+import io.github.nicolasfara.rstmanager.warehouse.service.{ MaterialApp, SupplierApp }
 import io.github.nicolasfara.rstmanager.warehouse.service.SupplierApp.StoredSupplier
+import io.github.nicolasfara.rstmanager.work.service.{ OrderApp, OrderHttpApi }
+import io.github.nicolasfara.rstmanager.work.service.OrderDtos.{ *, given }
 
 import cats.effect.{ IO, Ref, Resource }
 import cats.effect.unsafe.implicits.global
 import cats.syntax.all.*
+import io.github.iltotore.iron.*
 import org.scalatest.BeforeAndAfterAll
 import org.scalatest.flatspec.AnyFlatSpecLike
 import org.scalatest.matchers.should.Matchers.*
@@ -172,6 +179,47 @@ class PostgresIntegrationTest extends AnyFlatSpecLike with BeforeAndAfterAll:
         _ <- record
         notifications <- relayed.get
       yield notifications shouldEqual List.fill(2)(SupplierService.Notification.SupplierChanged(tessuti.id))
+    }
+  }
+
+  "GET /orders/page on Postgres" should "search by customer, filter by status, and complete only the orders of the page" in withDatabase { pool =>
+    val ids = TestIds()
+    val customerId = UUID.fromString("00000000-0000-0000-0000-000000000c0a").nn
+    val request = OrderRequest.example.copy(
+      customerId = customerId,
+      manufacturings = List(ManufacturingDto.example.copy(materials = None)),
+    )
+    val orders = List("ORD-9", "ORD-10", "ORD-1").map { number =>
+      request
+        .toDomain(ids.next(), number.refineUnsafe, () => ids.next(), MaterialCatalog(Map.empty))
+        .fold(errors => fail(errors.toChain.toList.mkString(", ")), identity)
+    }
+    val customer = CustomerRequest.example
+      .copy(businessName = Some("Cantiere Azzurro"))
+      .toDomain(customerId)
+      .fold(errors => fail(errors.toChain.toList.mkString(", ")), identity)
+    (OrderApp.build(pool), CustomerApp.build(pool), MaterialApp.build(pool)).tupled.use { (store, customers, materials) =>
+      val page = OrderHttpApi.pageLogic(store, customers, materials)
+      val firstTwo = ListParams(None, Some(2), Some("azzurro ord-"), Some("number"), None)
+      for
+        _ <- CustomerApp.create(customers, customer).map(_ shouldEqual Right(()))
+        _ <- orders.traverse((data, promised) => OrderApp.create(store, data, promised).map(_ shouldEqual Right(())))
+        cancelled <- orders.lastOption.traverse((data, _) => OrderApp.delete(store, data.id, None))
+        first <- page(firstTwo, None)
+        last <- page(firstTwo.copy(offset = Some(2)), None)
+        open <- page(firstTwo, Some("in_progress"))
+        nobody <- page(firstTwo.copy(search = Some("rossini")), None)
+        invalid <- page(firstTwo.copy(limit = Some(0)), Some("open"))
+        active <- OrderApp.listActive(store)
+      yield
+        cancelled shouldEqual Some(Right(()))
+        first.map(found => (found.items.map(_.number), found.total, found.offset)) shouldEqual Right((List("ORD-1", "ORD-9"), 3, 0))
+        last.map(found => (found.items.map(_.number), found.offset)) shouldEqual Right((List("ORD-10"), 2))
+        open.map(found => (found.items.map(_.number), found.total)) shouldEqual Right((List("ORD-9", "ORD-10"), 2))
+        nobody.map(_.total) shouldEqual Right(0)
+        invalid.leftMap((status, error) => (status.code, error.details.size)) shouldEqual Left((422, 2))
+        active.flatMap(_.orderData).map(_.number: String) should contain theSameElementsAs List("ORD-9", "ORD-10")
+      end for
     }
   }
 

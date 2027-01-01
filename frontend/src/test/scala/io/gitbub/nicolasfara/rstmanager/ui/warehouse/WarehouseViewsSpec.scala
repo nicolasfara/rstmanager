@@ -3,8 +3,8 @@ package io.gitbub.nicolasfara.rstmanager.ui.warehouse
 import java.util.UUID
 
 import io.github.nicolasfara.rstmanager.api.Dtos.*
+import io.github.nicolasfara.rstmanager.api.list.{ ListSearch, SearchTerms }
 
-import io.gitbub.nicolasfara.rstmanager.ui.{ ListSearch, SearchTerms }
 import org.scalatest.funsuite.AnyFunSuite
 import org.scalatest.matchers.should.Matchers
 

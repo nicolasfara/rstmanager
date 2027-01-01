@@ -5,12 +5,13 @@ import java.util.UUID
 import scala.concurrent.ExecutionContext.Implicits.global
 
 import io.github.nicolasfara.rstmanager.api.Dtos.*
+import io.github.nicolasfara.rstmanager.api.list.ListSearch
+import io.github.nicolasfara.rstmanager.api.list.Sorting.Column
 
 import com.raquo.laminar.api.L.*
 import io.gitbub.nicolasfara.rstmanager.api.ApiClient
 import io.gitbub.nicolasfara.rstmanager.auth.Role
 import io.gitbub.nicolasfara.rstmanager.ui.Components.*
-import io.gitbub.nicolasfara.rstmanager.ui.Sorting.Column
 
 /**
  * Catalog of reusable tasks (name, description, required hours) referenced when building orders: a full-width, searched and paged list; "+ Nuovo

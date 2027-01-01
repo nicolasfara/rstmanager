@@ -1,11 +1,14 @@
 package io.gitbub.nicolasfara.rstmanager.ui
 
+import io.github.nicolasfara.rstmanager.api.list.ListQuery
+import io.github.nicolasfara.rstmanager.api.list.Sorting.SortBy
+
 import com.raquo.laminar.api.L.*
 import io.gitbub.nicolasfara.rstmanager.ui.Components.btnSmall
 
 /**
- * The client-side pagination state of one list (see [[Paging]]) and its pager bar. Create it next to the list's `loadable`, outside `renderResult`,
- * so the page and the page size survive the in-place reloads.
+ * The pagination state of one list (see [[Paging]]) and its pager bar, for a list paged by the server ([[query]]) or on screen ([[view]]). Create it
+ * next to the list's `loadable`, outside `renderResult`, so the page and the page size survive the in-place reloads.
  */
 final class Pagination(initialSize: Int):
   val page: Var[Int] = Var(0)
@@ -13,6 +16,10 @@ final class Pagination(initialSize: Int):
 
   /** Back to the first page, e.g. when the filter of the list changes. */
   def reset(): Unit = page.set(0)
+
+  /** What to ask the server for: the current page of the rows matching `search`, in the order of `sort`. */
+  def query(search: Signal[String], sort: Signal[Option[SortBy]]): Signal[ListQuery] =
+    page.signal.combineWith(size.signal, search, sort).map((shown, rows, text, by) => ListQuery(shown * rows, rows, text, by))
 
   /** The current page of `items`; a new slice equal to the shown one (e.g. a keystroke that keeps the same matches) is not emitted again. */
   def slice[A](items: Signal[List[A]]): Signal[Paging.PageSlice[A]] =

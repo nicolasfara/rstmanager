@@ -26,15 +26,13 @@ enum OrderTarget derives CanEqual:
 object OrderFormView:
 
   /**
-   * The shared data of the orders page the form pages need. `knownOrderIds` is `None` until the order list loaded successfully; `tasks` and
-   * `catalogs` can be read at once, to fill in the copy of an order.
+   * The shared data of the orders page the form pages need. `tasks` and `catalogs` can be read at once, to fill in the copy of an order.
    */
   final case class Deps(
       customerOptions: Signal[List[(String, String)]],
       tasks: StrictSignal[List[TaskResponse]],
       catalogs: StrictSignal[List[ManufacturingCatalogResponse]],
       employeeOptions: Signal[List[(String, String)]],
-      knownOrderIds: Signal[Option[Set[UUID]]],
   )
 
   /**

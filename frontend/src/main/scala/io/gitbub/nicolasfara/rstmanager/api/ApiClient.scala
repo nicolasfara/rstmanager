@@ -11,6 +11,7 @@ import scala.scalajs.js.timers.setTimeout
 import scala.util.{ Failure, Success }
 
 import io.github.nicolasfara.rstmanager.api.Dtos.*
+import io.github.nicolasfara.rstmanager.api.list.{ ListQuery, OrderList, Page }
 
 import io.circe.{ Decoder, Encoder }
 import io.circe.parser.decode
@@ -252,7 +253,12 @@ object ApiClient:
 
   // ---- Orders ------------------------------------------------------------------------------------
 
-  def listOrders(): Future[Result[List[OrderResponse]]] = get("/orders")
+  /** The page of the orders `query` asks for, with `status` (any when `None`). */
+  def pageOfOrders(query: ListQuery, status: Option[String]): Future[Result[Page[OrderResponse]]] =
+    get(s"/orders/page${queryString(query.toParams :+ (OrderList.statusParam -> status))}")
+
+  /** The orders in progress or suspended. */
+  def listActiveOrders(): Future[Result[List[OrderResponse]]] = get("/orders/active")
   def nextOrderNumber(): Future[Result[NextOrderNumberResponse]] = get("/orders/next-number")
   def getOrder(id: UUID): Future[Result[OrderResponse]] = get(s"/orders/$id")
   def createOrder(request: OrderRequest): Future[Result[OrderResponse]] =

@@ -3,13 +3,14 @@ package io.gitbub.nicolasfara.rstmanager.ui.warehouse
 import scala.concurrent.ExecutionContext.Implicits.global
 
 import io.github.nicolasfara.rstmanager.api.Dtos.*
+import io.github.nicolasfara.rstmanager.api.list.ListSearch
+import io.github.nicolasfara.rstmanager.api.list.Sorting.Column
 
 import com.raquo.laminar.api.L.*
 import io.gitbub.nicolasfara.rstmanager.api.ApiClient
 import io.gitbub.nicolasfara.rstmanager.auth.Role
-import io.gitbub.nicolasfara.rstmanager.ui.{ AppBus, DraftGuard, ListSearch, Notifications, Pagination, Paging, SubView, TableSort }
+import io.gitbub.nicolasfara.rstmanager.ui.{ AppBus, DraftGuard, Notifications, Pagination, Paging, SubView, TableSort }
 import io.gitbub.nicolasfara.rstmanager.ui.Components.*
-import io.gitbub.nicolasfara.rstmanager.ui.Sorting.Column
 
 /**
  * Supplier registry of the warehouse: the suppliers the material MPNs are bought from, searched and paginated on screen. "+ Nuovo fornitore" and

@@ -3,10 +3,11 @@ package io.gitbub.nicolasfara.rstmanager.ui.warehouse
 import scala.concurrent.ExecutionContext.Implicits.global
 
 import io.github.nicolasfara.rstmanager.api.Dtos.*
+import io.github.nicolasfara.rstmanager.api.list.ListSearch
 
 import com.raquo.laminar.api.L.*
 import io.gitbub.nicolasfara.rstmanager.api.ApiClient
-import io.gitbub.nicolasfara.rstmanager.ui.{ AppBus, ErrorCenter, ListSearch, NavigationGuard, Pagination, Paging }
+import io.gitbub.nicolasfara.rstmanager.ui.{ AppBus, ErrorCenter, NavigationGuard, Pagination, Paging }
 import io.gitbub.nicolasfara.rstmanager.ui.Components.*
 import io.gitbub.nicolasfara.rstmanager.ui.warehouse.MaterialBulkUpdate.Phase
 import org.scalajs.dom

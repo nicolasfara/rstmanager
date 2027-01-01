@@ -3,6 +3,7 @@ package io.gitbub.nicolasfara.rstmanager.ui
 import java.util.UUID
 
 import io.github.nicolasfara.rstmanager.api.Dtos.{ DelayedManufacturingDto, DelayedOrderDto, ManufacturingResponse, OrderResponse }
+import io.github.nicolasfara.rstmanager.api.list.ListSearch
 
 import io.gitbub.nicolasfara.rstmanager.Equality.given
 
@@ -50,4 +51,13 @@ object PlanningDelays:
     }
     all.sortBy(group => (group.orderDelay.isEmpty, -group.slipDays))
   end groups
+
+  /**
+   * The texts a group is searched in: its order (as [[ListSearch.order]]; the customer alone while the order is not loaded) and the late
+   * manufacturings' codes.
+   */
+  def searchFields(g: DelayGroup, customer: Option[String]): List[String] =
+    (g.order.fold(customer.toList)(ListSearch.order(_, customer)) ++ g.manufacturings.flatMap(m =>
+      m.manufacturing.toList.flatMap(mf => mf.code :: mf.description.toList),
+    )).distinct
 end PlanningDelays

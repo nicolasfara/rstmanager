@@ -1,7 +1,9 @@
 package io.gitbub.nicolasfara.rstmanager.ui
 
+import io.github.nicolasfara.rstmanager.api.list.Page
+
 /**
- * Pure (DOM-free) client-side pagination shared by the list pages: a loaded (and possibly filtered) list is cut into pages of `size` rows. The
+ * Pure (DOM-free) pagination shared by the list pages: a page cut by the server ([[of]]) or, for the lists still loaded whole, here ([[slice]]). The
  * requested page is clamped into range, so a filter that shrinks the list never leaves the user on an empty page past the last one.
  */
 object Paging:
@@ -30,4 +32,11 @@ object Paging:
     val from = if items.isEmpty then 0 else shown * perPage + 1
     val to = if items.isEmpty then 0 else shown * perPage + items.size
     PageSlice(items, shown, pageCount, total, from, to)
+
+  /** What the pager shows of a page cut by the server. */
+  def of[A](page: Page[A]): PageSlice[A] =
+    val perPage = page.limit.max(1)
+    val from = if page.items.isEmpty then 0 else page.offset + 1
+    val to = if page.items.isEmpty then 0 else page.offset + page.items.size
+    PageSlice(page.items, page.offset / perPage, ((page.total + perPage - 1) / perPage).max(1), page.total, from, to)
 end Paging

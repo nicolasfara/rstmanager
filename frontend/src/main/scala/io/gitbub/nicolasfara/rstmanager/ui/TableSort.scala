@@ -1,7 +1,9 @@
 package io.gitbub.nicolasfara.rstmanager.ui
 
+import io.github.nicolasfara.rstmanager.api.list.Sorting
+import io.github.nicolasfara.rstmanager.api.list.Sorting.{ Column, Direction, SortBy }
+
 import com.raquo.laminar.api.L.*
-import io.gitbub.nicolasfara.rstmanager.ui.Sorting.{ Column, Direction, SortBy }
 
 /**
  * The column sort of one list table (see [[Sorting]]): sortable headers, a compact picker for the mobile card views, and the sorted rows. Create it
@@ -104,6 +106,9 @@ object TableSort:
 
   /** The sort of a paginated list whose column orders depend on other loaded data. */
   def apply[A](columns: Signal[Map[String, Column[A]]], pager: Pagination): TableSort[A] = new TableSort(columns, () => pager.reset())
+
+  /** The sort of a list the server sorts: the headers and the picker only choose [[TableSort.current]], which goes in the request. */
+  def remote(pager: Pagination): TableSort[Nothing] = new TableSort(Signal.fromValue(Map.empty), () => pager.reset())
 
   /** The sort of a list shown whole, without a pager. */
   def unpaged[A](columns: (String, Column[A])*): TableSort[A] = new TableSort(Signal.fromValue(columns.toMap), () => ())

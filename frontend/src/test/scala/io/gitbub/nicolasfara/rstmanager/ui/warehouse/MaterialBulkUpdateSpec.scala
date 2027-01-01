@@ -1,8 +1,8 @@
 package io.gitbub.nicolasfara.rstmanager.ui.warehouse
 
 import io.github.nicolasfara.rstmanager.api.Dtos.{ ApiError, MaterialBulkUpdateResponse, MaterialChangeDto }
+import io.github.nicolasfara.rstmanager.api.list.ListSearch
 
-import io.gitbub.nicolasfara.rstmanager.ui.ListSearch
 import org.scalatest.funsuite.AnyFunSuite
 import org.scalatest.matchers.should.Matchers
 

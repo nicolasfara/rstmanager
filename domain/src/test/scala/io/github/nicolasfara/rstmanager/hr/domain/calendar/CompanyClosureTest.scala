@@ -42,7 +42,7 @@ class CompanyClosureTest extends AnyFlatSpecLike:
   it should "accept a single day and reject an end before the start" in:
     CompanyClosure.createPeriod(id, first, first, "Ponte").isValid shouldBe true
     errors(CompanyClosure.createPeriod(id, first, first.minusDays(1), "Ponte")) shouldEqual
-      List("The closure end date must be on or after the start date")
+      List("La fine della chiusura non può precedere l'inizio")
 
   it should "require a reason, accumulating it with the other errors" in:
     errors(CompanyClosure.createPeriod(id, first, first.minusDays(1), "")) should have size 2

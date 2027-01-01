@@ -41,7 +41,7 @@ object EmployeeHttpApi:
           (parseDate(startDate, s"$path.startDate"), required(weeklyHours, s"$path.weeklyHours"))
             .mapN((_, _))
             .andThen { case (start, hours) => Contract.createPartTime(start, hours) }
-        case other => s"$path.kind '$other' is not supported. Use full_time, fixed_term, or part_time.".invalidNec
+        case other => s"$path.kind '$other' non è un valore ammesso: usa full_time, fixed_term oppure part_time.".invalidNec
 
   object EmployeeContractDto:
     val example: EmployeeContractDto =
@@ -73,7 +73,7 @@ object EmployeeHttpApi:
             required(startDate, s"$path.startDate").andThen(parseDate(_, s"$path.startDate")),
             required(endDate, s"$path.endDate").andThen(parseDate(_, s"$path.endDate")),
           ).mapN((_, _)).andThen { case (start, end) => VacationOverride.createVacationOverride(start, end) }
-        case other => s"$path.kind '$other' is not supported. Use working_day or vacation.".invalidNec
+        case other => s"$path.kind '$other' non è un valore ammesso: usa working_day oppure vacation.".invalidNec
   end HoursOverrideDto
 
   object HoursOverrideDto:

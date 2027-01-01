@@ -11,18 +11,18 @@ import io.github.iltotore.iron.constraint.any.DescribedAs
 import monocle.syntax.all.*
 
 /** Refined constraint for a non-empty customer first name. */
-type Name = DescribedAs[Not[Empty], "The customer name cannot be empty"]
+type Name = DescribedAs[Not[Empty], "Il nome del cliente non può essere vuoto"]
 
 /** Refined constraint for a non-empty customer surname. */
-type Surname = DescribedAs[Not[Empty], "The customer surname cannot be empty"]
+type Surname = DescribedAs[Not[Empty], "Il cognome del cliente non può essere vuoto"]
 
 /** Refined constraint for an email address. */
-type Email = DescribedAs[Match["^[A-Za-z0-9+_.-]+@[A-Za-z0-9.-]+$"], "The customer email must be a valid email address"]
+type Email = DescribedAs[Match["^[A-Za-z0-9+_.-]+@[A-Za-z0-9.-]+$"], "L'email del cliente deve essere un indirizzo valido"]
 
 /** Refined constraint for an international-style phone number. */
 type PhoneNumber = DescribedAs[
   Match["\\+?[0-9]{8,15}"],
-  "The customer phone number must contain 8 to 15 digits with an optional leading +",
+  "Il telefono del cliente deve avere da 8 a 15 cifre, con un + iniziale facoltativo",
 ]
 
 /**

@@ -27,7 +27,7 @@ object OrderId:
   given CanEqual[OrderId, OrderId] = CanEqual.derived
 
 /** Refined constraint for a non-empty order number. */
-type OrderNumber = DescribedAs[Not[Empty], "The order number cannot be empty"]
+type OrderNumber = DescribedAs[Not[Empty], "Il numero d'ordine non può essere vuoto"]
 
 /**
  * Shared business data carried by all active order states.

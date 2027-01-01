@@ -47,7 +47,7 @@ object Contract:
     Validated.condNec(
       !endDate.isBefore(startDate),
       Contract.FixedTerm(startDate, endDate),
-      "The fixed-term contract end date must be on or after the start date",
+      "La fine del contratto a termine non può precedere l'inizio",
     )
 
   /** Creates a part-time contract after validating the weekly hours budget. */

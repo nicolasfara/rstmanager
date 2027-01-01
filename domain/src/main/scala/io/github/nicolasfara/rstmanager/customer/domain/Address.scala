@@ -11,16 +11,16 @@ import io.github.iltotore.iron.constraint.any.DescribedAs
 import monocle.syntax.all.*
 
 /** Refined constraint for a non-empty street value. */
-type Street = DescribedAs[Not[Empty], "The street cannot be empty"]
+type Street = DescribedAs[Not[Empty], "La via non può essere vuota"]
 
 /** Refined constraint for a non-empty city value. */
-type City = DescribedAs[Not[Empty], "The city cannot be empty"]
+type City = DescribedAs[Not[Empty], "La città non può essere vuota"]
 
 /** Refined constraint for a five-digit postal code. */
-type PostalCode = DescribedAs[Match["[0-9]{5}"], "The postal code must contain exactly 5 digits"]
+type PostalCode = DescribedAs[Match["[0-9]{5}"], "Il CAP deve avere esattamente 5 cifre"]
 
 /** Refined constraint for a non-empty country value. */
-type Country = DescribedAs[Not[Empty], "The country cannot be empty"]
+type Country = DescribedAs[Not[Empty], "Il paese non può essere vuoto"]
 
 /**
  * Postal address attached to a customer record. Every field is optional, so a partially known address can be stored.

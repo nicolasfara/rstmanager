@@ -3,10 +3,11 @@ package io.github.nicolasfara.rstmanager.planning.service
 import java.time.ZonedDateTime
 import java.util.UUID
 
-import io.github.nicolasfara.rstmanager.planning.{ OrderFeasibilityService, PlanningTrigger }
+import io.github.nicolasfara.rstmanager.planning.{ OrderFeasibilityService, PlanningError, PlanningTrigger, UnplannedReason }
 import io.github.nicolasfara.rstmanager.planning.OrderFeasibilityService.{ FeasibilityResult, InducedDelay }
 import io.github.nicolasfara.rstmanager.planning.service.PlanningApiDtos.*
 import io.github.nicolasfara.rstmanager.work.domain.order.OrderId
+import io.github.nicolasfara.rstmanager.work.domain.task.TaskDuration
 
 import cats.data.ValidatedNec
 import org.scalatest.flatspec.AnyFlatSpecLike
@@ -50,7 +51,7 @@ class PlanningApiDtosTest extends AnyFlatSpecLike:
       Some(List(employeeId)),
     )
 
-    val input = validOrFail(request.toDomain(now, UUID.randomUUID().nn))
+    val input = validOrFail(request.toDomain(now, generatedId))
 
     input.orderIds shouldEqual Some(List(orderId))
     input.employeeIds shouldEqual Some(List(employeeId))
@@ -77,4 +78,18 @@ class PlanningApiDtosTest extends AnyFlatSpecLike:
     response.suggestedDeadline shouldEqual Some("2026-06-17T00:00:00.000Z")
     response.inducedDelays.map(delay => (delay.orderId, delay.number, delay.plannedCompletion)) shouldEqual List((orderId, "ORD-1", None))
     OrderFeasibilityService.candidateId.value should not equal orderId
+
+  "The planning messages" should "write durations in hours and minutes" in:
+    def message(minutes: Int): String = UnplannedReasonDto.fromDomain(UnplannedReason.NoFutureCapacity(TaskDuration.applyUnsafe(minutes))).message
+
+    message(95) should include("1 h 35 min")
+    message(120) should include("2 h")
+    message(45) should include("45 min")
+
+  it should "write dates as the business day, DD/MM/YYYY, never in the wire format" in:
+    // 22:30 UTC on 2 August is already 3 August in Europe/Rome.
+    val message = PlanningDomainErrorDto.fromDomain(PlanningError.EmptyDailySchedule(ZonedDateTime.parse("2026-08-02T22:30:00Z"))).message
+
+    message should include("03/08/2026")
+    message should not include ("T22:30")
 end PlanningApiDtosTest

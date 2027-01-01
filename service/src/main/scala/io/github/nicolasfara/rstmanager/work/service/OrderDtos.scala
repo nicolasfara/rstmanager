@@ -80,7 +80,7 @@ object OrderDtos:
               required(completedMinutes, s"$path.completedMinutes").andThen(TaskDuration.validatedNec),
               required(completionDate, s"$path.completionDate").andThen(parseDate(_, s"$path.completionDate")),
             ).mapN { (completed, completedOn) => ScheduledTask.CompletedTask(ScheduledTaskId(id), TaskId(taskId), expected, completed, completedOn) }
-          case other => s"$path.status '$other' is not supported. Use pending, in_progress, or completed.".invalidNec
+          case other => s"$path.status '$other' non è un valore ammesso: usa pending, in_progress oppure completed.".invalidNec
       }
   end ScheduledTaskDto
 
@@ -260,7 +260,7 @@ object OrderDtos:
 
     def toDomain(path: String, id: UUID, catalog: MaterialCatalog): ValidatedNec[String, ScheduledManufacturing] =
       val taskList = tasks.zipWithIndex.traverse { case (task, index) => task.toDomain(s"$path.tasks[$index]") }
-        .andThen(list => NonEmptyList.fromList(list).toValidNec(s"$path.tasks must contain at least one task"))
+        .andThen(list => NonEmptyList.fromList(list).toValidNec(s"$path.tasks: la lavorazione deve avere almeno una task"))
 
       val dependencyGraph = dependencies.foldLeft(ManufacturingDependencies()) { (current, dependency) =>
         current.addTaskDependencies(TaskId(dependency.taskId), dependency.dependsOn.map(TaskId(_)).toSet)
@@ -318,7 +318,7 @@ object OrderDtos:
               required(startedAt, s"$path.startedAt").andThen(parseDate(_, s"$path.startedAt")),
               required(completedAt, s"$path.completedAt").andThen(parseDate(_, s"$path.completedAt")),
             ).mapN { (started, completed) => ScheduledManufacturing.CompletedManufacturing(manufacturingInfo, started, completed) }
-          case other => s"$path.status '$other' is not supported. Use not_started, in_progress, paused, or completed.".invalidNec
+          case other => s"$path.status '$other' non è un valore ammesso: usa not_started, in_progress, paused oppure completed.".invalidNec
       }
     end toDomain
   end ManufacturingDto
@@ -405,7 +405,7 @@ object OrderDtos:
         .traverse { case ((manufacturing, manufacturingId), index) =>
           manufacturing.toDomain(s"manufacturings[$index]", manufacturingId, catalog)
         }
-        .andThen(list => NonEmptyList.fromList(list).toValidNec("manufacturings must contain at least one manufacturing"))
+        .andThen(list => NonEmptyList.fromList(list).toValidNec("manufacturings: l'ordine deve avere almeno una lavorazione"))
 
       (
         parseDate(creationDate, "creationDate"),
@@ -596,7 +596,7 @@ object OrderDtos:
         case "complete" => OrderService.Command.Complete.validNec
         case "deliver" => OrderService.Command.Deliver.validNec
         case "reopen" => OrderService.Command.Reopen.validNec
-        case other => s"action '$other' is not supported. Use suspend, reactivate, complete, deliver, or reopen.".invalidNec
+        case other => s"action '$other' non è un valore ammesso: usa suspend, reactivate, complete, deliver oppure reopen.".invalidNec
 
   object TransitionRequest:
     val example: TransitionRequest = TransitionRequest("suspend", Some("Waiting for material"))
@@ -702,7 +702,7 @@ object OrderDtos:
     normalizeKind(value) match
       case "normal" => OrderPriority.Normal.validNec
       case "urgent" => OrderPriority.Urgent.validNec
-      case other => s"$path '$other' is not supported. Use normal or urgent.".invalidNec
+      case other => s"$path '$other' non è un valore ammesso: usa normal oppure urgent.".invalidNec
 
   private def manufacturingStatusToDomain(value: String): ValidatedNec[String, ManufacturingStatus] =
     normalizeKind(value) match
@@ -710,7 +710,7 @@ object OrderDtos:
       case "in_progress" | "inprogress" => ManufacturingStatus.InProgress.validNec
       case "paused" => ManufacturingStatus.Paused.validNec
       case "completed" => ManufacturingStatus.Completed.validNec
-      case other => s"status '$other' is not supported. Use not_started, in_progress, paused, or completed.".invalidNec
+      case other => s"status '$other' non è un valore ammesso: usa not_started, in_progress, paused oppure completed.".invalidNec
 
   /** Trims free text and collapses blank strings to `None`, so an empty value clears the field. */
   private def normalizeText(value: String): Option[String] = Some(value.trim.nn).filter(_.nonEmpty)

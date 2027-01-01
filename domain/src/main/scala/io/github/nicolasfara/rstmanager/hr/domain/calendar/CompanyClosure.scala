@@ -12,13 +12,13 @@ import io.github.iltotore.iron.constraint.all.*
 import io.github.iltotore.iron.constraint.any.DescribedAs
 
 /** Refined constraint for the mandatory, non-empty reason of a closure (shown in the user interface and on the planning board). */
-type ClosureReason = DescribedAs[Not[Empty], "The closure reason cannot be empty"]
+type ClosureReason = DescribedAs[Not[Empty], "Il motivo della chiusura non può essere vuoto"]
 
 /** Refined constraint for a month of the year, `1` (January) to `12` (December). */
-type Month = DescribedAs[GreaterEqual[1] & LessEqual[12], "The closure month must be between 1 and 12"]
+type Month = DescribedAs[GreaterEqual[1] & LessEqual[12], "Il mese della chiusura deve essere fra 1 e 12"]
 
 /** Refined constraint for a day of the month, `1` to `31`; whether the day exists in its month is checked by [[CompanyClosure.createAnnual]]. */
-type DayOfMonth = DescribedAs[GreaterEqual[1] & LessEqual[31], "The closure day must be between 1 and 31"]
+type DayOfMonth = DescribedAs[GreaterEqual[1] & LessEqual[31], "Il giorno della chiusura deve essere fra 1 e 31"]
 
 /**
  * A span of calendar days on which the whole company is closed, so no employee is available whatever their own budget says.
@@ -71,7 +71,7 @@ object CompanyClosure:
    */
   def createPeriod(id: ClosureId, firstDay: LocalDate, lastDay: LocalDate, reason: String): ValidatedNec[String, CompanyClosure] =
     (
-      Validated.condNec(!lastDay.isBefore(firstDay), (), "The closure end date must be on or after the start date"),
+      Validated.condNec(!lastDay.isBefore(firstDay), (), "La fine della chiusura non può precedere l'inizio"),
       TextInput.trimmed(reason).refineValidatedNec[ClosureReason],
     ).mapN((_, validReason) => Period(id, firstDay, lastDay, validReason))
 
@@ -97,7 +97,7 @@ object CompanyClosure:
       Validated.condNec(
         validDay <= maxDayOfMonth(validMonth),
         Annual(id, validMonth, validDay, validReason),
-        s"Day $dayOfMonth does not exist in month $month",
+        s"Il giorno $dayOfMonth non esiste nel mese $month",
       )
     }
 

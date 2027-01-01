@@ -11,7 +11,7 @@ import io.github.iltotore.iron.constraint.any.DescribedAs
 import monocle.syntax.all.*
 
 /** Refined constraint for a non-empty business name. */
-type BusinessName = DescribedAs[Not[Empty], "The business name cannot be empty"]
+type BusinessName = DescribedAs[Not[Empty], "La ragione sociale non può essere vuota"]
 
 /**
  * Customer master-data record (the state held by [[CustomerAggregate]]): identity, contacts, address, and fiscal classification. Only the contact

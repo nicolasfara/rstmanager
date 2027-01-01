@@ -24,9 +24,9 @@ final class JwtValidator(keyFor: String => IO[Option[RSAPublicKey]], config: Aut
   def authorize(token: String, required: Role): IO[Either[ApiFailure, AuthedUser]] =
     (for
       kid <- EitherT.fromEither[IO](extractKid(token).left.map(Secured.unauthorized))
-      key <- EitherT.fromOptionF(keyFor(kid), Secured.unauthorized("The token is signed with an unknown key."))
+      key <- EitherT.fromOptionF(keyFor(kid), Secured.unauthorized("Il token è firmato con una chiave sconosciuta."))
       claim <- EitherT.fromEither[IO](decodeVerified(token, key))
-      _ <- EitherT.cond[IO](claim.issuer.contains(config.issuer), (), Secured.unauthorized("The token was issued by an unexpected issuer."))
+      _ <- EitherT.cond[IO](claim.issuer.contains(config.issuer), (), Secured.unauthorized("Il token è stato emesso da un emittente non previsto."))
       user <- EitherT.fromEither[IO](parseClaims(claim, config).left.map(Secured.unauthorized))
       _ <- EitherT.cond[IO](user.hasRole(required), (), Secured.forbidden(required))
     yield user).value
@@ -36,7 +36,7 @@ final class JwtValidator(keyFor: String => IO[Option[RSAPublicKey]], config: Aut
       .decode(token, key, Seq(JwtAlgorithm.RS256))
       .toEither
       .left
-      .map(_ => Secured.unauthorized("The token signature or validity period is invalid."))
+      .map(_ => Secured.unauthorized("La firma o il periodo di validità del token non sono validi."))
 end JwtValidator
 
 object JwtValidator:
@@ -45,20 +45,20 @@ object JwtValidator:
     token.split('.') match
       case Array(header, _, _) =>
         for
-          decoded <- decodeBase64Url(header).toRight("The token header is not valid base64url.")
-          json <- io.circe.parser.parse(decoded).left.map(_ => "The token header is not valid JSON.")
-          kid <- json.hcursor.get[String]("kid").left.map(_ => "The token header carries no key id.")
+          decoded <- decodeBase64Url(header).toRight("L'intestazione del token non è in base64url valido.")
+          json <- io.circe.parser.parse(decoded).left.map(_ => "L'intestazione del token non è un JSON valido.")
+          kid <- json.hcursor.get[String]("kid").left.map(_ => "L'intestazione del token non indica la chiave (kid).")
         yield kid
-      case _ => Left("The token is not a well-formed JWT.")
+      case _ => Left("Il token non è un JWT ben formato.")
 
   /** Extracts identity and roles from the verified claim; unknown role strings are ignored. */
   private[auth] def parseClaims(claim: JwtClaim, config: AuthConfig): Either[String, AuthedUser] =
     for
-      content <- io.circe.parser.parse(claim.content).left.map(_ => "The token payload is not valid JSON.")
+      content <- io.circe.parser.parse(claim.content).left.map(_ => "Il contenuto del token non è un JSON valido.")
       cursor = content.hcursor
-      azp <- cursor.get[String]("azp").left.map(_ => "The token carries no azp claim.")
-      _ <- Either.cond(azp == config.clientId, (), "The token was issued to an unexpected client.")
-      subject <- claim.subject.toRight("The token carries no subject.")
+      azp <- cursor.get[String]("azp").left.map(_ => "Il token non contiene il claim azp.")
+      _ <- Either.cond(azp == config.clientId, (), "Il token è stato emesso per un client non previsto.")
+      subject <- claim.subject.toRight("Il token non indica l'utente (sub).")
       roles = cursor.downField("realm_access").get[List[String]]("roles").getOrElse(Nil).flatMap(Role.fromString).toSet
       username = cursor.get[String]("preferred_username").getOrElse(subject)
     yield AuthedUser(subject, username, roles)

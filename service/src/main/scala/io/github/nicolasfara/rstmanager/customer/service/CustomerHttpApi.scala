@@ -137,7 +137,7 @@ object CustomerHttpApi:
     normalized match
       case "individual" => CustomerType.Individual.validNec
       case "company" => CustomerType.Company.validNec
-      case other => s"customerType '$other' is not supported. Use individual or company.".invalidNec
+      case other => s"customerType '$other' non è un valore ammesso: usa individual oppure company.".invalidNec
 
   /** The answer to a rejected command on customer `id`. */
   private[service] def failure(error: CustomerError, id: UUID): ApiFailure = error match

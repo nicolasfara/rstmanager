@@ -1,6 +1,7 @@
 package io.github.nicolasfara.rstmanager.planning.service
 
 import java.time.ZonedDateTime
+import java.time.format.DateTimeFormatter
 import java.util.UUID
 
 import io.github.nicolasfara.rstmanager.planning.*
@@ -12,6 +13,7 @@ import io.github.nicolasfara.rstmanager.service.http.RequestParsing.{
   parseDateTime as parseDate,
   required,
 }
+import io.github.nicolasfara.rstmanager.warehouse.domain.BusinessCalendar
 import io.github.nicolasfara.rstmanager.work.domain.manufacturing.scheduled.ScheduledManufacturingId
 import io.github.nicolasfara.rstmanager.work.domain.order.OrderId
 import io.github.nicolasfara.rstmanager.work.domain.task.scheduled.ScheduledTaskId
@@ -171,7 +173,7 @@ object PlanningApiDtos:
         case "workforce_capacity_changed" | "workforcecapacitychanged" => PlanningTrigger.WorkforceCapacityChanged.validNec
         case "manual_recovery" | "manualrecovery" => PlanningTrigger.ManualRecovery.validNec
         case other =>
-          s"$path.kind '$other' is not supported. Use daily_planning, order_changed, manufacturing_changed, task_changed, workforce_capacity_changed, or manual_recovery.".invalidNec
+          s"$path.kind '$other' non è un valore ammesso: usa daily_planning, order_changed, manufacturing_changed, task_changed, workforce_capacity_changed oppure manual_recovery.".invalidNec
   end PlanningTriggerDto
 
   object PlanningTriggerDto:
@@ -292,7 +294,7 @@ object PlanningApiDtos:
         case UnplannedReason.NoFutureCapacity(requiredDuration) =>
           UnplannedReasonDto(
             "no_future_capacity",
-            s"Nessun giorno di produzione futuro ha ${formatDuration(requiredDuration.value)} ore di lavoro disponibili.",
+            s"Nessun giorno di produzione futuro ha ${formatDuration(requiredDuration.value)} di lavoro disponibili.",
             Some(requiredDuration.value),
             Nil,
             None,
@@ -422,29 +424,29 @@ object PlanningApiDtos:
         case PlanningError.InvalidOrderDelay(orderId, expectedDeliveryDate, promisedDeliveryDate) =>
           PlanningDomainErrorDto(
             "invalid_order_delay",
-            s"Ordine $orderId: il completamento pianificato ${formatDate(promisedDeliveryDate)} non è successivo alla scadenza del lavoro ${formatDate(expectedDeliveryDate)}.",
+            s"Ordine $orderId: il completamento pianificato ${displayDate(promisedDeliveryDate)} non è successivo alla scadenza del lavoro ${displayDate(expectedDeliveryDate)}.",
           )
         case PlanningError.InvalidManufacturingDelay(orderId, manufacturingId, expectedCompletionDate, computedCompletionDate) =>
           PlanningDomainErrorDto(
             "invalid_manufacturing_delay",
-            s"Lavorazione $manufacturingId dell'ordine $orderId: la data calcolata ${formatDate(computedCompletionDate)} non è successiva alla data prevista ${formatDate(expectedCompletionDate)}.",
+            s"Lavorazione $manufacturingId dell'ordine $orderId: la data calcolata ${displayDate(computedCompletionDate)} non è successiva alla data prevista ${displayDate(expectedCompletionDate)}.",
           )
         case PlanningError.EmptyDailySchedule(day) =>
-          PlanningDomainErrorDto("empty_daily_schedule", s"Il piano del giorno ${formatDate(day)} non contiene lavoro.")
+          PlanningDomainErrorDto("empty_daily_schedule", s"Il piano del giorno ${displayDate(day)} non contiene lavoro.")
         case PlanningError.TaskSliceOutsideScheduleDay(scheduleDay, sliceDay) =>
           PlanningDomainErrorDto(
             "task_slice_outside_schedule_day",
-            s"Una parte di task del ${formatDate(sliceDay)} è fuori dal giorno pianificato ${formatDate(scheduleDay)}.",
+            s"Una parte di task del ${displayDate(sliceDay)} è fuori dal giorno pianificato ${displayDate(scheduleDay)}.",
           )
         case PlanningError.ManufacturingDeadlineExceeded(orderId, manufacturingId, expectedDate, computedDate) =>
           PlanningDomainErrorDto(
             "manufacturing_deadline_exceeded",
-            s"Lavorazione $manufacturingId dell'ordine $orderId: termina il ${formatDate(computedDate)}, dopo la data prevista ${formatDate(expectedDate)}.",
+            s"Lavorazione $manufacturingId dell'ordine $orderId: termina il ${displayDate(computedDate)}, dopo la data prevista ${displayDate(expectedDate)}.",
           )
         case PlanningError.TaskCannotBeScheduled(orderId, manufacturingId, taskId, day, blockingConstraint) =>
           PlanningDomainErrorDto(
             "task_cannot_be_scheduled",
-            s"La task $taskId della lavorazione $manufacturingId (ordine $orderId) non si può pianificare il ${formatDate(day)}: $blockingConstraint.",
+            s"La task $taskId della lavorazione $manufacturingId (ordine $orderId) non si può pianificare il ${displayDate(day)}: $blockingConstraint.",
           )
         case PlanningError.PlanningAlreadyInProgress(requestId) =>
           PlanningDomainErrorDto("planning_already_in_progress", s"La pianificazione $requestId è già in corso.")
@@ -454,10 +456,17 @@ object PlanningApiDtos:
           PlanningDomainErrorDto("planning_must_be_concluded", "La pianificazione non si è conclusa.")
   end PlanningDomainErrorDto
 
-  /** Formats a duration given in total minutes as `H:MM` (e.g. 95 -> "1:35"). */
+  /** A duration given in total minutes, as the messages write it: `1 h 35 min`, `2 h`, `45 min`. */
   private def formatDuration(minutes: Int): String =
-    val mm = minutes % 60
-    s"${minutes / 60}:${if mm < 10 then s"0$mm" else mm.toString}"
+    (minutes / 60, minutes % 60) match
+      case (0, mm) => s"$mm min"
+      case (hh, 0) => s"$hh h"
+      case (hh, mm) => s"$hh h $mm min"
+
+  /** A date-time as the messages write it: the business day (`Europe/Rome`) as `DD/MM/YYYY`, never the wire format. */
+  private def displayDate(dateTime: ZonedDateTime): String = BusinessCalendar.day(dateTime).format(displayDateFormat).nn
+
+  private val displayDateFormat = DateTimeFormatter.ofPattern("dd/MM/yyyy").nn
 
   given CirceCodec[HealthResponse] = deriveCodec
   given CirceCodec[PlanningAttemptRequest] = deriveCodec

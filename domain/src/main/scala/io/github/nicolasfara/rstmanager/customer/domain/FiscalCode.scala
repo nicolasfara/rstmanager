@@ -12,14 +12,14 @@ import io.github.iltotore.iron.constraint.any.DescribedAs
  */
 type FiscalCodeRule = DescribedAs[
   Match["[A-Z]{6}[0-9LMNPQRSTUV]{2}[A-Z][0-9LMNPQRSTUV]{2}[A-Z][0-9LMNPQRSTUV]{3}[A-Z]"],
-  "The fiscal code must match the expected Italian format",
+  "Il codice fiscale non ha il formato italiano previsto",
 ]
 
 /** Fiscal code normalized as an uppercase refined string. */
 type FiscalCode = String :| FiscalCodeRule
 
 /** Validation rule for Italian VAT numbers (11 digits; the check digit is verified by the smart constructor). */
-type VatNumberRule = DescribedAs[Match["[0-9]{11}"], "The VAT number must contain exactly 11 digits"]
+type VatNumberRule = DescribedAs[Match["[0-9]{11}"], "La partita IVA deve avere esattamente 11 cifre"]
 
 /** Italian VAT number as a refined string. */
 type VatNumber = String :| VatNumberRule
@@ -27,7 +27,7 @@ type VatNumber = String :| VatNumberRule
 /** Validation rule for the fiscal identifier stored on a customer: fiscal code or VAT number. */
 type TaxCodeRule = DescribedAs[
   Match["[A-Z]{6}[0-9LMNPQRSTUV]{2}[A-Z][0-9LMNPQRSTUV]{2}[A-Z][0-9LMNPQRSTUV]{3}[A-Z]|[0-9]{11}"],
-  "The tax code must be an Italian fiscal code or an 11-digit VAT number",
+  "Serve un codice fiscale italiano o una partita IVA di 11 cifre",
 ]
 
 /** Fiscal identifier of a customer: fiscal code for individuals, VAT number for companies. */
@@ -55,7 +55,7 @@ object VatNumber:
   def createVatNumber(value: String): ValidatedNec[String, VatNumber] =
     value.trim.nn.refineValidatedNec[VatNumberRule].andThen { vat =>
       if hasValidCheckDigit(vat) then Validated.validNec(vat)
-      else Validated.invalidNec("The VAT number check digit is invalid")
+      else Validated.invalidNec("La cifra di controllo della partita IVA non è valida")
     }
 
   private def hasValidCheckDigit(vat: String): Boolean =

@@ -29,13 +29,13 @@ object ManufacturingId:
   given CanEqual[ManufacturingId, ManufacturingId] = CanEqual.derived
 
 /** Refined constraint for a non-empty manufacturing code. */
-type ManufacturingCode = DescribedAs[Not[Empty], "The manufacturing code cannot be empty"]
+type ManufacturingCode = DescribedAs[Not[Empty], "Il codice della lavorazione non può essere vuoto"]
 
 /** Refined constraint for a non-empty manufacturing name. */
-type ManufacturingName = DescribedAs[Not[Empty], "The manufacturing name cannot be empty"]
+type ManufacturingName = DescribedAs[Not[Empty], "Il nome della lavorazione non può essere vuoto"]
 
 /** Refined constraint for a non-empty manufacturing description. */
-type ManufacturingDescription = DescribedAs[Not[Empty], "The manufacturing description, if provided, cannot be empty"]
+type ManufacturingDescription = DescribedAs[Not[Empty], "La descrizione della lavorazione, se indicata, non può essere vuota"]
 
 /**
  * A warehouse material a catalog manufacturing consumes for **one** unit of work: scheduling it ×N inside an order proposes `N × quantity`.
@@ -116,8 +116,8 @@ object Manufacturing:
   private def validateTaskIds(taskIds: List[TaskId]): ValidatedNec[String, NonEmptyList[TaskId]] =
     val duplicateIds = taskIds.groupBy(identity).collect { case (id, ids) if ids.size > 1 => id }.toList
     (
-      NonEmptyList.fromList(taskIds).toValidNec("Empty task collection provided. At least one task is required by the manufacturing"),
-      if duplicateIds.isEmpty then ().validNec else s"Duplicate task ids are not allowed: ${duplicateIds.mkString(", ")}".invalidNec,
+      NonEmptyList.fromList(taskIds).toValidNec("La lavorazione deve avere almeno una task"),
+      if duplicateIds.isEmpty then ().validNec else s"Una task compare più volte nella lavorazione: ${duplicateIds.mkString(", ")}".invalidNec,
     ).mapN((ids, _) => ids)
 
   private def validateDependencies(taskIds: List[TaskId], dependencies: ManufacturingDependencies): ValidatedNec[String, ManufacturingDependencies] =
@@ -125,8 +125,8 @@ object Manufacturing:
     val outside = dependencies.toEdgePairs.flatMap((task, dependsOn) => List(task, dependsOn)).filterNot(allowed.contains).distinct
     (
       if outside.isEmpty then ().validNec
-      else s"Dependencies reference task ids that are not part of this manufacturing: ${outside.mkString(", ")}".invalidNec,
-      if dependencies.hasCycle then "Manufacturing dependencies cannot contain cycles.".invalidNec else ().validNec,
+      else s"Alcune dipendenze indicano task che non fanno parte della lavorazione: ${outside.mkString(", ")}".invalidNec,
+      if dependencies.hasCycle then "Le dipendenze della lavorazione non devono formare un ciclo.".invalidNec else ().validNec,
     ).mapN((_, _) => dependencies)
 
   private def validateDefaultEmployees(
@@ -136,7 +136,7 @@ object Manufacturing:
     val allowed = taskIds.toSet
     val outside = defaultEmployees.keys.filterNot(allowed.contains).toList
     if outside.isEmpty then defaultEmployees.validNec
-    else s"Default employees reference task ids that are not part of this manufacturing: ${outside.mkString(", ")}".invalidNec
+    else s"Alcuni dipendenti predefiniti sono indicati per task che non fanno parte della lavorazione: ${outside.mkString(", ")}".invalidNec
 
   private def validateTaskDurations(
       taskIds: List[TaskId],
@@ -146,7 +146,7 @@ object Manufacturing:
     val outside = taskDurations.keys.filterNot(allowed.contains).toList
     val membership =
       if outside.isEmpty then ().validNec
-      else s"Task duration overrides reference task ids that are not part of this manufacturing: ${outside.mkString(", ")}".invalidNec
+      else s"Alcune durate personalizzate sono indicate per task che non fanno parte della lavorazione: ${outside.mkString(", ")}".invalidNec
     val refined = taskDurations.toList.traverse { case (taskId, minutes) => TaskDuration.validatedNec(minutes).map(taskId -> _) }.map(_.toMap)
     (membership, refined).mapN((_, durationMap) => durationMap)
 
@@ -156,7 +156,7 @@ object Manufacturing:
     val zero = materials.filter(_.quantity.value <= 0L).map(_.materialId.value.toString).distinct.sorted
     (
       if repeated.isEmpty then ().validNec
-      else s"Materials must appear in one line only (with the total quantity per unit): ${repeated.mkString(", ")}".invalidNec,
-      if zero.isEmpty then ().validNec else s"Material quantities must be positive: ${zero.mkString(", ")}".invalidNec,
+      else s"Ogni materiale deve comparire in una sola riga (con la quantità totale per unità): ${repeated.mkString(", ")}".invalidNec,
+      if zero.isEmpty then ().validNec else s"Le quantità dei materiali devono essere maggiori di zero: ${zero.mkString(", ")}".invalidNec,
     ).mapN((_, _) => materials)
 end Manufacturing

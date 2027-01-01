@@ -1,6 +1,6 @@
 package io.github.nicolasfara.rstmanager.planning
 
-import java.time.{ Instant, LocalTime, ZonedDateTime }
+import java.time.{ LocalTime, ZonedDateTime }
 import java.util.UUID
 
 import scala.concurrent.{ Await, Future }

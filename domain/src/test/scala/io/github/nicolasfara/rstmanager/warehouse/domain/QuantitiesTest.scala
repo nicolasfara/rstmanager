@@ -85,7 +85,9 @@ class QuantitiesTest extends AnyFlatSpecLike, ScalaCheckPropertyChecks:
     forAll(genQuantity, genUnitPrice) { (quantity, price) =>
       Valuation.amount(Quantity.zero, price) shouldEqual Amount.zero
       Valuation.amount(quantity, UnitPrice.zero) shouldEqual Amount.zero
-      Quantity.option(quantity.value + 1).foreach(next => Valuation.amount(next, price).value should be >= Valuation.amount(quantity, price).value)
+      Quantity
+        .option(quantity.value + 1)
+        .foreach(next => (Valuation.amount(next, price).value: Long) should be >= (Valuation.amount(quantity, price).value: Long))
     }
 
   "UnitOfMeasure" should "read back every unit from its wire name" in:

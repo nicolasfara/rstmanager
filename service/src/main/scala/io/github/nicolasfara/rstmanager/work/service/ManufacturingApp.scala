@@ -70,7 +70,7 @@ object ManufacturingApp:
     RegistryBackend.ids(store.registry).map(_.toList.map(ManufacturingId(_))).flatMap(ids => getMany(store, ids).map(found => ids.flatMap(found.get)))
 
   def findByTaskId(store: Store, taskId: TaskId): IO[List[Manufacturing]] =
-    list(store).map(_.filter(_.taskIds.exists(_.equals(taskId))))
+    list(store).map(_.filter(_.taskIds.exists(_ == taskId)))
 
   private def dispatch(store: Store, id: ManufacturingId, command: ManufacturingService.Command): IO[Either[ManufacturingError, Unit]] =
     EntityCommands.dispatch(store.service, id.toString, command)

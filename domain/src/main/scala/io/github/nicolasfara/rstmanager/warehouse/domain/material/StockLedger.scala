@@ -251,10 +251,10 @@ final case class StockLedger(
     NonEmptyList(start, later.map(SignedQuantity.saturating))
 
   /** The lowest balance on `day` or any later day. */
-  def minBalanceFrom(day: LocalDate): SignedQuantity = balancesFrom(day).toList.minBy(_.value)
+  def minBalanceFrom(day: LocalDate): SignedQuantity = balancesFrom(day).toList.minBy(balance => balance.value: Long)
 
   /** The highest balance on `day` or any later day. */
-  def maxBalanceFrom(day: LocalDate): SignedQuantity = balancesFrom(day).toList.maxBy(_.value)
+  def maxBalanceFrom(day: LocalDate): SignedQuantity = balancesFrom(day).toList.maxBy(balance => balance.value: Long)
 
   /** The highest unit cost recorded on or before `day` (purchases and incoming adjustments with a cost). */
   def maxCostAt(day: LocalDate): Option[UnitPrice] =

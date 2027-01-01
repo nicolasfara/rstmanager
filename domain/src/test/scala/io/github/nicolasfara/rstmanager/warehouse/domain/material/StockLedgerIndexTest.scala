@@ -30,7 +30,7 @@ class StockLedgerIndexTest extends AnyFlatSpecLike, ScalaCheckPropertyChecks:
   given PropertyCheckConfiguration = PropertyCheckConfiguration(minSuccessful = 200)
 
   private def naiveMaxCostAt(ledger: StockLedger, day: LocalDate): Option[UnitPrice] =
-    ledger.movements.filterNot(_.voided).filterNot(_.on.isAfter(day)).flatMap(_.pricePoint).maxByOption(_.value)
+    ledger.movements.filterNot(_.voided).filterNot(_.on.isAfter(day)).flatMap(_.pricePoint).maxByOption(price => price.value: Long)
 
   private def naiveValueOf(ledger: StockLedger, movement: StockMovement): Option[Amount] =
     if movement.valuedAtRecordedCost then movement.recordedValue

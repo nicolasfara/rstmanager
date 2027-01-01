@@ -7,6 +7,7 @@ import scala.concurrent.ExecutionContext.Implicits.global
 import io.github.nicolasfara.rstmanager.api.Dtos.*
 
 import com.raquo.laminar.api.L.*
+import io.gitbub.nicolasfara.rstmanager.Equality.given
 import io.gitbub.nicolasfara.rstmanager.api.ApiClient
 import io.gitbub.nicolasfara.rstmanager.ui.Components.*
 
@@ -49,7 +50,7 @@ object PlanningSimulator:
 
     /** Removes every occurrence of the template from the selection. */
     def simRemoveAll(id: UUID): Unit =
-      simSelected.update(_.filterNot(_.equals(id)))
+      simSelected.update(_.filterNot(_ == id))
       simResult.set(None)
 
     def runSimulation(): Unit =

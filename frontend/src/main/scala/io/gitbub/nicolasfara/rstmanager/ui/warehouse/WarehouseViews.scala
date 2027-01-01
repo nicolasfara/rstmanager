@@ -9,6 +9,7 @@ import io.github.nicolasfara.rstmanager.api.Dtos.{
   StateRowResponse,
   StockDto,
 }
+import io.github.nicolasfara.rstmanager.api.list.DeliveryNoteList
 
 import io.gitbub.nicolasfara.rstmanager.ui.{ Formats, IsoDay, WarehouseFormats }
 
@@ -22,14 +23,10 @@ object WarehouseViews:
   // ---- Delivery notes (DDT) ----------------------------------------------------------------------
 
   /** True for a delivery note that was cancelled: it no longer loads any stock and cannot be changed. */
-  def isCancelled(note: DeliveryNoteResponse): Boolean = note.status == "cancelled"
+  def isCancelled(note: DeliveryNoteResponse): Boolean = DeliveryNoteList.isCancelled(note)
 
   /** True for a registered delivery note with a line whose stock load the server has not applied yet. */
   def hasPendingLines(note: DeliveryNoteResponse): Boolean = !isCancelled(note) && note.lines.exists(!_.applied)
-
-  /** The total of the delivery notes that are not cancelled (2 decimals). */
-  def deliveryNotesTotal(notes: List[DeliveryNoteResponse]): String =
-    WarehouseFormats.cents(notes.filterNot(isCancelled).flatMap(note => WarehouseFormats.decimalOf(note.total)).sum)
 
   // ---- Report periods ----------------------------------------------------------------------------
 

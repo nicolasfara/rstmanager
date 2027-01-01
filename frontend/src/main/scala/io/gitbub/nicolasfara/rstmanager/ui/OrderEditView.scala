@@ -236,10 +236,7 @@ object OrderEditView:
     )
 
     // Asked for this order alone: the list behind this page holds one page of the orders, so an order it lacks is not a deleted one.
-    val missing: Signal[Boolean] = loadable(AppBus.ordersTicks)(() => ApiClient.getOrder(orderId)).map {
-      case Some(Left(error)) => error.code == "not-found"
-      case _ => false
-    }
+    val missing: Signal[Boolean] = loadable(AppBus.ordersTicks)(() => ApiClient.getOrder(orderId)).notFound
     val goneReason =
       s"L'ordine «$number» non esiste più: potrebbe essere stato eliminato da un altro utente. Le modifiche non possono essere salvate."
 

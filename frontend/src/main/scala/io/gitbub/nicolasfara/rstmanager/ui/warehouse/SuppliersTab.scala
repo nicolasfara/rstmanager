@@ -3,20 +3,26 @@ package io.gitbub.nicolasfara.rstmanager.ui.warehouse
 import scala.concurrent.ExecutionContext.Implicits.global
 
 import io.github.nicolasfara.rstmanager.api.Dtos.*
-import io.github.nicolasfara.rstmanager.api.list.ListSearch
-import io.github.nicolasfara.rstmanager.api.list.Sorting.Column
+import io.github.nicolasfara.rstmanager.api.list.Page
+import io.github.nicolasfara.rstmanager.api.list.SupplierList.Columns
 
 import com.raquo.laminar.api.L.*
 import io.gitbub.nicolasfara.rstmanager.api.ApiClient
 import io.gitbub.nicolasfara.rstmanager.auth.Role
-import io.gitbub.nicolasfara.rstmanager.ui.{ AppBus, DraftGuard, Notifications, Pagination, Paging, SubView, TableSort }
+import io.gitbub.nicolasfara.rstmanager.ui.{ AppBus, Notifications, Pagination, Paging, SubView, TableSort }
 import io.gitbub.nicolasfara.rstmanager.ui.Components.*
 
 /**
- * Supplier registry of the warehouse: the suppliers the material MPNs are bought from, searched and paginated on screen. "+ Nuovo fornitore" and
- * "Modifica" (Admin) open the [[SupplierFormView]] page in place of the list (kept mounted, so search, page and sort survive); "Elimina" asks first.
+ * Supplier registry of the warehouse: the suppliers the material MPNs are bought from, searched, sorted and paged by the server. "+ Nuovo fornitore"
+ * and "Modifica" (Admin) open the [[SupplierFormView]] page in place of the list (kept mounted, so search, page and sort survive); "Elimina" asks
+ * first.
  */
 object SuppliersTab:
+
+  /** A loaded page of the suppliers, and whether a search was asked for (an empty page then does not mean "no suppliers yet"). */
+  private final case class ShownSuppliers(page: Page[SupplierResponse], filtered: Boolean) derives CanEqual
+
+  private val noSuppliers: Paging.PageSlice[SupplierResponse] = Paging.slice(Nil, 0, Paging.defaultPageSize)
 
   def apply(): HtmlElement =
     val view = SubView[SupplierFormView.Target]()
@@ -44,22 +50,21 @@ object SuppliersTab:
         onConfirm = () => pendingDelete.now().foreach { s => delete(s); pendingDelete.set(None) },
       )
 
-    val data = loadable(AppBus.warehouseTicks)(() => ApiClient.listSuppliers())
     val query = Var("")
     val pager = Pagination(Paging.defaultPageSize)
-    val sort = TableSort[SupplierResponse](pager)(
-      "supplier" -> Column.text(_.name),
-      "contacts" -> Column.optionalText(s => s.email.orElse(s.phone)),
-      "address" -> Column.optionalText(_.address),
-    )
+    val sort = TableSort.remote(pager)
+    val data: Signal[Option[ApiClient.Result[ShownSuppliers]]] =
+      pagedLoadable(AppBus.warehouseTicks, pager.query(query.signal, sort.current.signal)) { asked =>
+        ApiClient.pageOfSuppliers(asked).map(_.map(ShownSuppliers(_, asked.search.trim.nn.nonEmpty)))
+      }
 
     // The layout on screen: the table from `md` up, the cards below; only that one is built.
     val desktop = isDesktopSignal
 
-    /** True once a successful reload of the registry no longer lists the supplier being edited (never for a new one). */
+    /** True once the supplier being edited was deleted (never for a new one). Asked by id: the list holds one page of the registry. */
     def goneMeanwhile(target: SupplierFormView.Target): Signal[Boolean] = target match
       case SupplierFormView.Target.New => Signal.fromValue(false)
-      case SupplierFormView.Target.Edit(supplier) => data.map(DraftGuard.missingFrom(_, Some(supplier.id), _.id).contains(true)).distinct
+      case SupplierFormView.Target.Edit(supplier) => loadable(AppBus.warehouseTicks)(() => ApiClient.getSupplier(supplier.id)).notFound
 
     // ---- List: cards below md, table from md ---------------------------------------------------
 
@@ -113,6 +118,31 @@ object SuppliersTab:
         roleGated(Role.Admin)(div(cls := cardActionsCls, actionButtons(s))),
       )
 
+    def suppliersTable(suppliers: List[SupplierResponse]): HtmlElement =
+      div(
+        // Mobile: stacked cards. Desktop (md+): the table.
+        child <-- desktop.map { onDesktop =>
+          if !onDesktop then div(cls := "divide-y divide-slate-100 md:hidden", suppliers.map(renderCard))
+          else
+            div(
+              cls := "hidden overflow-x-auto md:block",
+              table(
+                cls := "w-full text-sm",
+                thead(
+                  cls := "border-b border-slate-200 bg-slate-50 text-left text-xs uppercase tracking-wide text-slate-500",
+                  tr(
+                    sort.header(Columns.supplier, "Fornitore", "px-4 py-2"),
+                    sort.header(Columns.contacts, "Contatti", "px-4 py-2"),
+                    sort.header(Columns.address, "Indirizzo", "px-4 py-2"),
+                    th(cls := "px-4 py-2", span(cls := "sr-only", "Azioni")),
+                  ),
+                ),
+                tbody(suppliers.map(renderRow)),
+              ),
+            )
+        },
+      )
+
     div(
       div(
         cls := "space-y-4",
@@ -134,37 +164,18 @@ object SuppliersTab:
           div(
             cls := "space-y-2 border-b border-slate-100 p-3",
             searchBox(query, "Cerca per nome, P. IVA, contatti…", pager),
-            div(cls := "md:hidden", sort.picker(List("supplier" -> "Fornitore", "contacts" -> "Contatti", "address" -> "Indirizzo"))),
+            div(
+              cls := "md:hidden",
+              sort.picker(List(Columns.supplier -> "Fornitore", Columns.contacts -> "Contatti", Columns.address -> "Indirizzo")),
+            ),
           ),
-          renderResult(data) { all =>
-            if all.isEmpty then div(cls := "p-4", emptyState("Nessun fornitore registrato."))
-            else
-              searchedPages(sort.sorted(all), query.signal, ListSearch.supplier, pager, "Nessun fornitore corrisponde alla ricerca.") { suppliers =>
-                div(
-                  // Mobile: stacked cards. Desktop (md+): the table.
-                  child <-- desktop.map { onDesktop =>
-                    if !onDesktop then div(cls := "divide-y divide-slate-100 md:hidden", suppliers.map(renderCard))
-                    else
-                      div(
-                        cls := "hidden overflow-x-auto md:block",
-                        table(
-                          cls := "w-full text-sm",
-                          thead(
-                            cls := "border-b border-slate-200 bg-slate-50 text-left text-xs uppercase tracking-wide text-slate-500",
-                            tr(
-                              sort.header("supplier", "Fornitore", "px-4 py-2"),
-                              sort.header("contacts", "Contatti", "px-4 py-2"),
-                              sort.header("address", "Indirizzo", "px-4 py-2"),
-                              th(cls := "px-4 py-2", span(cls := "sr-only", "Azioni")),
-                            ),
-                          ),
-                          tbody(suppliers.map(renderRow)),
-                        ),
-                      )
-                  },
-                )
-              }
+          renderResult(data) { shown =>
+            if shown.page.items.nonEmpty then suppliersTable(shown.page.items)
+            else if shown.filtered then div(cls := "p-4", emptyState("Nessun fornitore corrisponde alla ricerca."))
+            else div(cls := "p-4", emptyState("Nessun fornitore registrato."))
           },
+          // Outside the rows, which are rebuilt on every load: the arrow just used keeps the keyboard focus.
+          pager.controls(data.loadedOr(noSuppliers)(shown => Paging.of(shown.page))),
         ),
       ),
       view.page(target => SupplierFormView(target, () => view.close(), goneMeanwhile(target))),

@@ -1,5 +1,7 @@
 package io.gitbub.nicolasfara.rstmanager.ui
 
+import io.github.nicolasfara.rstmanager.api.list.MaterialList
+
 import org.scalatest.funsuite.AnyFunSuite
 import org.scalatest.matchers.should.Matchers
 
@@ -134,4 +136,8 @@ final class WarehouseFormatsSpec extends AnyFunSuite with Matchers:
     for text <- List("18,5", "1.234,56", "0,1", "42", "1.234.567,8") do
       val canonical = parseDecimal(text, 4)
       canonical.flatMap(c => parseDecimal(decimalInputText(c, 2, 4), 4)) shouldBe canonical
+
+  test("the server sorts the units in the order of the labels shown"):
+    MaterialList.units should contain theSameElementsAs MeasureUnit.values.toList.map(_.wireName)
+    MaterialList.units.map(unitShortLabel) shouldBe MaterialList.units.map(unitShortLabel).sorted
 end WarehouseFormatsSpec

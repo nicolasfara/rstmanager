@@ -3,13 +3,13 @@ package io.gitbub.nicolasfara.rstmanager.ui.warehouse
 import scala.concurrent.ExecutionContext.Implicits.global
 
 import io.github.nicolasfara.rstmanager.api.Dtos.*
-import io.github.nicolasfara.rstmanager.api.list.ListSearch
-import io.github.nicolasfara.rstmanager.api.list.Sorting.Column
+import io.github.nicolasfara.rstmanager.api.list.MaterialList.Columns
+import io.github.nicolasfara.rstmanager.api.list.Page
 
 import com.raquo.laminar.api.L.*
 import io.gitbub.nicolasfara.rstmanager.api.ApiClient
 import io.gitbub.nicolasfara.rstmanager.auth.Role
-import io.gitbub.nicolasfara.rstmanager.ui.{ AppBus, BusinessDay, Notifications, Pagination, Paging, SubView, TableSort, WarehouseFormats }
+import io.gitbub.nicolasfara.rstmanager.ui.{ AppBus, BusinessDay, MaterialsEditor, Notifications, Pagination, Paging, SubView, TableSort }
 import io.gitbub.nicolasfara.rstmanager.ui.Components.*
 
 /** What the materials tab shows in place of its list. */
@@ -34,15 +34,20 @@ end MaterialTarget
  * Material registry of the warehouse: internal code, unit of measure, customer price, and the MPNs it is bought as (each tied to a supplier). The
  * material suppliers are derived from the MPNs. Removing a material archives it, so it stays available to the history.
  *
- * The list (full width) shows today's stock and value of each material — stacked cards below `lg`, a compact table from `lg` (see [[MaterialCards]])
- * — with at most three actions per material: "Movimento" (Operator) and "Movimenti" (Viewer) open the material sheet ([[MaterialSheetView]]: the
- * movement form over the movements list) focused on the form or on the list, and "Modifica" (Admin) opens [[MaterialFormView]], where the material is
- * also archived. "+ Nuovo materiale", "Carica da Excel" (Admin, [[MaterialImportView]]), "Scarica per aggiornare" (the update workbook), and
- * "Aggiorna da Excel" (Admin, [[MaterialBulkUpdateView]]) sit in the list toolbar. Each one is a page shown in place of the list ([[SubView]]): the
- * list stays mounted, so search, page, sort, and filters survive, and going back restores the scroll and the focus. The outcome of the last upload
- * (import or update) stays above the list until dismissed.
+ * The list (full width), searched, sorted and paged by the server, shows today's stock and value of each material — stacked cards below `lg`, a
+ * compact table from `lg` (see [[MaterialCards]]) — with at most three actions per material: "Movimento" (Operator) and "Movimenti" (Viewer) open the
+ * material sheet ([[MaterialSheetView]]: the movement form over the movements list) focused on the form or on the list, and "Modifica" (Admin) opens
+ * [[MaterialFormView]], where the material is also archived. "+ Nuovo materiale", "Carica da Excel" (Admin, [[MaterialImportView]]), "Scarica per
+ * aggiornare" (the update workbook), and "Aggiorna da Excel" (Admin, [[MaterialBulkUpdateView]]) sit in the list toolbar. Each one is a page shown in
+ * place of the list ([[SubView]]): the list stays mounted, so search, page, sort, and filters survive, and going back restores the scroll and the
+ * focus. The outcome of the last upload (import or update) stays above the list until dismissed.
  */
 object MaterialsTab:
+
+  /** A loaded page of the materials, and whether a search was asked for (an empty page then does not mean "no materials yet"). */
+  private final case class ShownMaterials(page: Page[MaterialResponse], filtered: Boolean) derives CanEqual
+
+  private val noMaterials: Paging.PageSlice[MaterialResponse] = Paging.slice(Nil, 0, Paging.defaultPageSize)
 
   def apply(): HtmlElement =
     val showArchived = Var(false)
@@ -52,22 +57,18 @@ object MaterialsTab:
     val downloadError = Var(Option.empty[ApiError])
     val view = SubView[MaterialTarget]()
 
-    val materials = loadable(AppBus.warehouseTicks.combineWith(showArchived.signal))(() => ApiClient.listMaterials(showArchived.now()))
     // The layout on screen: the compact table from `lg` up, the cards below; only that one is built.
     val wide = mediaMatches("(min-width: 1024px)")
+    // Whole lists for the form pages (supplier selector, type suggestions): loaded only while one of them is open.
+    val allMaterials = MaterialsEditor.activeMaterials()
     val suppliers = loadable(AppBus.warehouseTicks)(() => ApiClient.listSuppliers())
     val query = Var("")
     val pager = Pagination(Paging.defaultPageSize)
-    val sort = TableSort[MaterialResponse](pager)(
-      "code" -> Column.text(_.internalCode),
-      "description" -> Column.text(_.description),
-      "type" -> Column.optionalText(_.materialType),
-      "unit" -> Column.text(m => WarehouseFormats.unitShortLabel(m.unit)),
-      "stock" -> Column.decimal(_.stock.quantity),
-      "value" -> Column.optionalDecimal(_.stock.value),
-      "price" -> Column.decimal(_.customerPrice),
-      "suppliers" -> Column.optionalText(_.suppliers.headOption.map(_.name)),
-    )
+    val sort = TableSort.remote(pager)
+    val materials: Signal[Option[ApiClient.Result[ShownMaterials]]] =
+      pagedLoadable(AppBus.warehouseTicks, pager.query(query.signal, sort.current.signal).combineWith(showArchived.signal)) { (asked, archived) =>
+        ApiClient.pageOfMaterials(asked, archived).map(_.map(ShownMaterials(_, asked.search.trim.nn.nonEmpty)))
+      }
 
     def imported(summary: MaterialImportResponse): Unit =
       lastImport.set(Some(summary))
@@ -95,10 +96,10 @@ object MaterialsTab:
       view.open(target)
 
     def renderPage(target: MaterialTarget): HtmlElement = target match
-      case MaterialTarget.New => MaterialFormView(None, materials, suppliers, () => view.close())
-      case MaterialTarget.Edit(material) => MaterialFormView(Some(material), materials, suppliers, () => view.close())
+      case MaterialTarget.New => MaterialFormView(None, allMaterials, suppliers, () => view.close())
+      case MaterialTarget.Edit(material) => MaterialFormView(Some(material), allMaterials, suppliers, () => view.close())
       case MaterialTarget.Sheet(material, focus) =>
-        MaterialSheetView(material, focus, materials, latest => view.replace(MaterialTarget.Edit(latest)), () => view.close())
+        MaterialSheetView(material, focus, latest => view.replace(MaterialTarget.Edit(latest)), () => view.close())
       case MaterialTarget.Import => MaterialImportView(() => view.close(), imported)
       case MaterialTarget.BulkUpdate => MaterialBulkUpdateView(() => view.close(), bulkUpdated)
 
@@ -199,6 +200,38 @@ object MaterialsTab:
         )
       })
 
+    def materialsTable(list: List[MaterialResponse]): HtmlElement =
+      div(
+        // Below lg: stacked cards. From lg: the compact table.
+        child <-- wide.map { onWide =>
+          if !onWide then div(cls := "divide-y divide-slate-100 lg:hidden", list.map(renderCard))
+          else
+            div(
+              cls := "hidden overflow-x-auto lg:block",
+              table(
+                cls := "w-full text-sm",
+                thead(
+                  cls := "border-b border-slate-200 bg-slate-50 text-left text-xs uppercase tracking-wide text-slate-500",
+                  tr(
+                    sort.header(
+                      "px-3 py-2",
+                      Columns.code -> "Codice",
+                      Columns.description -> "Descrizione",
+                      Columns.materialType -> "Tipo",
+                      Columns.unit -> "UdM",
+                    ),
+                    sort.header(Columns.stock, "Giacenza", "px-3 py-2 text-right"),
+                    sort.header("px-3 py-2 text-right", Columns.value -> "Valore", Columns.price -> "Prezzo"),
+                    sort.header(Columns.suppliers, "Fornitori", "px-3 py-2"),
+                    th(cls := "px-3 py-2", span(cls := "sr-only", "Azioni")),
+                  ),
+                ),
+                tbody(list.map(renderRow)),
+              ),
+            )
+        },
+      )
+
     def tableCard: HtmlElement =
       card(
         cls := "overflow-hidden",
@@ -253,14 +286,14 @@ object MaterialsTab:
             cls := "lg:hidden",
             sort.picker(
               List(
-                "code" -> "Codice",
-                "description" -> "Descrizione",
-                "type" -> "Tipologia",
-                "unit" -> "UdM",
-                "stock" -> "Giacenza",
-                "value" -> "Valore",
-                "price" -> "Prezzo cliente",
-                "suppliers" -> "Fornitori",
+                Columns.code -> "Codice",
+                Columns.description -> "Descrizione",
+                Columns.materialType -> "Tipologia",
+                Columns.unit -> "UdM",
+                Columns.stock -> "Giacenza",
+                Columns.value -> "Valore",
+                Columns.price -> "Prezzo cliente",
+                Columns.suppliers -> "Fornitori",
               ),
             ),
           ),
@@ -270,36 +303,13 @@ object MaterialsTab:
         ),
         importBanner,
         bulkUpdateBanner,
-        renderResult(materials) { all =>
-          if all.isEmpty then div(cls := "p-4", emptyState("Nessun materiale in magazzino."))
-          else
-            searchedPages(sort.sorted(all), query.signal, ListSearch.material, pager, "Nessun materiale corrisponde alla ricerca.") { list =>
-              div(
-                // Below lg: stacked cards. From lg: the compact table.
-                child <-- wide.map { onWide =>
-                  if !onWide then div(cls := "divide-y divide-slate-100 lg:hidden", list.map(renderCard))
-                  else
-                    div(
-                      cls := "hidden overflow-x-auto lg:block",
-                      table(
-                        cls := "w-full text-sm",
-                        thead(
-                          cls := "border-b border-slate-200 bg-slate-50 text-left text-xs uppercase tracking-wide text-slate-500",
-                          tr(
-                            sort.header("px-3 py-2", "code" -> "Codice", "description" -> "Descrizione", "type" -> "Tipo", "unit" -> "UdM"),
-                            sort.header("stock", "Giacenza", "px-3 py-2 text-right"),
-                            sort.header("px-3 py-2 text-right", "value" -> "Valore", "price" -> "Prezzo"),
-                            sort.header("suppliers", "Fornitori", "px-3 py-2"),
-                            th(cls := "px-3 py-2", span(cls := "sr-only", "Azioni")),
-                          ),
-                        ),
-                        tbody(list.map(renderRow)),
-                      ),
-                    )
-                },
-              )
-            }
+        renderResult(materials) { shown =>
+          if shown.page.items.nonEmpty then materialsTable(shown.page.items)
+          else if shown.filtered then div(cls := "p-4", emptyState("Nessun materiale corrisponde alla ricerca."))
+          else div(cls := "p-4", emptyState("Nessun materiale in magazzino."))
         },
+        // Outside the rows, which are rebuilt on every load: the arrow just used keeps the keyboard focus.
+        pager.controls(materials.loadedOr(noMaterials)(shown => Paging.of(shown.page))),
       )
 
     div(

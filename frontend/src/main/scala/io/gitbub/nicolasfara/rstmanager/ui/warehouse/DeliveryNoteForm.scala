@@ -386,11 +386,4 @@ object DeliveryNoteForm:
   def supplierName(supplierId: String, options: List[(String, String)]): Option[String] =
     val wanted = supplierId.trim.nn
     options.collectFirst { case (id, name) if id == wanted => name }
-
-  /**
-   * True when the reloaded `notes` list the note with id `noteId` as cancelled (e.g. by an Admin while it was being edited): its changes can no
-   * longer be saved. A note that is simply not listed (outside the period filter) does not count.
-   */
-  def cancelledIn(noteId: UUID, notes: List[DeliveryNoteResponse]): Boolean =
-    notes.exists(note => note.id == noteId && WarehouseViews.isCancelled(note))
 end DeliveryNoteForm

@@ -9,7 +9,6 @@ import io.github.nicolasfara.rstmanager.api.Dtos.*
 import io.github.nicolasfara.rstmanager.api.list.Sorting.{ Column, Direction, SortBy }
 
 import com.raquo.laminar.api.L.*
-import io.gitbub.nicolasfara.rstmanager.Equality.given
 import io.gitbub.nicolasfara.rstmanager.api.ApiClient
 import io.gitbub.nicolasfara.rstmanager.auth.Role
 import io.gitbub.nicolasfara.rstmanager.ui.{
@@ -47,8 +46,8 @@ enum SheetFocus derives CanEqual:
  * same kind with the focus on its first field, and the new movement marked on the first page of the list (newest first). Several movements on the
  * same material are therefore quick; another material is one "← Torna ai materiali" away.
  *
- * The header follows the material in the tab's `materials` list, so the stock stays current; when a successful reload no longer lists it (archived or
- * removed by someone else), a note says so and recording is blocked.
+ * The header follows the material, read again by id on [[AppBus.warehouseTicks]], so the stock stays current; once it is archived or removed by
+ * someone else, a note says so and recording is blocked.
  */
 object MaterialSheetView:
 
@@ -63,20 +62,19 @@ object MaterialSheetView:
   private val submitErrorId = "movement-submit-error"
 
   /**
-   * The sheet of `material` (the snapshot the user clicked), focused on `focus`. `materials` is the tab's materials list, followed for the header;
-   * `onEdit` opens the edit page of the material (Admin) and `onExit` goes back to the list, both after the draft guard.
+   * The sheet of `material` (the snapshot the user clicked), focused on `focus`. `onEdit` opens the edit page of the material (Admin) and `onExit`
+   * goes back to the list, both after the draft guard.
    */
   def apply(
       material: MaterialResponse,
       focus: SheetFocus,
-      materials: Signal[Option[ApiClient.Result[List[MaterialResponse]]]],
       onEdit: MaterialResponse => Unit,
       onExit: () => Unit,
   ): HtmlElement =
     val today = BusinessDay.today()
-    // The latest known state of the material: the tab's list, or the answer to a movement just recorded.
+    // The latest known state of the material: the last reload, or the answer to a movement just recorded.
     val latest = Var(material)
-    // True once a successful reload of the list no longer has the material.
+    // True once a reload finds the material archived or missing.
     val gone = Var(false)
     // The movement recorded last on this page, marked in the list below.
     val recorded = Var(Option.empty[UUID])
@@ -88,6 +86,7 @@ object MaterialSheetView:
       () => if gone.now() then None else MovementForm.unsaved(draft.now(), formMaterial.now(), today),
       _ => DraftGuard.discardTitle(None, "il movimento non registrato"),
     )
+    val reloaded = loadable(AppBus.warehouseTicks)(() => ApiClient.getMaterial(material.id))
     val leave: () => Unit = () => guard.discardThen(onExit)
     val canRecord = !material.archived
 
@@ -142,16 +141,14 @@ object MaterialSheetView:
       ),
     )(
       guard.bind,
-      materials --> {
-        case Some(Right(list)) =>
-          list.find(_.id == material.id) match
-            case Some(found) =>
-              latest.set(found)
-              // Listed but archived meanwhile (the list shows the archived materials too): an active one can no longer be moved.
-              gone.set(!material.archived && found.archived)
-            case None => gone.set(true)
+      reloaded --> {
+        case Some(Right(found)) =>
+          latest.set(found)
+          // Archived meanwhile: a material opened as active can no longer be moved.
+          gone.set(!material.archived && found.archived)
         case _ => ()
       },
+      reloaded.notFound --> (isMissing => if isMissing then gone.set(true)),
       formColumn("max-w-6xl")(
         Option.when(canRecord)(
           roleGated(Role.Operator)(movementSection(material, today, draft, formMaterial, latest, gone.signal, recorded, guard)),

@@ -1,6 +1,6 @@
 package io.gitbub.nicolasfara.rstmanager.ui.warehouse
 
-import io.gitbub.nicolasfara.rstmanager.api.Dtos.{ ApiError, MaterialBulkUpdateResponse }
+import io.github.nicolasfara.rstmanager.api.Dtos.{ ApiError, MaterialBulkUpdateResponse }
 
 /**
  * Pure (DOM-free) state of the "Aggiorna materiali da Excel" page: the chosen update workbook, the outcome of its check (a dry run of the update),

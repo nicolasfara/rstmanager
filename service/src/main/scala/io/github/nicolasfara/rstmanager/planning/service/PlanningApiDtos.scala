@@ -4,6 +4,7 @@ import java.time.ZonedDateTime
 import java.time.format.DateTimeFormatter
 import java.util.UUID
 
+import io.github.nicolasfara.rstmanager.api.PlanningDtos
 import io.github.nicolasfara.rstmanager.planning.*
 import io.github.nicolasfara.rstmanager.planning.events.PlanningEvent
 import io.github.nicolasfara.rstmanager.service.http.ApiError
@@ -27,36 +28,56 @@ import sttp.tapir.Schema
 
 /** JSON-facing DTOs and conversions for the planning REST API. */
 object PlanningApiDtos:
-  final case class HealthResponse(status: String, service: String, docsUrl: String)
+  export io.github.nicolasfara.rstmanager.api.Dtos.HealthResponse
+  export io.github.nicolasfara.rstmanager.api.PlanningDtos.{
+    CandidateEmployeeDto,
+    DailyScheduleDto,
+    DelayedManufacturingDto,
+    DelayedOrderDto,
+    InProgressPlanningDto,
+    InducedDelayDto,
+    LateManufacturingDto,
+    OrderFeasibilityResponse,
+    OrderSimulationRequest,
+    OrderSimulationResponse,
+    PlanningAttemptRequest,
+    PlanningAttemptResponse,
+    PlanningDomainErrorDto,
+    PlanningRequestDto,
+    PlanningResultDto,
+    PlanningStateDto,
+    PlanningTriggerDto,
+    PlanningWarningDto,
+    ScheduledTaskSliceDto,
+    UnplannedOrderDto,
+    UnplannedReasonDto,
+    UnplannedTaskDto,
+  }
 
-  final case class PlanningAttemptRequest(
-      id: Option[UUID],
-      startOn: String,
-      trigger: PlanningTriggerDto,
-      requestedOn: Option[String],
-      orderIds: Option[List[UUID]],
-      employeeIds: Option[List[UUID]],
-  ):
-    def toDomain(now: ZonedDateTime, generatedRequestId: UUID): ValidatedNec[String, PlanningAttemptInput] =
-      (
-        id.getOrElse(generatedRequestId).validNec,
-        parseDate(startOn, "startOn"),
-        trigger.toDomain("trigger"),
-        requestedOn.traverse(parseDate(_, "requestedOn")).map(_.getOrElse(now)),
-      ).mapN { (requestId, startDate, trigger, requestedDate) =>
-        PlanningAttemptInput(requestId, startDate, trigger, requestedDate, orderIds, employeeIds)
-      }
+  given planningAttemptRequestOps: AnyRef with
+    extension (dto: PlanningAttemptRequest)
+      def toDomain(now: ZonedDateTime, generatedRequestId: UUID): ValidatedNec[String, PlanningAttemptInput] =
+        import dto.*
+        (
+          id.getOrElse(generatedRequestId).validNec,
+          parseDate(startOn, "startOn"),
+          trigger.toDomain("trigger"),
+          requestedOn.traverse(parseDate(_, "requestedOn")).map(_.getOrElse(now)),
+        ).mapN { (requestId, startDate, trigger, requestedDate) =>
+          PlanningAttemptInput(requestId, startDate, trigger, requestedDate, orderIds, employeeIds)
+        }
 
-  object PlanningAttemptRequest:
-    val example: PlanningAttemptRequest =
-      PlanningAttemptRequest(
-        None,
-        "2026-06-15T00:00:00.000Z",
-        PlanningTriggerDto("daily_planning", None, None, None),
-        Some("2026-06-14T09:30:00.000Z"),
-        None,
-        None,
-      )
+  given planningAttemptRequestCompanionOps: AnyRef with
+    extension (companion: PlanningDtos.PlanningAttemptRequest.type)
+      def example: PlanningAttemptRequest =
+        PlanningAttemptRequest(
+          None,
+          "2026-06-15T00:00:00.000Z",
+          PlanningTriggerDto("daily_planning", None, None, None),
+          Some("2026-06-14T09:30:00.000Z"),
+          None,
+          None,
+        )
 
   /** A validated planning request draft together with optional entity selections the route must load before dispatching the command. */
   final case class PlanningAttemptInput(
@@ -70,391 +91,307 @@ object PlanningApiDtos:
     def toPlanningRequest(openOrderIds: List[OrderId]): PlanningRequest =
       PlanningRequest(PlanningRequestId(id), startOn, trigger, requestedOn, openOrderIds)
 
-  final case class PlanningAttemptResponse(commandId: String, planning: PlanningStateDto)
+  given planningStateDtoCompanionOps: AnyRef with
+    extension (companion: PlanningDtos.PlanningStateDto.type)
+      def fromAggregateState(aggregate: AggregateState[Planning, PlanningEvent, PlanningError]): Either[ApiError, PlanningStateDto] =
+        aggregate match
+          case AggregateState.Valid(state, version) => fromDomain(state, version).asRight
+          case AggregateState.Conflicted(_, _, errors) =>
+            ApiError(
+              "planning-state-conflicted",
+              "Lo stato della pianificazione non si può ricostruire dallo storico degli eventi.",
+              errors.toChain.toList.map(PlanningDomainErrorDto.fromDomain(_).message),
+            ).asLeft
 
-  final case class PlanningStateDto(
-      status: String,
-      version: Long,
-      request: Option[PlanningRequestDto],
-      result: Option[PlanningResultDto],
-      inProgress: Option[InProgressPlanningDto],
-      errors: List[PlanningDomainErrorDto],
-      completedOn: Option[String],
-      rejectedOn: Option[String],
-  )
-
-  object PlanningStateDto:
-    def fromAggregateState(aggregate: AggregateState[Planning, PlanningEvent, PlanningError]): Either[ApiError, PlanningStateDto] =
-      aggregate match
-        case AggregateState.Valid(state, version) => fromDomain(state, version).asRight
-        case AggregateState.Conflicted(_, _, errors) =>
-          ApiError(
-            "planning-state-conflicted",
-            "Lo stato della pianificazione non si può ricostruire dallo storico degli eventi.",
-            errors.toChain.toList.map(PlanningDomainErrorDto.fromDomain(_).message),
-          ).asLeft
-
-    private def fromDomain(state: Planning, version: Long): PlanningStateDto =
-      state match
-        case Planning.NewPlanning =>
-          PlanningStateDto("new", version, None, None, None, Nil, None, None)
-        case Planning.InProgressPlanning(request, slices, delayedOrders, delayedManufacturings, unplannedOrders, warnings) =>
-          PlanningStateDto(
-            "in_progress",
-            version,
-            Some(PlanningRequestDto.fromDomain(request)),
-            None,
-            Some(
-              InProgressPlanningDto(
-                slices.toList.map(ScheduledTaskSliceDto.fromDomain),
-                delayedOrders.toList.map(DelayedOrderDto.fromDomain),
-                delayedManufacturings.toList.map(DelayedManufacturingDto.fromDomain),
-                unplannedOrders.toList.map(UnplannedOrderDto.fromDomain),
-                warnings.toList.map(PlanningWarningDto.fromDomain),
+      private def fromDomain(state: Planning, version: Long): PlanningStateDto =
+        state match
+          case Planning.NewPlanning =>
+            PlanningStateDto("new", version, None, None, None, Nil, None, None)
+          case Planning.InProgressPlanning(request, slices, delayedOrders, delayedManufacturings, unplannedOrders, warnings) =>
+            PlanningStateDto(
+              "in_progress",
+              version,
+              Some(PlanningRequestDto.fromDomain(request)),
+              None,
+              Some(
+                InProgressPlanningDto(
+                  slices.toList.map(ScheduledTaskSliceDto.fromDomain),
+                  delayedOrders.toList.map(DelayedOrderDto.fromDomain),
+                  delayedManufacturings.toList.map(DelayedManufacturingDto.fromDomain),
+                  unplannedOrders.toList.map(UnplannedOrderDto.fromDomain),
+                  warnings.toList.map(PlanningWarningDto.fromDomain),
+                ),
               ),
-            ),
-            Nil,
-            None,
-            None,
-          )
-        case Planning.CompletedPlanning(request, result, completedOn) =>
-          PlanningStateDto(
-            "completed",
-            version,
-            Some(PlanningRequestDto.fromDomain(request)),
-            Some(PlanningResultDto.fromDomain(result)),
-            None,
-            Nil,
-            Some(formatDate(completedOn)),
-            None,
-          )
-        case Planning.RejectedPlanning(request, errors, rejectedOn) =>
-          PlanningStateDto(
-            "rejected",
-            version,
-            Some(PlanningRequestDto.fromDomain(request)),
-            None,
-            None,
-            errors.toList.map(PlanningDomainErrorDto.fromDomain),
-            None,
-            Some(formatDate(rejectedOn)),
-          )
-  end PlanningStateDto
+              Nil,
+              None,
+              None,
+            )
+          case Planning.CompletedPlanning(request, result, completedOn) =>
+            PlanningStateDto(
+              "completed",
+              version,
+              Some(PlanningRequestDto.fromDomain(request)),
+              Some(PlanningResultDto.fromDomain(result)),
+              None,
+              Nil,
+              Some(formatDate(completedOn)),
+              None,
+            )
+          case Planning.RejectedPlanning(request, errors, rejectedOn) =>
+            PlanningStateDto(
+              "rejected",
+              version,
+              Some(PlanningRequestDto.fromDomain(request)),
+              None,
+              None,
+              errors.toList.map(PlanningDomainErrorDto.fromDomain),
+              None,
+              Some(formatDate(rejectedOn)),
+            )
+    end extension
+  end planningStateDtoCompanionOps
 
-  final case class PlanningRequestDto(id: UUID, startOn: String, trigger: PlanningTriggerDto, requestedOn: String, openOrderIds: List[UUID])
+  given planningRequestDtoCompanionOps: AnyRef with
+    extension (companion: PlanningDtos.PlanningRequestDto.type)
+      def fromDomain(request: PlanningRequest): PlanningRequestDto =
+        PlanningRequestDto(
+          request.id.value,
+          formatDate(request.startOn),
+          PlanningTriggerDto.fromDomain(request.trigger),
+          formatDate(request.requestedOn),
+          request.openOrderIds.map(_.value),
+        )
 
-  object PlanningRequestDto:
-    def fromDomain(request: PlanningRequest): PlanningRequestDto =
-      PlanningRequestDto(
-        request.id.value,
-        formatDate(request.startOn),
-        PlanningTriggerDto.fromDomain(request.trigger),
-        formatDate(request.requestedOn),
-        request.openOrderIds.map(_.value),
-      )
+  given planningTriggerDtoOps: AnyRef with
+    extension (dto: PlanningTriggerDto)
+      def toDomain(path: String): ValidatedNec[String, PlanningTrigger] =
+        import dto.*
+        normalizeKind(kind) match
+          case "daily_planning" | "dailyplanning" => PlanningTrigger.DailyPlanning.validNec
+          case "order_changed" | "orderchanged" =>
+            required(orderId, s"$path.orderId").map(id => PlanningTrigger.OrderChanged(OrderId(id)))
+          case "manufacturing_changed" | "manufacturingchanged" =>
+            (
+              required(orderId, s"$path.orderId").map(OrderId(_)),
+              required(manufacturingId, s"$path.manufacturingId").map(ScheduledManufacturingId(_)),
+            ).mapN(PlanningTrigger.ManufacturingChanged.apply)
+          case "task_changed" | "taskchanged" =>
+            (
+              required(orderId, s"$path.orderId").map(OrderId(_)),
+              required(manufacturingId, s"$path.manufacturingId").map(ScheduledManufacturingId(_)),
+              required(taskId, s"$path.taskId").map(ScheduledTaskId(_)),
+            ).mapN(PlanningTrigger.TaskChanged.apply)
+          case "workforce_capacity_changed" | "workforcecapacitychanged" => PlanningTrigger.WorkforceCapacityChanged.validNec
+          case "manual_recovery" | "manualrecovery" => PlanningTrigger.ManualRecovery.validNec
+          case other =>
+            s"$path.kind '$other' non è un valore ammesso: usa daily_planning, order_changed, manufacturing_changed, task_changed, workforce_capacity_changed oppure manual_recovery.".invalidNec
+    end extension
+  end planningTriggerDtoOps
 
-  final case class PlanningTriggerDto(kind: String, orderId: Option[UUID], manufacturingId: Option[UUID], taskId: Option[UUID]):
-    def toDomain(path: String): ValidatedNec[String, PlanningTrigger] =
-      normalizeKind(kind) match
-        case "daily_planning" | "dailyplanning" => PlanningTrigger.DailyPlanning.validNec
-        case "order_changed" | "orderchanged" =>
-          required(orderId, s"$path.orderId").map(id => PlanningTrigger.OrderChanged(OrderId(id)))
-        case "manufacturing_changed" | "manufacturingchanged" =>
-          (
-            required(orderId, s"$path.orderId").map(OrderId(_)),
-            required(manufacturingId, s"$path.manufacturingId").map(ScheduledManufacturingId(_)),
-          ).mapN(PlanningTrigger.ManufacturingChanged.apply)
-        case "task_changed" | "taskchanged" =>
-          (
-            required(orderId, s"$path.orderId").map(OrderId(_)),
-            required(manufacturingId, s"$path.manufacturingId").map(ScheduledManufacturingId(_)),
-            required(taskId, s"$path.taskId").map(ScheduledTaskId(_)),
-          ).mapN(PlanningTrigger.TaskChanged.apply)
-        case "workforce_capacity_changed" | "workforcecapacitychanged" => PlanningTrigger.WorkforceCapacityChanged.validNec
-        case "manual_recovery" | "manualrecovery" => PlanningTrigger.ManualRecovery.validNec
-        case other =>
-          s"$path.kind '$other' non è un valore ammesso: usa daily_planning, order_changed, manufacturing_changed, task_changed, workforce_capacity_changed oppure manual_recovery.".invalidNec
-  end PlanningTriggerDto
+  given planningTriggerDtoCompanionOps: AnyRef with
+    extension (companion: PlanningDtos.PlanningTriggerDto.type)
+      def fromDomain(trigger: PlanningTrigger): PlanningTriggerDto =
+        trigger match
+          case PlanningTrigger.DailyPlanning => PlanningTriggerDto("daily_planning", None, None, None)
+          case PlanningTrigger.OrderChanged(orderId) => PlanningTriggerDto("order_changed", Some(orderId.value), None, None)
+          case PlanningTrigger.ManufacturingChanged(orderId, manufacturingId) =>
+            PlanningTriggerDto("manufacturing_changed", Some(orderId.value), Some(manufacturingId.value), None)
+          case PlanningTrigger.TaskChanged(orderId, manufacturingId, taskId) =>
+            PlanningTriggerDto("task_changed", Some(orderId.value), Some(manufacturingId.value), Some(taskId.value))
+          case PlanningTrigger.WorkforceCapacityChanged => PlanningTriggerDto("workforce_capacity_changed", None, None, None)
+          case PlanningTrigger.ManualRecovery => PlanningTriggerDto("manual_recovery", None, None, None)
 
-  object PlanningTriggerDto:
-    def fromDomain(trigger: PlanningTrigger): PlanningTriggerDto =
-      trigger match
-        case PlanningTrigger.DailyPlanning => PlanningTriggerDto("daily_planning", None, None, None)
-        case PlanningTrigger.OrderChanged(orderId) => PlanningTriggerDto("order_changed", Some(orderId.value), None, None)
-        case PlanningTrigger.ManufacturingChanged(orderId, manufacturingId) =>
-          PlanningTriggerDto("manufacturing_changed", Some(orderId.value), Some(manufacturingId.value), None)
-        case PlanningTrigger.TaskChanged(orderId, manufacturingId, taskId) =>
-          PlanningTriggerDto("task_changed", Some(orderId.value), Some(manufacturingId.value), Some(taskId.value))
-        case PlanningTrigger.WorkforceCapacityChanged => PlanningTriggerDto("workforce_capacity_changed", None, None, None)
-        case PlanningTrigger.ManualRecovery => PlanningTriggerDto("manual_recovery", None, None, None)
+  given planningResultDtoCompanionOps: AnyRef with
+    extension (companion: PlanningDtos.PlanningResultDto.type)
+      def fromDomain(result: PlanningResult): PlanningResultDto =
+        PlanningResultDto(
+          result.schedules.map(DailyScheduleDto.fromDomain),
+          result.delayedOrders.map(DelayedOrderDto.fromDomain),
+          result.delayedManufacturings.map(DelayedManufacturingDto.fromDomain),
+          result.unplannedOrders.map(UnplannedOrderDto.fromDomain),
+          result.warnings.map(PlanningWarningDto.fromDomain),
+        )
 
-  final case class InProgressPlanningDto(
-      slices: List[ScheduledTaskSliceDto],
-      delayedOrders: List[DelayedOrderDto],
-      delayedManufacturings: List[DelayedManufacturingDto],
-      unplannedOrders: List[UnplannedOrderDto],
-      warnings: List[PlanningWarningDto],
-  )
+  given dailyScheduleDtoCompanionOps: AnyRef with
+    extension (companion: PlanningDtos.DailyScheduleDto.type)
+      def fromDomain(schedule: DailySchedule): DailyScheduleDto =
+        DailyScheduleDto(formatDate(schedule.day), schedule.slices.toList.map(ScheduledTaskSliceDto.fromDomain))
 
-  final case class PlanningResultDto(
-      schedules: List[DailyScheduleDto],
-      delayedOrders: List[DelayedOrderDto],
-      delayedManufacturings: List[DelayedManufacturingDto],
-      unplannedOrders: List[UnplannedOrderDto],
-      warnings: List[PlanningWarningDto],
-  )
+  given scheduledTaskSliceDtoCompanionOps: AnyRef with
+    extension (companion: PlanningDtos.ScheduledTaskSliceDto.type)
+      def fromDomain(slice: ScheduledTaskSlice): ScheduledTaskSliceDto =
+        ScheduledTaskSliceDto(
+          slice.orderId.value,
+          slice.manufacturingId.value,
+          slice.taskId.value,
+          formatDate(slice.day),
+          CandidateEmployeeDto.fromDomain(slice.candidateEmployee),
+          slice.remainingDurationAfterSlice.value,
+        )
 
-  object PlanningResultDto:
-    def fromDomain(result: PlanningResult): PlanningResultDto =
-      PlanningResultDto(
-        result.schedules.map(DailyScheduleDto.fromDomain),
-        result.delayedOrders.map(DelayedOrderDto.fromDomain),
-        result.delayedManufacturings.map(DelayedManufacturingDto.fromDomain),
-        result.unplannedOrders.map(UnplannedOrderDto.fromDomain),
-        result.warnings.map(PlanningWarningDto.fromDomain),
-      )
+  given candidateEmployeeDtoCompanionOps: AnyRef with
+    extension (companion: PlanningDtos.CandidateEmployeeDto.type)
+      def fromDomain(candidate: CandidateEmployee): CandidateEmployeeDto =
+        CandidateEmployeeDto(candidate.employeeId.value, candidate.availableHours.value, candidate.assignedDuration.value)
 
-  final case class DailyScheduleDto(day: String, slices: List[ScheduledTaskSliceDto])
+  given delayedOrderDtoCompanionOps: AnyRef with
+    extension (companion: PlanningDtos.DelayedOrderDto.type)
+      def fromDomain(delay: DelayedOrder): DelayedOrderDto =
+        DelayedOrderDto(delay.orderId.value, formatDate(delay.deadline), formatDate(delay.plannedCompletion))
 
-  object DailyScheduleDto:
-    def fromDomain(schedule: DailySchedule): DailyScheduleDto =
-      DailyScheduleDto(formatDate(schedule.day), schedule.slices.toList.map(ScheduledTaskSliceDto.fromDomain))
+  given delayedManufacturingDtoCompanionOps: AnyRef with
+    extension (companion: PlanningDtos.DelayedManufacturingDto.type)
+      def fromDomain(delay: DelayedManufacturing): DelayedManufacturingDto =
+        DelayedManufacturingDto(
+          delay.orderId.value,
+          delay.manufacturingId.value,
+          formatDate(delay.expectedCompletionDate),
+          formatDate(delay.computedCompletionDate),
+        )
 
-  final case class ScheduledTaskSliceDto(
-      orderId: UUID,
-      manufacturingId: UUID,
-      taskId: UUID,
-      day: String,
-      candidateEmployee: CandidateEmployeeDto,
-      remainingMinutesAfterSlice: Int,
-  )
+  given unplannedOrderDtoCompanionOps: AnyRef with
+    extension (companion: PlanningDtos.UnplannedOrderDto.type)
+      def fromDomain(unplannedOrder: UnplannedOrder): UnplannedOrderDto =
+        UnplannedOrderDto(unplannedOrder.orderId.value, unplannedOrder.blockedTasks.toList.map(UnplannedTaskDto.fromDomain))
 
-  object ScheduledTaskSliceDto:
-    def fromDomain(slice: ScheduledTaskSlice): ScheduledTaskSliceDto =
-      ScheduledTaskSliceDto(
-        slice.orderId.value,
-        slice.manufacturingId.value,
-        slice.taskId.value,
-        formatDate(slice.day),
-        CandidateEmployeeDto.fromDomain(slice.candidateEmployee),
-        slice.remainingDurationAfterSlice.value,
-      )
+  given unplannedTaskDtoCompanionOps: AnyRef with
+    extension (companion: PlanningDtos.UnplannedTaskDto.type)
+      def fromDomain(unplannedTask: UnplannedTask): UnplannedTaskDto =
+        UnplannedTaskDto(unplannedTask.manufacturingId.value, unplannedTask.taskId.value, UnplannedReasonDto.fromDomain(unplannedTask.reason))
 
-  final case class CandidateEmployeeDto(employeeId: UUID, availableHours: Int, assignedMinutes: Int)
+  given unplannedReasonDtoCompanionOps: AnyRef with
+    extension (companion: PlanningDtos.UnplannedReasonDto.type)
+      def fromDomain(reason: UnplannedReason): UnplannedReasonDto =
+        reason match
+          case UnplannedReason.NoFutureCapacity(requiredDuration) =>
+            UnplannedReasonDto(
+              "no_future_capacity",
+              s"Nessun giorno di produzione futuro ha ${formatDuration(requiredDuration.value)} di lavoro disponibili.",
+              Some(requiredDuration.value),
+              Nil,
+              None,
+            )
+          case UnplannedReason.DependencyCycle(cycle) =>
+            UnplannedReasonDto(
+              "dependency_cycle",
+              "Le dipendenze fra le task della lavorazione formano un ciclo.",
+              None,
+              cycle.toList.map(_.value).sortBy(_.toString),
+              None,
+            )
+          case UnplannedReason.MissingManufacturingDependency(dependency) =>
+            UnplannedReasonDto(
+              "missing_manufacturing_dependency",
+              s"La lavorazione $dependency da cui dipende non fa parte dell'ordine.",
+              None,
+              Nil,
+              Some(dependency.value),
+            )
+          case UnplannedReason.ManufacturingDependencyCycle(cycle) =>
+            UnplannedReasonDto(
+              "manufacturing_dependency_cycle",
+              "Le dipendenze fra le lavorazioni dell'ordine formano un ciclo.",
+              None,
+              cycle.toList.map(_.value).sortBy(_.toString),
+              None,
+            )
+          case UnplannedReason.MissingDependency(dependency) =>
+            UnplannedReasonDto(
+              "missing_dependency",
+              s"La task $dependency da cui dipende non fa parte della lavorazione.",
+              None,
+              Nil,
+              Some(dependency.value),
+            )
+          case UnplannedReason.BlockedByDependency(dependency) =>
+            UnplannedReasonDto(
+              "blocked_by_dependency",
+              s"La task è bloccata dalla task $dependency, che non è pianificata.",
+              None,
+              Nil,
+              Some(dependency.value),
+            )
+    end extension
+  end unplannedReasonDtoCompanionOps
 
-  object CandidateEmployeeDto:
-    def fromDomain(candidate: CandidateEmployee): CandidateEmployeeDto =
-      CandidateEmployeeDto(candidate.employeeId.value, candidate.availableHours.value, candidate.assignedDuration.value)
+  given planningWarningDtoCompanionOps: AnyRef with
+    extension (companion: PlanningDtos.PlanningWarningDto.type)
+      def fromDomain(warning: PlanningWarning): PlanningWarningDto = PlanningWarningDto(warning.message)
 
-  final case class DelayedOrderDto(orderId: UUID, expectedDeliveryDate: String, promisedDeliveryDate: String)
+  given orderSimulationRequestCompanionOps: AnyRef with
+    extension (companion: PlanningDtos.OrderSimulationRequest.type) def example: OrderSimulationRequest = OrderSimulationRequest(Some(2400), None)
 
-  object DelayedOrderDto:
-    def fromDomain(delay: DelayedOrder): DelayedOrderDto =
-      DelayedOrderDto(delay.orderId.value, formatDate(delay.deadline), formatDate(delay.plannedCompletion))
+  given orderSimulationResponseCompanionOps: AnyRef with
+    extension (companion: PlanningDtos.OrderSimulationResponse.type)
+      def fromDomain(result: OrderSimulationService.SimulationResult): OrderSimulationResponse =
+        OrderSimulationResponse(
+          result.estimatedCompletionDate.isDefined,
+          result.totalMinutes,
+          result.startDate.map(formatDate),
+          result.estimatedCompletionDate.map(formatDate),
+          result.unplannedReasons.map(UnplannedReasonDto.fromDomain),
+        )
 
-  final case class DelayedManufacturingDto(
-      orderId: UUID,
-      manufacturingId: UUID,
-      expectedCompletionDate: String,
-      computedCompletionDate: String,
-  )
+  given orderFeasibilityResponseCompanionOps: AnyRef with
+    extension (companion: PlanningDtos.OrderFeasibilityResponse.type)
+      def fromDomain(deadline: ZonedDateTime, result: OrderFeasibilityService.FeasibilityResult): OrderFeasibilityResponse =
+        OrderFeasibilityResponse(
+          result.plannedCompletion.map(formatDate),
+          formatDate(deadline),
+          result.late,
+          result.hasDelay,
+          result.lateManufacturings.map(late => LateManufacturingDto(late.code, formatDate(late.completionDate), formatDate(late.plannedCompletion))),
+          result.inducedDelays.map(delay =>
+            InducedDelayDto(delay.orderId.value, delay.number, formatDate(delay.deadline), delay.plannedCompletion.map(formatDate)),
+          ),
+          result.suggestedDeadline.map(formatDate),
+          result.unplannedReasons.map(UnplannedReasonDto.fromDomain),
+        )
 
-  object DelayedManufacturingDto:
-    def fromDomain(delay: DelayedManufacturing): DelayedManufacturingDto =
-      DelayedManufacturingDto(
-        delay.orderId.value,
-        delay.manufacturingId.value,
-        formatDate(delay.expectedCompletionDate),
-        formatDate(delay.computedCompletionDate),
-      )
-
-  final case class UnplannedOrderDto(orderId: UUID, blockedTasks: List[UnplannedTaskDto])
-
-  object UnplannedOrderDto:
-    def fromDomain(unplannedOrder: UnplannedOrder): UnplannedOrderDto =
-      UnplannedOrderDto(unplannedOrder.orderId.value, unplannedOrder.blockedTasks.toList.map(UnplannedTaskDto.fromDomain))
-
-  final case class UnplannedTaskDto(manufacturingId: UUID, taskId: UUID, reason: UnplannedReasonDto)
-
-  object UnplannedTaskDto:
-    def fromDomain(unplannedTask: UnplannedTask): UnplannedTaskDto =
-      UnplannedTaskDto(unplannedTask.manufacturingId.value, unplannedTask.taskId.value, UnplannedReasonDto.fromDomain(unplannedTask.reason))
-
-  final case class UnplannedReasonDto(
-      code: String,
-      message: String,
-      requiredMinutes: Option[Int],
-      cycle: List[UUID],
-      dependency: Option[UUID],
-  )
-
-  object UnplannedReasonDto:
-    def fromDomain(reason: UnplannedReason): UnplannedReasonDto =
-      reason match
-        case UnplannedReason.NoFutureCapacity(requiredDuration) =>
-          UnplannedReasonDto(
-            "no_future_capacity",
-            s"Nessun giorno di produzione futuro ha ${formatDuration(requiredDuration.value)} di lavoro disponibili.",
-            Some(requiredDuration.value),
-            Nil,
-            None,
-          )
-        case UnplannedReason.DependencyCycle(cycle) =>
-          UnplannedReasonDto(
-            "dependency_cycle",
-            "Le dipendenze fra le task della lavorazione formano un ciclo.",
-            None,
-            cycle.toList.map(_.value).sortBy(_.toString),
-            None,
-          )
-        case UnplannedReason.MissingManufacturingDependency(dependency) =>
-          UnplannedReasonDto(
-            "missing_manufacturing_dependency",
-            s"La lavorazione $dependency da cui dipende non fa parte dell'ordine.",
-            None,
-            Nil,
-            Some(dependency.value),
-          )
-        case UnplannedReason.ManufacturingDependencyCycle(cycle) =>
-          UnplannedReasonDto(
-            "manufacturing_dependency_cycle",
-            "Le dipendenze fra le lavorazioni dell'ordine formano un ciclo.",
-            None,
-            cycle.toList.map(_.value).sortBy(_.toString),
-            None,
-          )
-        case UnplannedReason.MissingDependency(dependency) =>
-          UnplannedReasonDto(
-            "missing_dependency",
-            s"La task $dependency da cui dipende non fa parte della lavorazione.",
-            None,
-            Nil,
-            Some(dependency.value),
-          )
-        case UnplannedReason.BlockedByDependency(dependency) =>
-          UnplannedReasonDto(
-            "blocked_by_dependency",
-            s"La task è bloccata dalla task $dependency, che non è pianificata.",
-            None,
-            Nil,
-            Some(dependency.value),
-          )
-  end UnplannedReasonDto
-
-  final case class PlanningWarningDto(message: String)
-
-  object PlanningWarningDto:
-    def fromDomain(warning: PlanningWarning): PlanningWarningDto = PlanningWarningDto(warning.message)
-
-  /**
-   * Order-simulation request: exactly one of `totalMinutes` (estimated total effort of the hypothetical order, in minutes) or `manufacturingIds`
-   * (catalog manufacturing templates the order would need) must be provided.
-   */
-  final case class OrderSimulationRequest(totalMinutes: Option[Int], manufacturingIds: Option[List[UUID]])
-
-  object OrderSimulationRequest:
-    val example: OrderSimulationRequest = OrderSimulationRequest(Some(2400), None)
-
-  final case class OrderSimulationResponse(
-      feasible: Boolean,
-      totalMinutes: Int,
-      startDate: Option[String],
-      estimatedCompletionDate: Option[String],
-      reasons: List[UnplannedReasonDto],
-  )
-
-  object OrderSimulationResponse:
-    def fromDomain(result: OrderSimulationService.SimulationResult): OrderSimulationResponse =
-      OrderSimulationResponse(
-        result.estimatedCompletionDate.isDefined,
-        result.totalMinutes,
-        result.startDate.map(formatDate),
-        result.estimatedCompletionDate.map(formatDate),
-        result.unplannedReasons.map(UnplannedReasonDto.fromDomain),
-      )
-
-  /** An existing order that would become late (or unplannable, `plannedCompletion` absent) only because the checked order is inserted. */
-  final case class InducedDelayDto(orderId: UUID, number: String, deadline: String, plannedCompletion: Option[String])
-
-  /** A manufacturing of the checked order that would finish after its own completion date. */
-  final case class LateManufacturingDto(code: String, completionDate: String, plannedCompletion: String)
-
-  /**
-   * Whether an order about to be created fits the current plan with its work deadline (`promisedDeliveryDate`).
-   *
-   * `plannedCompletion` is absent when the order cannot be planned (see `reasons`); `suggestedDeadline` is the earliest work deadline without
-   * avoidable delays, present only when there is one.
-   */
-  final case class OrderFeasibilityResponse(
-      plannedCompletion: Option[String],
-      deadline: String,
-      late: Boolean,
-      hasDelay: Boolean,
-      lateManufacturings: List[LateManufacturingDto],
-      inducedDelays: List[InducedDelayDto],
-      suggestedDeadline: Option[String],
-      reasons: List[UnplannedReasonDto],
-  )
-
-  object OrderFeasibilityResponse:
-    def fromDomain(deadline: ZonedDateTime, result: OrderFeasibilityService.FeasibilityResult): OrderFeasibilityResponse =
-      OrderFeasibilityResponse(
-        result.plannedCompletion.map(formatDate),
-        formatDate(deadline),
-        result.late,
-        result.hasDelay,
-        result.lateManufacturings.map(late => LateManufacturingDto(late.code, formatDate(late.completionDate), formatDate(late.plannedCompletion))),
-        result.inducedDelays.map(delay =>
-          InducedDelayDto(delay.orderId.value, delay.number, formatDate(delay.deadline), delay.plannedCompletion.map(formatDate)),
-        ),
-        result.suggestedDeadline.map(formatDate),
-        result.unplannedReasons.map(UnplannedReasonDto.fromDomain),
-      )
-
-  final case class PlanningDomainErrorDto(code: String, message: String)
-
-  object PlanningDomainErrorDto:
-    def fromDomain(error: PlanningError): PlanningDomainErrorDto =
-      error match
-        case PlanningError.InvalidEmployeeAssignment(availableHours, assignedDuration) =>
-          PlanningDomainErrorDto(
-            "invalid_employee_assignment",
-            s"Il lavoro assegnato (${formatDuration(assignedDuration.value)}) supera le ${availableHours.value} ore disponibili.",
-          )
-        case PlanningError.InvalidOrderDelay(orderId, expectedDeliveryDate, promisedDeliveryDate) =>
-          PlanningDomainErrorDto(
-            "invalid_order_delay",
-            s"Ordine $orderId: il completamento pianificato ${displayDate(promisedDeliveryDate)} non è successivo alla scadenza del lavoro ${displayDate(expectedDeliveryDate)}.",
-          )
-        case PlanningError.InvalidManufacturingDelay(orderId, manufacturingId, expectedCompletionDate, computedCompletionDate) =>
-          PlanningDomainErrorDto(
-            "invalid_manufacturing_delay",
-            s"Lavorazione $manufacturingId dell'ordine $orderId: la data calcolata ${displayDate(computedCompletionDate)} non è successiva alla data prevista ${displayDate(expectedCompletionDate)}.",
-          )
-        case PlanningError.EmptyDailySchedule(day) =>
-          PlanningDomainErrorDto("empty_daily_schedule", s"Il piano del giorno ${displayDate(day)} non contiene lavoro.")
-        case PlanningError.TaskSliceOutsideScheduleDay(scheduleDay, sliceDay) =>
-          PlanningDomainErrorDto(
-            "task_slice_outside_schedule_day",
-            s"Una parte di task del ${displayDate(sliceDay)} è fuori dal giorno pianificato ${displayDate(scheduleDay)}.",
-          )
-        case PlanningError.ManufacturingDeadlineExceeded(orderId, manufacturingId, expectedDate, computedDate) =>
-          PlanningDomainErrorDto(
-            "manufacturing_deadline_exceeded",
-            s"Lavorazione $manufacturingId dell'ordine $orderId: termina il ${displayDate(computedDate)}, dopo la data prevista ${displayDate(expectedDate)}.",
-          )
-        case PlanningError.TaskCannotBeScheduled(orderId, manufacturingId, taskId, day, blockingConstraint) =>
-          PlanningDomainErrorDto(
-            "task_cannot_be_scheduled",
-            s"La task $taskId della lavorazione $manufacturingId (ordine $orderId) non si può pianificare il ${displayDate(day)}: $blockingConstraint.",
-          )
-        case PlanningError.PlanningAlreadyInProgress(requestId) =>
-          PlanningDomainErrorDto("planning_already_in_progress", s"La pianificazione $requestId è già in corso.")
-        case PlanningError.PlanningMustBeInProgress =>
-          PlanningDomainErrorDto("planning_must_be_in_progress", "Questa operazione richiede una pianificazione in corso.")
-        case PlanningError.PlanningMustBeConcluded =>
-          PlanningDomainErrorDto("planning_must_be_concluded", "La pianificazione non si è conclusa.")
-  end PlanningDomainErrorDto
+  given planningDomainErrorDtoCompanionOps: AnyRef with
+    extension (companion: PlanningDtos.PlanningDomainErrorDto.type)
+      def fromDomain(error: PlanningError): PlanningDomainErrorDto =
+        error match
+          case PlanningError.InvalidEmployeeAssignment(availableHours, assignedDuration) =>
+            PlanningDomainErrorDto(
+              "invalid_employee_assignment",
+              s"Il lavoro assegnato (${formatDuration(assignedDuration.value)}) supera le ${availableHours.value} ore disponibili.",
+            )
+          case PlanningError.InvalidOrderDelay(orderId, expectedDeliveryDate, promisedDeliveryDate) =>
+            PlanningDomainErrorDto(
+              "invalid_order_delay",
+              s"Ordine $orderId: il completamento pianificato ${displayDate(promisedDeliveryDate)} non è successivo alla scadenza del lavoro ${displayDate(expectedDeliveryDate)}.",
+            )
+          case PlanningError.InvalidManufacturingDelay(orderId, manufacturingId, expectedCompletionDate, computedCompletionDate) =>
+            PlanningDomainErrorDto(
+              "invalid_manufacturing_delay",
+              s"Lavorazione $manufacturingId dell'ordine $orderId: la data calcolata ${displayDate(computedCompletionDate)} non è successiva alla data prevista ${displayDate(expectedCompletionDate)}.",
+            )
+          case PlanningError.EmptyDailySchedule(day) =>
+            PlanningDomainErrorDto("empty_daily_schedule", s"Il piano del giorno ${displayDate(day)} non contiene lavoro.")
+          case PlanningError.TaskSliceOutsideScheduleDay(scheduleDay, sliceDay) =>
+            PlanningDomainErrorDto(
+              "task_slice_outside_schedule_day",
+              s"Una parte di task del ${displayDate(sliceDay)} è fuori dal giorno pianificato ${displayDate(scheduleDay)}.",
+            )
+          case PlanningError.ManufacturingDeadlineExceeded(orderId, manufacturingId, expectedDate, computedDate) =>
+            PlanningDomainErrorDto(
+              "manufacturing_deadline_exceeded",
+              s"Lavorazione $manufacturingId dell'ordine $orderId: termina il ${displayDate(computedDate)}, dopo la data prevista ${displayDate(expectedDate)}.",
+            )
+          case PlanningError.TaskCannotBeScheduled(orderId, manufacturingId, taskId, day, blockingConstraint) =>
+            PlanningDomainErrorDto(
+              "task_cannot_be_scheduled",
+              s"La task $taskId della lavorazione $manufacturingId (ordine $orderId) non si può pianificare il ${displayDate(day)}: $blockingConstraint.",
+            )
+          case PlanningError.PlanningAlreadyInProgress(requestId) =>
+            PlanningDomainErrorDto("planning_already_in_progress", s"La pianificazione $requestId è già in corso.")
+          case PlanningError.PlanningMustBeInProgress =>
+            PlanningDomainErrorDto("planning_must_be_in_progress", "Questa operazione richiede una pianificazione in corso.")
+          case PlanningError.PlanningMustBeConcluded =>
+            PlanningDomainErrorDto("planning_must_be_concluded", "La pianificazione non si è conclusa.")
+    end extension
+  end planningDomainErrorDtoCompanionOps
 
   /** A duration given in total minutes, as the messages write it: `1 h 35 min`, `2 h`, `45 min`. */
   private def formatDuration(minutes: Int): String =

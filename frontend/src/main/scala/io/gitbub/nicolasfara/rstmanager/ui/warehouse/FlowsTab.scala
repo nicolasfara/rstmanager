@@ -2,9 +2,10 @@ package io.gitbub.nicolasfara.rstmanager.ui.warehouse
 
 import java.util.UUID
 
+import io.github.nicolasfara.rstmanager.api.Dtos.*
+
 import com.raquo.laminar.api.L.*
 import io.gitbub.nicolasfara.rstmanager.api.ApiClient
-import io.gitbub.nicolasfara.rstmanager.api.Dtos.*
 import io.gitbub.nicolasfara.rstmanager.ui.{ AppBus, BusinessDay, IsoDay, TableSort, WarehouseFormats }
 import io.gitbub.nicolasfara.rstmanager.ui.Components.*
 import io.gitbub.nicolasfara.rstmanager.ui.Sorting.Column

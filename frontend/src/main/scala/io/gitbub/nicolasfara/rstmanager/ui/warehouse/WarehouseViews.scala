@@ -1,6 +1,6 @@
 package io.gitbub.nicolasfara.rstmanager.ui.warehouse
 
-import io.gitbub.nicolasfara.rstmanager.api.Dtos.{
+import io.github.nicolasfara.rstmanager.api.Dtos.{
   DeliveryNoteResponse,
   FlowBucketResponse,
   MaterialResponse,
@@ -9,6 +9,7 @@ import io.gitbub.nicolasfara.rstmanager.api.Dtos.{
   StateRowResponse,
   StockDto,
 }
+
 import io.gitbub.nicolasfara.rstmanager.ui.{ Formats, IsoDay, WarehouseFormats }
 
 /**

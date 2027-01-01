@@ -2,8 +2,9 @@ package io.gitbub.nicolasfara.rstmanager.ui
 
 import scala.scalajs.js
 
+import io.github.nicolasfara.rstmanager.api.Dtos.ApiError
+
 import com.raquo.laminar.api.L.*
-import io.gitbub.nicolasfara.rstmanager.api.Dtos.ApiError
 import org.scalajs.dom
 
 /** Centralized frontend error reporting: logs API/runtime failures and exposes the latest one to the app shell. */

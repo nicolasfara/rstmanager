@@ -1,7 +1,8 @@
 package io.gitbub.nicolasfara.rstmanager.ui
 
+import io.github.nicolasfara.rstmanager.api.Dtos.*
+
 import com.raquo.laminar.api.L.*
-import io.gitbub.nicolasfara.rstmanager.api.Dtos.*
 import io.gitbub.nicolasfara.rstmanager.ui.Components.*
 import io.gitbub.nicolasfara.rstmanager.ui.OrderEditCards.{ mfgTitle, mfgTotals }
 import io.gitbub.nicolasfara.rstmanager.ui.OrderEditDraft.{ EditField, HeaderPart }

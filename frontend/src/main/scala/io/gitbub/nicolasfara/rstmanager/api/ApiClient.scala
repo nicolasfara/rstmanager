@@ -10,13 +10,13 @@ import scala.scalajs.js.Thenable.Implicits.*
 import scala.scalajs.js.timers.setTimeout
 import scala.util.{ Failure, Success }
 
+import io.github.nicolasfara.rstmanager.api.Dtos.*
+
 import io.circe.{ Decoder, Encoder }
 import io.circe.parser.decode
 import io.circe.syntax.*
 import io.gitbub.nicolasfara.rstmanager.auth.AuthService
 import org.scalajs.dom
-
-import Dtos.*
 
 /**
  * Thin typed wrapper over the Fetch API for the RST Manager REST endpoints.

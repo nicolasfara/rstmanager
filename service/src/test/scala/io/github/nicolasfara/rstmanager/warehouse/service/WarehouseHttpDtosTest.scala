@@ -7,9 +7,16 @@ import io.github.nicolasfara.rstmanager.warehouse.domain.{ UnitOfMeasure, UnitPr
 import io.github.nicolasfara.rstmanager.warehouse.domain.material.{ MaterialId, MaterialRecord }
 import io.github.nicolasfara.rstmanager.warehouse.domain.supplier.{ Supplier, SupplierId }
 import io.github.nicolasfara.rstmanager.warehouse.service.MaterialApp.StoredMaterial
-import io.github.nicolasfara.rstmanager.warehouse.service.MaterialHttpApi.{ MaterialRequest, MaterialResponse, MaterialSupplierDto, MpnDto, StockDto }
+import io.github.nicolasfara.rstmanager.warehouse.service.MaterialHttpApi.{
+  MaterialRequest,
+  MaterialResponse,
+  MaterialSupplierDto,
+  MpnDto,
+  StockDto,
+  given,
+}
 import io.github.nicolasfara.rstmanager.warehouse.service.SupplierApp.StoredSupplier
-import io.github.nicolasfara.rstmanager.warehouse.service.SupplierHttpApi.{ SupplierRequest, SupplierResponse }
+import io.github.nicolasfara.rstmanager.warehouse.service.SupplierHttpApi.{ SupplierRequest, SupplierResponse, given }
 
 import cats.data.ValidatedNec
 import io.circe.Json

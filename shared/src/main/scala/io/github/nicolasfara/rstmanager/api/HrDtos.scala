@@ -1,11 +1,11 @@
-package io.gitbub.nicolasfara.rstmanager.api
+package io.github.nicolasfara.rstmanager.api
 
 import java.util.UUID
 
 import io.circe.Codec
 import io.circe.generic.semiauto.deriveCodec
 
-/** The API DTO mirrors of employees and the company calendar, re-exported by [[Dtos]]. */
+/** The API DTOs of employees and the company calendar, re-exported by [[Dtos]]. */
 object HrDtos:
   // ---- Employees ---------------------------------------------------------------------------------
 

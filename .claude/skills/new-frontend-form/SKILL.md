@@ -11,10 +11,10 @@ Regole in `.claude/rules/frontend.md`.
 
 ## Passi
 
-1. **Mirror DTO** in `api/Dtos.scala`: `XRequest`/`XResponse` con gli stessi
-   nomi e tipi del backend (`XHttpApi`), più i codec circe. I campi aggiunti in
-   seguito vanno resi tolleranti (Option/default). Test di decodifica in
-   `api/XDtosSpec` se la forma non è banale.
+1. **DTO** nel modulo `shared` (`shared/src/.../api/XDtos.scala`, riesportato
+   da `Dtos`): `XRequest`/`XResponse` più i codec circe, usati sia dal backend
+   sia dal frontend. I campi aggiunti in seguito vanno resi tolleranti
+   (Option/default). Test di decodifica in `api/XDtosSpec` se la forma non è banale.
 2. **ApiClient**: metodi raggruppati (`listX`, `createX`, `updateX`, `deleteX`)
    con `get`/`post`/`put`/`deleteUnit` e `jsonBody`. Mai `dom.fetch` altrove.
 3. **AppBus**: un `xVersion`/`xTicks`/`mutatedX()` se il dominio è nuovo. Se la

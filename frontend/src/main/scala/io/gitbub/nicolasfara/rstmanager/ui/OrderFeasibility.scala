@@ -1,7 +1,8 @@
 package io.gitbub.nicolasfara.rstmanager.ui
 
+import io.github.nicolasfara.rstmanager.api.Dtos.OrderFeasibilityResponse
+
 import com.raquo.laminar.api.L.*
-import io.gitbub.nicolasfara.rstmanager.api.Dtos.OrderFeasibilityResponse
 import io.gitbub.nicolasfara.rstmanager.ui.Components.*
 
 /** State of the delay check of the "Nuovo ordine" page. */

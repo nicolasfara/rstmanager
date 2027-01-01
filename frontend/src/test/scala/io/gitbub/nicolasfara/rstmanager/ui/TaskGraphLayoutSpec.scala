@@ -2,8 +2,9 @@ package io.gitbub.nicolasfara.rstmanager.ui
 
 import java.util.UUID
 
+import io.github.nicolasfara.rstmanager.api.Dtos.{ ScheduledTaskDto, TaskDependencyDto }
+
 import io.gitbub.nicolasfara.rstmanager.Equality.given
-import io.gitbub.nicolasfara.rstmanager.api.Dtos.{ ScheduledTaskDto, TaskDependencyDto }
 import org.scalatest.funsuite.AnyFunSuite
 import org.scalatest.matchers.should.Matchers
 

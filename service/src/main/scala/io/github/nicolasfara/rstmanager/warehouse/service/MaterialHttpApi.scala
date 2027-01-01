@@ -3,6 +3,7 @@ package io.github.nicolasfara.rstmanager.warehouse.service
 import java.time.LocalDate
 import java.util.UUID
 
+import io.github.nicolasfara.rstmanager.api.WarehouseDtos
 import io.github.nicolasfara.rstmanager.service.auth.Role
 import io.github.nicolasfara.rstmanager.service.http.{ ApiError, ApiSecurity, Secured }
 import io.github.nicolasfara.rstmanager.warehouse.domain.{ UnitOfMeasure, UnitPrice }
@@ -14,8 +15,6 @@ import io.github.nicolasfara.rstmanager.warehouse.service.SupplierApp.StoredSupp
 import cats.data.{ EitherT, ValidatedNec }
 import cats.effect.{ IO, Outcome, Ref }
 import cats.syntax.all.*
-import io.circe.Codec
-import io.circe.generic.semiauto.deriveCodec
 import sttp.model.StatusCode
 import sttp.tapir.*
 import sttp.tapir.json.circe.*
@@ -30,6 +29,17 @@ import sttp.tapir.server.ServerEndpoint
  * wire name (`"linear_meters"`), days as `YYYY-MM-DD`. Error messages are in Italian.
  */
 object MaterialHttpApi:
+  export io.github.nicolasfara.rstmanager.api.WarehouseDtos.{
+    MaterialBulkUpdateResponse,
+    MaterialChangeDto,
+    MaterialImportResponse,
+    MaterialRequest,
+    MaterialResponse,
+    MaterialSupplierDto,
+    MpnDto,
+    StockDto,
+  }
+
   import ApiError.ApiFailure
   import WarehouseHttpSupport.*
 
@@ -37,216 +47,130 @@ object MaterialHttpApi:
    * A manufacturer part number: the same shape in requests and responses. `expectedUnitCost` (4 decimals) is the purchase price the supplier is
    * expected to charge, which a delivery note line starts from; absent (or blank) when there is none.
    */
-  final case class MpnDto(code: String, supplierId: UUID, description: Option[String], expectedUnitCost: Option[String]):
-    /** The MPN, each problem prefixed with `label` (the row of the MPN editor, `MPN riga 2`). */
-    def toDomain(label: String): ValidatedNec[String, Mpn] =
-      (
-        normalized(expectedUnitCost).traverse(cost => field(s"$label (prezzo acquisto previsto)", UnitPrice.fromDecimalString(cost).toValidatedNec)),
-        Mpn.createMpn(code, SupplierId(supplierId), description, None).leftMap(_.map(error => s"$label: $error")),
-      ).mapN((cost, mpn) => mpn.copy(expectedUnitCost = cost))
+  given mpnDtoOps: AnyRef with
+    extension (dto: MpnDto)
+      /** The MPN, each problem prefixed with `label` (the row of the MPN editor, `MPN riga 2`). */
+      def toDomain(label: String): ValidatedNec[String, Mpn] =
+        import dto.*
+        (
+          normalized(expectedUnitCost).traverse(cost =>
+            field(s"$label (prezzo acquisto previsto)", UnitPrice.fromDecimalString(cost).toValidatedNec),
+          ),
+          Mpn.createMpn(code, SupplierId(supplierId), description, None).leftMap(_.map(error => s"$label: $error")),
+        ).mapN((cost, mpn) => mpn.copy(expectedUnitCost = cost))
 
-  object MpnDto:
-    def fromDomain(mpn: Mpn): MpnDto = MpnDto(mpn.code, mpn.supplierId.value, mpn.description, mpn.expectedUnitCost.map(_.toDecimalString))
+  given mpnDtoCompanionOps: AnyRef with
+    extension (companion: WarehouseDtos.MpnDto.type)
+      def fromDomain(mpn: Mpn): MpnDto = MpnDto(mpn.code, mpn.supplierId.value, mpn.description, mpn.expectedUnitCost.map(_.toDecimalString))
 
-  final case class MaterialRequest(
-      internalCode: String,
-      description: String,
-      materialType: Option[String],
-      notes: Option[String],
-      unit: String,
-      customerPrice: String,
-      mpns: List[MpnDto],
-  ):
-    /** Validates the request into material data, including the no-duplicate-MPN rule, so every problem is reported at once. */
-    def toDomain(id: UUID): ValidatedNec[String, MaterialInfo] =
-      (
-        UnitOfMeasure.fromWireName(unit).leftMap(error => s"Unità di misura: $error").toValidatedNec,
-        UnitPrice.fromDecimalString(customerPrice).leftMap(error => s"Prezzo cliente: $error").toValidatedNec,
-        mpns.zipWithIndex.traverse((dto, index) => dto.toDomain(s"MPN riga ${index + 1}")),
-      ).tupled
-        .andThen((parsedUnit, price, parsedMpns) =>
-          MaterialInfo.createMaterialInfo(MaterialId(id), internalCode, description, materialType, notes, parsedUnit, price, parsedMpns),
-        )
-        .andThen(_.checkInvariants.leftMap(_.map(describeInvariant)))
-  end MaterialRequest
+  given materialRequestOps: AnyRef with
+    extension (dto: MaterialRequest)
+      /** Validates the request into material data, including the no-duplicate-MPN rule, so every problem is reported at once. */
+      def toDomain(id: UUID): ValidatedNec[String, MaterialInfo] =
+        import dto.*
+        (
+          UnitOfMeasure.fromWireName(unit).leftMap(error => s"Unità di misura: $error").toValidatedNec,
+          UnitPrice.fromDecimalString(customerPrice).leftMap(error => s"Prezzo cliente: $error").toValidatedNec,
+          mpns.zipWithIndex.traverse((dto, index) => dto.toDomain(s"MPN riga ${index + 1}")),
+        ).tupled
+          .andThen((parsedUnit, price, parsedMpns) =>
+            MaterialInfo.createMaterialInfo(MaterialId(id), internalCode, description, materialType, notes, parsedUnit, price, parsedMpns),
+          )
+          .andThen(_.checkInvariants.leftMap(_.map(describeInvariant)))
 
-  object MaterialRequest:
-    val example: MaterialRequest =
-      MaterialRequest(
-        "TES-001",
-        "Tessuto acrilico blu navy, altezza 152 cm",
-        Some("Tessuti"),
-        Some("Per tendalini e capottine"),
-        UnitOfMeasure.LinearMeters.wireName,
-        "18.5000",
-        List(
-          MpnDto("AC-152-NAVY", UUID.fromString("00000000-0000-0000-0000-000000000301").nn, Some("Acrylic canvas 152 cm navy"), Some("3.5000")),
-        ),
-      )
-
-  /** A supplier of the material, derived from its MPNs; `active` is false for a supplier deleted after the MPN was added. */
-  final case class MaterialSupplierDto(id: UUID, name: String, active: Boolean)
-
-  object MaterialSupplierDto:
-    /** The supplier `id` named from `suppliers`; a supplier missing from it is shown by id, as inactive. */
-    def of(id: SupplierId, suppliers: Map[SupplierId, StoredSupplier]): MaterialSupplierDto =
-      suppliers
-        .get(id)
-        .fold(MaterialSupplierDto(id.value, id.value.toString, active = false))(stored =>
-          MaterialSupplierDto(id.value, stored.supplier.name, !stored.deleted),
+  given materialRequestCompanionOps: AnyRef with
+    extension (companion: WarehouseDtos.MaterialRequest.type)
+      def example: MaterialRequest =
+        MaterialRequest(
+          "TES-001",
+          "Tessuto acrilico blu navy, altezza 152 cm",
+          Some("Tessuti"),
+          Some("Per tendalini e capottine"),
+          UnitOfMeasure.LinearMeters.wireName,
+          "18.5000",
+          List(
+            MpnDto("AC-152-NAVY", UUID.fromString("00000000-0000-0000-0000-000000000301").nn, Some("Acrylic canvas 152 cm navy"), Some("3.5000")),
+          ),
         )
 
-  /**
-   * Stock of a material on a day: signed quantity (negative only as an anomaly), highest unit cost recorded so far, value (`quantity × maxUnitCost`),
-   * total spent on purchases so far.
-   */
-  final case class StockDto(quantity: String, maxUnitCost: Option[String], value: Option[String], purchasedTotal: String, negative: Boolean)
+  given materialSupplierDtoCompanionOps: AnyRef with
+    extension (companion: WarehouseDtos.MaterialSupplierDto.type)
+      /** The supplier `id` named from `suppliers`; a supplier missing from it is shown by id, as inactive. */
+      def of(id: SupplierId, suppliers: Map[SupplierId, StoredSupplier]): MaterialSupplierDto =
+        suppliers
+          .get(id)
+          .fold(MaterialSupplierDto(id.value, id.value.toString, active = false))(stored =>
+            MaterialSupplierDto(id.value, stored.supplier.name, !stored.deleted),
+          )
 
-  object StockDto:
-    def fromDomain(stock: StockSnapshot): StockDto =
-      StockDto(
-        stock.quantity.toDecimalString,
-        stock.maxUnitCost.map(_.toDecimalString),
-        stock.value.map(_.toDecimalString),
-        stock.purchasedTotal.toDecimalString,
-        stock.negative,
-      )
+  given stockDtoCompanionOps: AnyRef with
+    extension (companion: WarehouseDtos.StockDto.type)
+      def fromDomain(stock: StockSnapshot): StockDto =
+        StockDto(
+          stock.quantity.toDecimalString,
+          stock.maxUnitCost.map(_.toDecimalString),
+          stock.value.map(_.toDecimalString),
+          stock.purchasedTotal.toDecimalString,
+          stock.negative,
+        )
 
-  final case class MaterialResponse(
-      id: UUID,
-      internalCode: String,
-      description: String,
-      materialType: Option[String],
-      notes: Option[String],
-      unit: String,
-      customerPrice: String,
-      mpns: List[MpnDto],
-      suppliers: List[MaterialSupplierDto],
-      createdOn: String,
-      archived: Boolean,
-      archivedOn: Option[String],
-      stock: StockDto,
-  )
+  given materialResponseCompanionOps: AnyRef with
+    extension (companion: WarehouseDtos.MaterialResponse.type)
+      /**
+       * The response for `material`, naming its suppliers from `suppliers` (a supplier missing from it is shown by id, as inactive), with its stock
+       * at the end of `today`.
+       */
+      def fromDomain(material: StoredMaterial, suppliers: Map[SupplierId, StoredSupplier], today: LocalDate): MaterialResponse =
+        val info = material.info
+        MaterialResponse(
+          info.id.value,
+          info.internalCode,
+          info.description,
+          info.materialType,
+          info.notes,
+          info.unit.wireName,
+          info.customerPrice.toDecimalString,
+          info.mpns.map(MpnDto.fromDomain),
+          info.suppliers.map(MaterialSupplierDto.of(_, suppliers)),
+          formatDay(material.material.createdOn),
+          material.archived,
+          material.archivedOn.map(formatDay),
+          StockDto.fromDomain(material.material.ledger.snapshotAt(today)),
+        )
+    end extension
+  end materialResponseCompanionOps
 
-  object MaterialResponse:
-    /**
-     * The response for `material`, naming its suppliers from `suppliers` (a supplier missing from it is shown by id, as inactive), with its stock at
-     * the end of `today`.
-     */
-    def fromDomain(material: StoredMaterial, suppliers: Map[SupplierId, StoredSupplier], today: LocalDate): MaterialResponse =
-      val info = material.info
-      MaterialResponse(
-        info.id.value,
-        info.internalCode,
-        info.description,
-        info.materialType,
-        info.notes,
-        info.unit.wireName,
-        info.customerPrice.toDecimalString,
-        info.mpns.map(MpnDto.fromDomain),
-        info.suppliers.map(MaterialSupplierDto.of(_, suppliers)),
-        formatDay(material.material.createdOn),
-        material.archived,
-        material.archivedOn.map(formatDay),
-        StockDto.fromDomain(material.material.ledger.snapshotAt(today)),
-      )
-  end MaterialResponse
+  given materialImportResponseCompanionOps: AnyRef with
+    extension (companion: WarehouseDtos.MaterialImportResponse.type)
+      def of(plan: MaterialImport.ImportPlan, dryRun: Boolean): MaterialImportResponse =
+        MaterialImportResponse(
+          dryRun,
+          plan.materials.map(material => material.info.internalCode: String).sorted,
+          plan.skipped.map(_.code).sorted,
+          plan.suppliers.map(supplier => supplier.name: String),
+          plan.materials.map(_.info.mpns.size).sum,
+          plan.ignored,
+          plan.problems.map(_.message),
+        )
 
-  /**
-   * The outcome of a material import.
-   *
-   * @param created
-   *   The internal codes created (on a dry run, to be created), sorted.
-   * @param skipped
-   *   The codes an active material already has, sorted.
-   * @param newSuppliers
-   *   The suppliers created (to be created) by name, for the created materials only.
-   * @param mpns
-   *   The number of MPNs of the created materials.
-   * @param ignored
-   *   The codes (normalized, sorted) not loaded because one of their rows has a problem.
-   * @param problems
-   *   Every problem of the file, sorted by row (`Riga N, COLONNA: …`, `Righe a, b (CODICE): …`).
-   */
-  final case class MaterialImportResponse(
-      dryRun: Boolean,
-      created: List[String],
-      skipped: List[String],
-      newSuppliers: List[String],
-      mpns: Int,
-      ignored: List[String],
-      problems: List[String],
-  )
-
-  object MaterialImportResponse:
-    def of(plan: MaterialImport.ImportPlan, dryRun: Boolean): MaterialImportResponse =
-      MaterialImportResponse(
-        dryRun,
-        plan.materials.map(material => material.info.internalCode: String).sorted,
-        plan.skipped.map(_.code).sorted,
-        plan.suppliers.map(supplier => supplier.name: String),
-        plan.materials.map(_.info.mpns.size).sum,
-        plan.ignored,
-        plan.problems.map(_.message),
-      )
-
-  /** What changes in a material of a bulk update: Italian lines (`Prezzo cliente 10,0000 € → 10,5000 €`, `Giacenza 40 → 38 (−2)`). */
-  final case class MaterialChangeDto(code: String, description: String, changes: List[String])
-
-  /**
-   * The outcome of a bulk update.
-   *
-   * @param updated
-   *   The materials with a change written (on a dry run, to be written).
-   * @param adjusted
-   *   How many of them get a stock adjustment.
-   * @param unchanged
-   *   The materials of the file without differences.
-   * @param unknown
-   *   The codes no active material has, sorted.
-   * @param ignored
-   *   The codes (normalized, sorted) not updated because one of their rows has a problem.
-   * @param problems
-   *   Every problem of the file, sorted by row.
-   * @param changes
-   *   What changes in each updated material, by first row.
-   */
-  final case class MaterialBulkUpdateResponse(
-      dryRun: Boolean,
-      updated: Int,
-      adjusted: Int,
-      unchanged: Int,
-      unknown: List[String],
-      ignored: List[String],
-      problems: List[String],
-      changes: List[MaterialChangeDto],
-  )
-
-  object MaterialBulkUpdateResponse:
-    def of(plan: MaterialBulkUpdate.UpdatePlan, dryRun: Boolean): MaterialBulkUpdateResponse =
-      MaterialBulkUpdateResponse(
-        dryRun,
-        plan.updates.size,
-        plan.updates.count(_.adjustment.isDefined),
-        plan.unchanged.size,
-        plan.unknown,
-        plan.ignored,
-        plan.problems.map(_.message),
-        plan.updates.map(update => MaterialChangeDto(update.code, update.after.description, update.changes)),
-      )
+  given materialBulkUpdateResponseCompanionOps: AnyRef with
+    extension (companion: WarehouseDtos.MaterialBulkUpdateResponse.type)
+      def of(plan: MaterialBulkUpdate.UpdatePlan, dryRun: Boolean): MaterialBulkUpdateResponse =
+        MaterialBulkUpdateResponse(
+          dryRun,
+          plan.updates.size,
+          plan.updates.count(_.adjustment.isDefined),
+          plan.unchanged.size,
+          plan.unknown,
+          plan.ignored,
+          plan.problems.map(_.message),
+          plan.updates.map(update => MaterialChangeDto(update.code, update.after.description, update.changes)),
+        )
 
   private def describeInvariant(error: MaterialError): String = error match
     case MaterialError.DuplicateMpn(_, code) => duplicateMpnMessage(code)
     case other => other.toString
 
-  given Codec[MpnDto] = deriveCodec
-  given Codec[MaterialRequest] = deriveCodec
-  given Codec[MaterialSupplierDto] = deriveCodec
-  given Codec[StockDto] = deriveCodec
-  given Codec[MaterialResponse] = deriveCodec
-  given Codec[MaterialImportResponse] = deriveCodec
-  given Codec[MaterialChangeDto] = deriveCodec
-  given Codec[MaterialBulkUpdateResponse] = deriveCodec
   given Schema[MpnDto] = Schema.derived
   given Schema[MaterialRequest] = Schema.derived
   given Schema[MaterialSupplierDto] = Schema.derived

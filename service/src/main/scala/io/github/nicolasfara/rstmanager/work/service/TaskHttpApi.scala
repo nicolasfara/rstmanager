@@ -2,6 +2,7 @@ package io.github.nicolasfara.rstmanager.work.service
 
 import java.util.UUID
 
+import io.github.nicolasfara.rstmanager.api.WorkDtos
 import io.github.nicolasfara.rstmanager.hr.domain.EmployeeId
 import io.github.nicolasfara.rstmanager.service.auth.Role
 import io.github.nicolasfara.rstmanager.service.http.{ ApiError, ApiSecurity, Secured }
@@ -10,8 +11,6 @@ import io.github.nicolasfara.rstmanager.work.domain.task.{ Task, TaskError, Task
 import cats.data.ValidatedNec
 import cats.effect.IO
 import cats.syntax.all.*
-import io.circe.Codec
-import io.circe.generic.semiauto.deriveCodec
 import sttp.model.StatusCode
 import sttp.tapir.*
 import sttp.tapir.json.circe.*
@@ -19,20 +18,23 @@ import sttp.tapir.server.ServerEndpoint
 
 /** JSON DTOs, tapir endpoints, and http4s server logic for the task catalog CRUD API. */
 object TaskHttpApi:
+  export io.github.nicolasfara.rstmanager.api.WorkDtos.{ TaskRequest, TaskResponse }
+
   import ApiError.ApiFailure
 
-  final case class TaskRequest(name: String, description: Option[String], requiredMinutes: Int, defaultEmployeeId: Option[UUID] = None):
-    def toDomain(id: UUID): ValidatedNec[String, Task] =
-      Task.createTask(TaskId(id), name, description, requiredMinutes, defaultEmployeeId.map(EmployeeId(_)))
+  given taskRequestOps: AnyRef with
+    extension (dto: TaskRequest)
+      def toDomain(id: UUID): ValidatedNec[String, Task] =
+        import dto.*
+        Task.createTask(TaskId(id), name, description, requiredMinutes, defaultEmployeeId.map(EmployeeId(_)))
 
-  object TaskRequest:
-    val example: TaskRequest = TaskRequest("Cutting", Some("Cut raw material to size"), 480, None)
+  given taskRequestCompanionOps: AnyRef with
+    extension (companion: WorkDtos.TaskRequest.type) def example: TaskRequest = TaskRequest("Cutting", Some("Cut raw material to size"), 480, None)
 
-  final case class TaskResponse(id: UUID, name: String, description: Option[String], requiredMinutes: Int, defaultEmployeeId: Option[UUID])
-
-  object TaskResponse:
-    def fromDomain(task: Task): TaskResponse =
-      TaskResponse(task.id.value, task.name, task.taskDescription, task.requiredDuration.value, task.defaultEmployeeId.map(_.value))
+  given taskResponseCompanionOps: AnyRef with
+    extension (companion: WorkDtos.TaskResponse.type)
+      def fromDomain(task: Task): TaskResponse =
+        TaskResponse(task.id.value, task.name, task.taskDescription, task.requiredDuration.value, task.defaultEmployeeId.map(_.value))
 
   /** The answer to a rejected command on task `id`. */
   private[service] def failure(error: TaskError, id: UUID): ApiFailure = error match
@@ -40,8 +42,6 @@ object TaskHttpApi:
     case TaskError.TaskNotFound => ApiError.notFound("La task richiesta non esiste.", List(id.toString))
     case TaskError.TaskIdMismatch => ApiError.conflict("task-id-mismatch", "L'id della task non corrisponde alla task indicata nel percorso.", Nil)
 
-  given Codec[TaskRequest] = deriveCodec
-  given Codec[TaskResponse] = deriveCodec
   given Schema[TaskRequest] = Schema.derived
   given Schema[TaskResponse] = Schema.derived
 

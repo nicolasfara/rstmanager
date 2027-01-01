@@ -17,7 +17,7 @@
 
 ## Definition of done
 
-1. La vertical slice è completa: dominio → app/http → mirror DTO + ApiClient →
+1. La vertical slice è completa: dominio → DTO in `shared` → app/http → ApiClient →
    UI → test (vedi la skill `new-aggregate` per l'ordine).
 2. `scripts/check.sh` è verde: guardia delle regole, scalafix, scalafmt e test
    dei moduli toccati. Prima della PR: `scripts/check.sh --ci` (come la CI).

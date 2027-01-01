@@ -4,7 +4,7 @@ import java.util.UUID
 
 import scala.math.BigDecimal.RoundingMode
 
-import io.gitbub.nicolasfara.rstmanager.api.Dtos.{
+import io.github.nicolasfara.rstmanager.api.Dtos.{
   CatalogMaterialDto,
   CatalogMaterialResponse,
   MaterialLineDto,

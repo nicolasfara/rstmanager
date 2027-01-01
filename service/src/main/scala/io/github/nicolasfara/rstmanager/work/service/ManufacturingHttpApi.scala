@@ -2,6 +2,7 @@ package io.github.nicolasfara.rstmanager.work.service
 
 import java.util.UUID
 
+import io.github.nicolasfara.rstmanager.api.WorkDtos
 import io.github.nicolasfara.rstmanager.hr.domain.EmployeeId
 import io.github.nicolasfara.rstmanager.service.auth.Role
 import io.github.nicolasfara.rstmanager.service.http.{ ApiError, ApiSecurity, Secured }
@@ -23,8 +24,6 @@ import io.github.nicolasfara.rstmanager.work.service.TaskHttpApi.TaskResponse
 import cats.data.ValidatedNec
 import cats.effect.IO
 import cats.syntax.all.*
-import io.circe.Codec
-import io.circe.generic.semiauto.deriveCodec
 import org.typelevel.log4cats.slf4j.Slf4jLogger
 import sttp.model.StatusCode
 import sttp.tapir.*
@@ -33,171 +32,144 @@ import sttp.tapir.server.ServerEndpoint
 
 /** JSON DTOs, tapir endpoints, and http4s server logic for the manufacturing catalog CRUD API. */
 object ManufacturingHttpApi:
+  export io.github.nicolasfara.rstmanager.api.WorkDtos.{
+    CatalogMaterialDto,
+    CatalogMaterialResponse,
+    ManufacturingCatalogDependencyDto as ManufacturingDependencyDto,
+    ManufacturingCatalogRequest as ManufacturingRequest,
+    ManufacturingCatalogResponse as ManufacturingResponse,
+    TaskDefaultEmployeeDto,
+    TaskDurationOverrideDto,
+  }
+
   import ApiError.ApiFailure
   import TaskHttpApi.given
 
   private val logger = Slf4jLogger.getLogger[IO]
 
-  final case class ManufacturingDependencyDto(taskId: UUID, dependsOn: List[UUID])
-
-  object ManufacturingDependencyDto:
-    val example: ManufacturingDependencyDto =
-      ManufacturingDependencyDto(
-        UUID.fromString("00000000-0000-0000-0000-000000000302").nn,
-        List(UUID.fromString("00000000-0000-0000-0000-000000000301").nn),
-      )
-
-  /** Default employee proposed for one task of the template when the manufacturing is scheduled inside an order. */
-  final case class TaskDefaultEmployeeDto(taskId: UUID, employeeId: UUID)
-
-  object TaskDefaultEmployeeDto:
-    val example: TaskDefaultEmployeeDto =
-      TaskDefaultEmployeeDto(
-        UUID.fromString("00000000-0000-0000-0000-000000000301").nn,
-        UUID.fromString("00000000-0000-0000-0000-000000000101").nn,
-      )
-
-  /**
-   * Per-task override of the effort (in minutes) proposed when the template is scheduled inside an order; absent tasks fall back to the task-catalog
-   * duration.
-   */
-  final case class TaskDurationOverrideDto(taskId: UUID, minutes: Int)
-
-  object TaskDurationOverrideDto:
-    val example: TaskDurationOverrideDto =
-      TaskDurationOverrideDto(UUID.fromString("00000000-0000-0000-0000-000000000301").nn, 360)
-
-  /**
-   * A warehouse material consumed by **one** unit of the template: `quantity` is a decimal string with at most 3 decimals, in the material's unit of
-   * measure (whole for pieces and packs).
-   */
-  final case class CatalogMaterialDto(materialId: UUID, quantity: String)
-
-  object CatalogMaterialDto:
-    val example: CatalogMaterialDto = CatalogMaterialDto(UUID.fromString("00000000-0000-0000-0000-000000000c01").nn, "2.500")
-
-  /** A material of the template, with the material master data as the warehouse knows it now (none when it is not known). */
-  final case class CatalogMaterialResponse(
-      materialId: UUID,
-      internalCode: Option[String],
-      description: Option[String],
-      unit: Option[String],
-      archived: Boolean,
-      quantity: String,
-  )
-
-  object CatalogMaterialResponse:
-    def fromDomain(material: ManufacturingMaterial, materials: Map[MaterialId, StoredMaterial]): CatalogMaterialResponse =
-      val stored = materials.get(material.materialId)
-      CatalogMaterialResponse(
-        material.materialId.value,
-        stored.map(_.info.internalCode),
-        stored.map(_.info.description),
-        stored.map(_.info.unit.wireName),
-        stored.exists(_.archived),
-        material.quantity.toDecimalString,
-      )
-
-  final case class ManufacturingRequest(
-      code: String,
-      name: String,
-      description: Option[String],
-      taskIds: List[UUID],
-      dependencies: List[ManufacturingDependencyDto],
-      defaultEmployees: Option[List[TaskDefaultEmployeeDto]] = None,
-      taskDurations: Option[List[TaskDurationOverrideDto]] = None,
-      materials: Option[List[CatalogMaterialDto]] = None,
-  ):
-    /** The warehouse materials named by the material lines. */
-    def materialIds: List[MaterialId] = materials.getOrElse(Nil).map(line => MaterialId(line.materialId)).distinct
-
-    /**
-     * The template, with its materials checked against the warehouse `catalog` (see [[MaterialCatalog.resolveQuantities]]): a material of the
-     * `current` template may stay archived, a new one must be active. Absent `materials` keep the `current` ones as they are (none on a create); an
-     * empty list clears them.
-     */
-    def toDomain(id: UUID, catalog: MaterialCatalog, current: List[ManufacturingMaterial]): ValidatedNec[String, Manufacturing] =
-      val dependencyGraph = dependencies.foldLeft(ManufacturingDependencies()) { (current, dependency) =>
-        current.addTaskDependencies(TaskId(dependency.taskId), dependency.dependsOn.map(TaskId(_)).toSet)
-      }
-      val resolvedMaterials = materials.fold(current.validNec[String]) { lines =>
-        catalog
-          .resolveQuantities("materials", lines.map(line => line.materialId -> line.quantity), current.map(_.materialId).toSet)
-          .map(_.map(ManufacturingMaterial.apply))
-      }
-      resolvedMaterials.andThen { lines =>
-        Manufacturing.createManufacturing(
-          ManufacturingId(id),
-          code,
-          name,
-          description,
-          taskIds.map(TaskId(_)),
-          dependencyGraph,
-          defaultEmployees.getOrElse(Nil).map(entry => TaskId(entry.taskId) -> EmployeeId(entry.employeeId)).toMap,
-          taskDurations.getOrElse(Nil).map(entry => TaskId(entry.taskId) -> entry.minutes).toMap,
-          lines,
-        )
-      }
-    end toDomain
-  end ManufacturingRequest
-
-  object ManufacturingRequest:
-    val example: ManufacturingRequest =
-      ManufacturingRequest(
-        "MFG-2026-001",
-        "Serramento standard",
-        Some("Ciclo standard per serramenti in alluminio"),
-        List(
-          UUID.fromString("00000000-0000-0000-0000-000000000301").nn,
+  given manufacturingDependencyDtoCompanionOps: AnyRef with
+    extension (companion: WorkDtos.ManufacturingCatalogDependencyDto.type)
+      def example: ManufacturingDependencyDto =
+        ManufacturingDependencyDto(
           UUID.fromString("00000000-0000-0000-0000-000000000302").nn,
-        ),
-        List(ManufacturingDependencyDto.example),
-        Some(List(TaskDefaultEmployeeDto.example)),
-        Some(List(TaskDurationOverrideDto.example)),
-        Some(List(CatalogMaterialDto.example)),
-      )
+          List(UUID.fromString("00000000-0000-0000-0000-000000000301").nn),
+        )
 
-  final case class ManufacturingResponse(
-      id: UUID,
-      code: String,
-      name: String,
-      description: Option[String],
-      taskIds: List[UUID],
-      tasks: List[TaskResponse],
-      dependencies: List[ManufacturingDependencyDto],
-      totalRequiredMinutes: Int,
-      defaultEmployees: List[TaskDefaultEmployeeDto] = Nil,
-      taskDurations: List[TaskDurationOverrideDto] = Nil,
-      materials: List[CatalogMaterialResponse] = Nil,
-  )
+  given taskDefaultEmployeeDtoCompanionOps: AnyRef with
+    extension (companion: WorkDtos.TaskDefaultEmployeeDto.type)
+      def example: TaskDefaultEmployeeDto =
+        TaskDefaultEmployeeDto(
+          UUID.fromString("00000000-0000-0000-0000-000000000301").nn,
+          UUID.fromString("00000000-0000-0000-0000-000000000101").nn,
+        )
 
-  object ManufacturingResponse:
-    def fromDomain(manufacturing: Manufacturing, tasks: List[Task], materials: Map[MaterialId, StoredMaterial]): ManufacturingResponse =
-      val taskResponses = tasks.map(TaskResponse.fromDomain)
-      // Effective per-task minutes, applying the manufacturing's override where present, falling back to the task-catalog duration.
-      val minutesByTask = tasks.map(task => task.id -> manufacturing.durationForTask(task.id, task.requiredDuration).value).toMap
-      ManufacturingResponse(
-        manufacturing.id.value,
-        manufacturing.code,
-        manufacturing.name,
-        manufacturing.description,
-        manufacturing.taskIds.toList.map(_.value),
-        taskResponses,
-        manufacturing.dependencies.toEdgePairs
-          .groupMap(_._1)(_._2)
-          .toList
-          .map((taskId, dependsOn) => ManufacturingDependencyDto(taskId.value, dependsOn.map(_.value))),
-        manufacturing.taskIds.toList.flatMap(minutesByTask.get).sum,
-        manufacturing.taskIds.toList.flatMap(taskId =>
-          manufacturing.defaultEmployees.get(taskId).map(employeeId => TaskDefaultEmployeeDto(taskId.value, employeeId.value)),
-        ),
-        manufacturing.taskIds.toList.flatMap(taskId =>
-          manufacturing.taskDurations.get(taskId).map(duration => TaskDurationOverrideDto(taskId.value, duration.value)),
-        ),
-        manufacturing.materials.map(CatalogMaterialResponse.fromDomain(_, materials)),
-      )
-    end fromDomain
-  end ManufacturingResponse
+  given taskDurationOverrideDtoCompanionOps: AnyRef with
+    extension (companion: WorkDtos.TaskDurationOverrideDto.type)
+      def example: TaskDurationOverrideDto =
+        TaskDurationOverrideDto(UUID.fromString("00000000-0000-0000-0000-000000000301").nn, 360)
+
+  given catalogMaterialDtoCompanionOps: AnyRef with
+    extension (companion: WorkDtos.CatalogMaterialDto.type)
+      def example: CatalogMaterialDto = CatalogMaterialDto(UUID.fromString("00000000-0000-0000-0000-000000000c01").nn, "2.500")
+
+  given catalogMaterialResponseCompanionOps: AnyRef with
+    extension (companion: WorkDtos.CatalogMaterialResponse.type)
+      def fromDomain(material: ManufacturingMaterial, materials: Map[MaterialId, StoredMaterial]): CatalogMaterialResponse =
+        val stored = materials.get(material.materialId)
+        CatalogMaterialResponse(
+          material.materialId.value,
+          stored.map(_.info.internalCode),
+          stored.map(_.info.description),
+          stored.map(_.info.unit.wireName),
+          stored.exists(_.archived),
+          material.quantity.toDecimalString,
+        )
+
+  given manufacturingRequestOps: AnyRef with
+    extension (dto: ManufacturingRequest)
+      /** The warehouse materials named by the material lines. */
+      def materialIds: List[MaterialId] =
+        import dto.*
+        materials.getOrElse(Nil).map(line => MaterialId(line.materialId)).distinct
+
+      /**
+       * The template, with its materials checked against the warehouse `catalog` (see [[MaterialCatalog.resolveQuantities]]): a material of the
+       * `current` template may stay archived, a new one must be active. Absent `materials` keep the `current` ones as they are (none on a create); an
+       * empty list clears them.
+       */
+      def toDomain(id: UUID, catalog: MaterialCatalog, current: List[ManufacturingMaterial]): ValidatedNec[String, Manufacturing] =
+        import dto.*
+        val dependencyGraph = dependencies.foldLeft(ManufacturingDependencies()) { (current, dependency) =>
+          current.addTaskDependencies(TaskId(dependency.taskId), dependency.dependsOn.map(TaskId(_)).toSet)
+        }
+        val resolvedMaterials = materials.fold(current.validNec[String]) { lines =>
+          catalog
+            .resolveQuantities("materials", lines.map(line => line.materialId -> line.quantity), current.map(_.materialId).toSet)
+            .map(_.map(ManufacturingMaterial.apply))
+        }
+        resolvedMaterials.andThen { lines =>
+          Manufacturing.createManufacturing(
+            ManufacturingId(id),
+            code,
+            name,
+            description,
+            taskIds.map(TaskId(_)),
+            dependencyGraph,
+            defaultEmployees.getOrElse(Nil).map(entry => TaskId(entry.taskId) -> EmployeeId(entry.employeeId)).toMap,
+            taskDurations.getOrElse(Nil).map(entry => TaskId(entry.taskId) -> entry.minutes).toMap,
+            lines,
+          )
+        }
+      end toDomain
+    end extension
+  end manufacturingRequestOps
+
+  given manufacturingRequestCompanionOps: AnyRef with
+    extension (companion: WorkDtos.ManufacturingCatalogRequest.type)
+      def example: ManufacturingRequest =
+        ManufacturingRequest(
+          "MFG-2026-001",
+          "Serramento standard",
+          Some("Ciclo standard per serramenti in alluminio"),
+          List(
+            UUID.fromString("00000000-0000-0000-0000-000000000301").nn,
+            UUID.fromString("00000000-0000-0000-0000-000000000302").nn,
+          ),
+          List(ManufacturingDependencyDto.example),
+          Some(List(TaskDefaultEmployeeDto.example)),
+          Some(List(TaskDurationOverrideDto.example)),
+          Some(List(CatalogMaterialDto.example)),
+        )
+
+  given manufacturingResponseCompanionOps: AnyRef with
+    extension (companion: WorkDtos.ManufacturingCatalogResponse.type)
+      def fromDomain(manufacturing: Manufacturing, tasks: List[Task], materials: Map[MaterialId, StoredMaterial]): ManufacturingResponse =
+        val taskResponses = tasks.map(TaskResponse.fromDomain)
+        // Effective per-task minutes, applying the manufacturing's override where present, falling back to the task-catalog duration.
+        val minutesByTask = tasks.map(task => task.id -> manufacturing.durationForTask(task.id, task.requiredDuration).value).toMap
+        ManufacturingResponse(
+          manufacturing.id.value,
+          manufacturing.code,
+          manufacturing.name,
+          manufacturing.description,
+          manufacturing.taskIds.toList.map(_.value),
+          taskResponses,
+          manufacturing.dependencies.toEdgePairs
+            .groupMap(_._1)(_._2)
+            .toList
+            .map((taskId, dependsOn) => ManufacturingDependencyDto(taskId.value, dependsOn.map(_.value))),
+          manufacturing.taskIds.toList.flatMap(minutesByTask.get).sum,
+          manufacturing.taskIds.toList.flatMap(taskId =>
+            manufacturing.defaultEmployees.get(taskId).map(employeeId => TaskDefaultEmployeeDto(taskId.value, employeeId.value)),
+          ),
+          manufacturing.taskIds.toList.flatMap(taskId =>
+            manufacturing.taskDurations.get(taskId).map(duration => TaskDurationOverrideDto(taskId.value, duration.value)),
+          ),
+          manufacturing.materials.map(CatalogMaterialResponse.fromDomain(_, materials)),
+        )
+      end fromDomain
+    end extension
+  end manufacturingResponseCompanionOps
 
   /** The answer to a rejected command on template `id`. */
   private def manufacturingNotFound(id: UUID): ApiFailure = ApiError.notFound("La lavorazione richiesta non esiste.", List(id.toString))
@@ -209,13 +181,6 @@ object ManufacturingHttpApi:
     case ManufacturingError.ManufacturingIdMismatch =>
       ApiError.conflict("manufacturing-id-mismatch", "L'id della lavorazione non corrisponde alla lavorazione indicata nel percorso.", Nil)
 
-  given Codec[ManufacturingDependencyDto] = deriveCodec
-  given Codec[TaskDefaultEmployeeDto] = deriveCodec
-  given Codec[TaskDurationOverrideDto] = deriveCodec
-  given Codec[CatalogMaterialDto] = deriveCodec
-  given Codec[CatalogMaterialResponse] = deriveCodec
-  given Codec[ManufacturingRequest] = deriveCodec
-  given Codec[ManufacturingResponse] = deriveCodec
   given Schema[ManufacturingDependencyDto] = Schema.derived
   given Schema[TaskDefaultEmployeeDto] = Schema.derived
   given Schema[TaskDurationOverrideDto] = Schema.derived

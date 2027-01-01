@@ -1,6 +1,6 @@
 package io.gitbub.nicolasfara.rstmanager.ui
 
-import io.gitbub.nicolasfara.rstmanager.api.Dtos.{ CustomerResponse, EmployeeResponse }
+import io.github.nicolasfara.rstmanager.api.Dtos.{ CustomerResponse, EmployeeResponse }
 
 /** How the pages name the records they reference, and the employee choices of their selects. */
 object Names:

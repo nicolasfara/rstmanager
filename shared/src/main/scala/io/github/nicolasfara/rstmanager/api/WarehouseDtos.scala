@@ -1,15 +1,15 @@
-package io.gitbub.nicolasfara.rstmanager.api
+package io.github.nicolasfara.rstmanager.api
 
 import java.util.UUID
+
+import io.github.nicolasfara.rstmanager.api.Dtos.withDefaults
 
 import io.circe.Codec
 import io.circe.derivation.ConfiguredCodec
 import io.circe.generic.semiauto.deriveCodec
-import io.gitbub.nicolasfara.rstmanager.api.Dtos.withDefaults
 
 /**
- * The API DTO mirrors of the warehouse (suppliers, materials, stock movements, delivery notes, reports, material requirements), re-exported by
- * [[Dtos]].
+ * The API DTOs of the warehouse (suppliers, materials, stock movements, delivery notes, reports, material requirements), re-exported by [[Dtos]].
  */
 object WarehouseDtos:
   // ---- Warehouse ---------------------------------------------------------------------------------

@@ -5,7 +5,7 @@ import java.util.UUID
 import io.github.nicolasfara.rstmanager.hr.domain.Employee
 import io.github.nicolasfara.rstmanager.hr.domain.calendar.CompanyCalendar
 import io.github.nicolasfara.rstmanager.planning.{ PlanningError, PlanningRequest, PlanningRequestId, PlanningTrigger }
-import io.github.nicolasfara.rstmanager.planning.service.PlanningApiDtos.PlanningDomainErrorDto
+import io.github.nicolasfara.rstmanager.planning.service.PlanningApiDtos.{ PlanningDomainErrorDto, given }
 import io.github.nicolasfara.rstmanager.time.DateTimes.*
 import io.github.nicolasfara.rstmanager.work.domain.order.Order
 

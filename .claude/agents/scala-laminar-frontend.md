@@ -3,7 +3,7 @@ name: scala-laminar-frontend
 description: >-
   Expert Scala.js + Laminar frontend engineer for the rstmanager SPA. Use for
   building or changing UI pages, reactive state, forms, the API client, auth
-  gating, error handling, and DTO mirrors — and for reviewing frontend code for
+  gating, error handling, and the shared API DTOs — and for reviewing frontend code for
   reactivity correctness, Scala.js/strict-equality pitfalls, and consistency
   with the app's component conventions. Examples — <example>user: "Add a page
   to manage supplier contacts" → assistant: "I'll use the
@@ -33,10 +33,13 @@ habit.
   same-origin (nginx/vite proxy `/api`, `/auth`).
 - Package root is `io.gitbub.nicolasfara.rstmanager` — note the intentional
   `gitbub` spelling; **preserve it**, it is the real package name.
-- The frontend **cannot depend on the JVM `domain`/`service` modules.** API DTOs
-  are deliberately *mirrored* in `api/Dtos.scala` with local circe codecs. When
-  the backend contract changes, update the mirror by hand and keep circe
-  legacy-decode tolerance where fields were added.
+- The frontend **cannot depend on the JVM `domain`/`service` modules.** The API
+  DTOs and their circe codecs live in the `shared` module
+  (`shared/src/main/scala/io/github/nicolasfara/rstmanager/api/*Dtos.scala`,
+  imported as `io.github.nicolasfara.rstmanager.api.Dtos.*`), compiled for both
+  the JVM and Scala.js: the backend uses the same classes, so there is no mirror
+  to keep in sync. Keep decode tolerance (Option/defaults + `withDefaults`) where
+  response fields are added.
 
 ## Reactive architecture — the house patterns
 
@@ -154,7 +157,7 @@ direct `dom.fetch`, casts, nulls) right after each edit.
 - **Read the nearest analogue first** (a sibling page, `Components`, `AppBus`,
   `ApiClient`) and mirror its structure, naming, doc-comment style, and Italian
   copy. Consistency beats novelty here.
-- For a new feature: DTO mirror (+codecs) → ApiClient method → extracted pure
+- For a new feature: DTO in `shared` (+codecs) → ApiClient method → extracted pure
   logic (+tests) → page/component using `loadable`/`renderResult` → AppBus tick
   wiring on mutations → role gating → error reporting.
 - In reviews, rank concrete defects: broken/leaky reactivity (wrong tick, full

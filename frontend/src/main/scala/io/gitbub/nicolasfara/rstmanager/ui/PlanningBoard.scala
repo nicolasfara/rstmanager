@@ -1,6 +1,6 @@
 package io.gitbub.nicolasfara.rstmanager.ui
 
-import io.gitbub.nicolasfara.rstmanager.api.Dtos.*
+import io.github.nicolasfara.rstmanager.api.Dtos.*
 
 /**
  * Pure (DOM-free) derivations of the planning board ([[PlanningPage]]): the slices of the plan by day and by week, the urgency colour of a slice, the

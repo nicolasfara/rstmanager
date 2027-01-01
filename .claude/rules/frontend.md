@@ -13,7 +13,7 @@ per l'usabilità `ux-designer`. **Riferimento**: `ui/warehouse/SupplierForm.scal
 ## Stratificazione
 
 ```
-api/Dtos.scala        mirror a mano dei DTO del backend + codec circe (tolleranti)
+shared/…/api/*Dtos     DTO dell'API e codec circe, condivisi col backend (modulo `shared`)
 api/ApiClient.scala   unico punto che parla HTTP: Future[Result[A]], dedup, cache, 401
 ui/AppBus.scala       tick per dominio: l'unico meccanismo di refresh
 ui/XForm.scala        stato PURO del form (State, request, issues, fromResponse): niente Var né DOM

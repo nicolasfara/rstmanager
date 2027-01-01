@@ -2,8 +2,9 @@ package io.gitbub.nicolasfara.rstmanager.ui
 
 import java.util.UUID
 
+import io.github.nicolasfara.rstmanager.api.Dtos.*
+
 import io.gitbub.nicolasfara.rstmanager.Equality.given
-import io.gitbub.nicolasfara.rstmanager.api.Dtos.*
 import io.gitbub.nicolasfara.rstmanager.ui.FormValidation.FieldIssue
 import io.gitbub.nicolasfara.rstmanager.ui.ManufacturingCatalogForm.{ Field, TaskRow }
 import org.scalatest.funsuite.AnyFunSuite

@@ -2,8 +2,9 @@ package io.gitbub.nicolasfara.rstmanager.ui
 
 import java.util.UUID
 
+import io.github.nicolasfara.rstmanager.api.Dtos.{ DelayedManufacturingDto, DelayedOrderDto, ManufacturingResponse, OrderResponse }
+
 import io.gitbub.nicolasfara.rstmanager.Equality.given
-import io.gitbub.nicolasfara.rstmanager.api.Dtos.{ DelayedManufacturingDto, DelayedOrderDto, ManufacturingResponse, OrderResponse }
 
 /**
  * Pure (DOM-free) grouping of the planning delays shown by the "Ritardi da verificare" section: one group per order, with the order's own delay (if

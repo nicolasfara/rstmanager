@@ -5,9 +5,10 @@ import java.util.UUID
 import scala.concurrent.ExecutionContext.Implicits.global
 import scala.concurrent.Future
 
+import io.github.nicolasfara.rstmanager.api.Dtos.*
+
 import com.raquo.laminar.api.L.*
 import io.gitbub.nicolasfara.rstmanager.api.ApiClient
-import io.gitbub.nicolasfara.rstmanager.api.Dtos.*
 import io.gitbub.nicolasfara.rstmanager.ui.Components.*
 import io.gitbub.nicolasfara.rstmanager.ui.FormValidation.messageFor
 import io.gitbub.nicolasfara.rstmanager.ui.TaskProgressForm.{ Field, Mode }

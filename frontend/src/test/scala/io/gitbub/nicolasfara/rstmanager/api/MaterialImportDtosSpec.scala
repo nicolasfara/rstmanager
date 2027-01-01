@@ -1,11 +1,11 @@
 package io.gitbub.nicolasfara.rstmanager.api
 
+import io.github.nicolasfara.rstmanager.api.Dtos.*
+
 import io.circe.parser.decode
 import io.circe.syntax.*
 import org.scalatest.funsuite.AnyFunSuite
 import org.scalatest.matchers.should.Matchers
-
-import Dtos.*
 
 /** Wire format of the material import response, as sent by `POST /warehouse/materials/import`. */
 final class MaterialImportDtosSpec extends AnyFunSuite with Matchers:

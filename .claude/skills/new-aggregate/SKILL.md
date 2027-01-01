@@ -74,7 +74,7 @@ prodotto è ambigua, chiedi prima di procedere.
 ## 4. Frontend (se la risorsa ha una UI)
 
 Delega all'agente `scala-laminar-frontend` o segui la skill `new-frontend-form`:
-mirror DTO in `api/Dtos.scala` → metodi in `ApiClient` → tick in `AppBus` →
+DTO in `shared/…/api/XDtos.scala` → metodi in `ApiClient` → tick in `AppBus` →
 `XForm` (puro) + `XFormSpec` → `XFormView` → `XTab`/`XPage` con ricerca e
 paginazione → voce di navigazione e role gating.
 

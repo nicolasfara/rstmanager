@@ -2,6 +2,7 @@ package io.github.nicolasfara.rstmanager.work.service
 
 import java.util.UUID
 
+import io.github.nicolasfara.rstmanager.api.WorkDtos
 import io.github.nicolasfara.rstmanager.warehouse.domain.{ Quantity, UnitPrice }
 import io.github.nicolasfara.rstmanager.warehouse.domain.material.MaterialId
 import io.github.nicolasfara.rstmanager.warehouse.service.MaterialApp.StoredMaterial
@@ -11,36 +12,36 @@ import io.github.nicolasfara.rstmanager.work.domain.task.scheduled.ScheduledTask
 
 import cats.data.ValidatedNec
 import cats.syntax.all.*
-import io.circe.Codec
-import io.circe.generic.semiauto.deriveCodec
 import io.github.iltotore.iron.*
 import sttp.tapir.Schema
 
 /** The material lines of the order API: request lines, their resolution against the warehouse ([[MaterialCatalog]]) and the response lines. */
 object OrderMaterialDtos:
-  /**
-   * A material line of a request: a warehouse material and the quantity used (decimal string, at most 3 decimals). A missing `unitPrice` keeps the
-   * price already frozen for the material in the manufacturing, or else freezes the material's current customer price.
-   */
-  final case class MaterialLineDto(materialId: UUID, quantity: String, unitPrice: Option[String])
+  export io.github.nicolasfara.rstmanager.api.WorkDtos.{ MaterialLineDto, MaterialLineResponse, MaterialsUpdateRequest }
 
-  object MaterialLineDto:
-    val example: MaterialLineDto = MaterialLineDto(UUID.fromString("00000000-0000-0000-0000-000000000c01").nn, "2.500", None)
+  given materialLineDtoCompanionOps: AnyRef with
+    extension (companion: WorkDtos.MaterialLineDto.type)
+      def example: MaterialLineDto = MaterialLineDto(UUID.fromString("00000000-0000-0000-0000-000000000c01").nn, "2.500", None)
 
   /** Replaces the materials of a manufacturing. */
-  final case class MaterialsUpdateRequest(materials: List[MaterialLineDto]):
-    def materialIds: List[MaterialId] = materials.map(line => MaterialId(line.materialId)).distinct
+  given materialsUpdateRequestOps: AnyRef with
+    extension (dto: MaterialsUpdateRequest)
+      def materialIds: List[MaterialId] =
+        import dto.*
+        materials.map(line => MaterialId(line.materialId)).distinct
 
-    def toCommand(manufacturingId: UUID, catalog: MaterialCatalog, current: List[ScheduledMaterial]): ValidatedNec[String, OrderService.Command] =
-      catalog
-        .resolve("materials", materials, current)
-        .map(OrderService.Command.SetManufacturingMaterials(ScheduledManufacturingId(manufacturingId), _))
+      def toCommand(manufacturingId: UUID, catalog: MaterialCatalog, current: List[ScheduledMaterial]): ValidatedNec[String, OrderService.Command] =
+        import dto.*
+        catalog
+          .resolve("materials", materials, current)
+          .map(OrderService.Command.SetManufacturingMaterials(ScheduledManufacturingId(manufacturingId), _))
 
-  object MaterialsUpdateRequest:
-    val example: MaterialsUpdateRequest =
-      MaterialsUpdateRequest(
-        List(MaterialLineDto.example, MaterialLineDto(UUID.fromString("00000000-0000-0000-0000-000000000c02").nn, "4", Some("12.5000"))),
-      )
+  given materialsUpdateRequestCompanionOps: AnyRef with
+    extension (companion: WorkDtos.MaterialsUpdateRequest.type)
+      def example: MaterialsUpdateRequest =
+        MaterialsUpdateRequest(
+          List(MaterialLineDto.example, MaterialLineDto(UUID.fromString("00000000-0000-0000-0000-000000000c02").nn, "4", Some("12.5000"))),
+        )
 
   /**
    * The warehouse materials named by the material lines of a request, as loaded by the service (active and archived ones).
@@ -124,35 +125,20 @@ object OrderMaterialDtos:
     /** No material: only requests without materials pass. */
     val empty: MaterialCatalog = MaterialCatalog(Map.empty)
 
-  /** A material line of a manufacturing, with the material master data as the warehouse knows it now (none when it is not known). */
-  final case class MaterialLineResponse(
-      materialId: UUID,
-      internalCode: Option[String],
-      description: Option[String],
-      unit: Option[String],
-      archived: Boolean,
-      quantity: String,
-      unitPrice: String,
-      lineCost: String,
-  )
-
-  object MaterialLineResponse:
-    def fromDomain(material: ScheduledMaterial, materials: Map[MaterialId, StoredMaterial]): MaterialLineResponse =
-      val stored = materials.get(material.materialId)
-      MaterialLineResponse(
-        material.materialId.value,
-        stored.map(_.info.internalCode),
-        stored.map(_.info.description),
-        stored.map(_.info.unit.wireName),
-        stored.exists(_.archived),
-        material.quantity.toDecimalString,
-        material.unitPrice.toDecimalString,
-        material.lineCost.toDecimalString,
-      )
-
-  given Codec[MaterialLineDto] = deriveCodec
-  given Codec[MaterialsUpdateRequest] = deriveCodec
-  given Codec[MaterialLineResponse] = deriveCodec
+  given materialLineResponseCompanionOps: AnyRef with
+    extension (companion: WorkDtos.MaterialLineResponse.type)
+      def fromDomain(material: ScheduledMaterial, materials: Map[MaterialId, StoredMaterial]): MaterialLineResponse =
+        val stored = materials.get(material.materialId)
+        MaterialLineResponse(
+          material.materialId.value,
+          stored.map(_.info.internalCode),
+          stored.map(_.info.description),
+          stored.map(_.info.unit.wireName),
+          stored.exists(_.archived),
+          material.quantity.toDecimalString,
+          material.unitPrice.toDecimalString,
+          material.lineCost.toDecimalString,
+        )
 
   given Schema[MaterialLineDto] = Schema.derived
   given Schema[MaterialsUpdateRequest] = Schema.derived

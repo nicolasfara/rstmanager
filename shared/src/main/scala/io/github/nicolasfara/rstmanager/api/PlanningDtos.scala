@@ -1,11 +1,11 @@
-package io.gitbub.nicolasfara.rstmanager.api
+package io.github.nicolasfara.rstmanager.api
 
 import java.util.UUID
 
 import io.circe.Codec
 import io.circe.generic.semiauto.deriveCodec
 
-/** The API DTO mirrors of the planning board, its attempts, and the order simulation and feasibility checks, re-exported by [[Dtos]]. */
+/** The API DTOs of the planning board, its attempts, and the order simulation and feasibility checks, re-exported by [[Dtos]]. */
 object PlanningDtos:
   // ---- Planning ----------------------------------------------------------------------------------
 

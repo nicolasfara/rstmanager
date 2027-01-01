@@ -1,11 +1,11 @@
 package io.gitbub.nicolasfara.rstmanager.api
 
+import io.github.nicolasfara.rstmanager.api.Dtos.*
+
 import io.circe.parser.decode
 import io.circe.syntax.*
 import org.scalatest.funsuite.AnyFunSuite
 import org.scalatest.matchers.should.Matchers
-
-import Dtos.*
 
 /** Wire format of the bulk material update response, as sent by `POST /warehouse/materials/bulk-update`. */
 final class MaterialBulkUpdateDtosSpec extends AnyFunSuite with Matchers:

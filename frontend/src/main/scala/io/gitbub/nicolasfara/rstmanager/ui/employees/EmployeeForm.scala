@@ -2,7 +2,8 @@ package io.gitbub.nicolasfara.rstmanager.ui.employees
 
 import java.util.UUID
 
-import io.gitbub.nicolasfara.rstmanager.api.Dtos.{ EmployeeContractDto, EmployeeRequest, EmployeeResponse, HoursOverrideDto }
+import io.github.nicolasfara.rstmanager.api.Dtos.{ EmployeeContractDto, EmployeeRequest, EmployeeResponse, HoursOverrideDto }
+
 import io.gitbub.nicolasfara.rstmanager.ui.{ FormText, Formats, IsoDay }
 import io.gitbub.nicolasfara.rstmanager.ui.FormValidation.{ messages, FieldIssue }
 import io.gitbub.nicolasfara.rstmanager.ui.IsoDay.Ymd

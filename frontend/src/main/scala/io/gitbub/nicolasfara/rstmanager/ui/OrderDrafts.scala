@@ -5,7 +5,7 @@ import java.util.UUID
 import scala.math.BigDecimal.RoundingMode
 import scala.util.Try
 
-import io.gitbub.nicolasfara.rstmanager.api.Dtos.*
+import io.github.nicolasfara.rstmanager.api.Dtos.*
 
 /**
  * Pure transformations from the create-order form drafts to the order-creation DTOs.

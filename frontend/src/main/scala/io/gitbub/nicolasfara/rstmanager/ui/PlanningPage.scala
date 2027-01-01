@@ -4,11 +4,12 @@ import java.util.UUID
 
 import scala.scalajs.js.timers.{ clearInterval, setInterval, SetIntervalHandle }
 
+import io.github.nicolasfara.rstmanager.api.Dtos.*
+
 import com.raquo.laminar.api.L.*
 import com.raquo.laminar.nodes.ChildNode
 import io.gitbub.nicolasfara.rstmanager.Equality.given
 import io.gitbub.nicolasfara.rstmanager.api.ApiClient
-import io.gitbub.nicolasfara.rstmanager.api.Dtos.*
 import io.gitbub.nicolasfara.rstmanager.auth.{ AuthService, Role }
 import io.gitbub.nicolasfara.rstmanager.ui.Components.*
 import io.gitbub.nicolasfara.rstmanager.ui.ManufacturingDetailView.ManufacturingTarget

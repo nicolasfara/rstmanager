@@ -1,6 +1,7 @@
 package io.gitbub.nicolasfara.rstmanager.ui.employees
 
-import io.gitbub.nicolasfara.rstmanager.api.Dtos.ClosureResponse
+import io.github.nicolasfara.rstmanager.api.Dtos.ClosureResponse
+
 import io.gitbub.nicolasfara.rstmanager.ui.{ Formats, IsoDay }
 import io.gitbub.nicolasfara.rstmanager.ui.IsoDay.Ymd
 

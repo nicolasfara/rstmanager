@@ -4,8 +4,9 @@ import java.util.UUID
 
 import scala.annotation.tailrec
 
+import io.github.nicolasfara.rstmanager.api.Dtos.{ ScheduledTaskDto, TaskDependencyDto }
+
 import io.gitbub.nicolasfara.rstmanager.Equality.given
-import io.gitbub.nicolasfara.rstmanager.api.Dtos.{ ScheduledTaskDto, TaskDependencyDto }
 
 /**
  * Pure (DOM-free) layout of the task dependency graph of one manufacturing, drawn by [[TaskGraph]].

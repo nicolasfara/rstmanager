@@ -4,8 +4,9 @@ import java.util.UUID
 
 import scala.collection.mutable
 
+import io.github.nicolasfara.rstmanager.api.Dtos.ScheduledTaskDto
+
 import com.raquo.laminar.api.L.*
-import io.gitbub.nicolasfara.rstmanager.api.Dtos.ScheduledTaskDto
 import io.gitbub.nicolasfara.rstmanager.ui.TaskGraphLayout.{ Edge, Layout }
 import org.scalajs.dom
 

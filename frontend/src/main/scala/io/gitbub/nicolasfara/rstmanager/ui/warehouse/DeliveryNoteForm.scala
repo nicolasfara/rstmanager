@@ -2,14 +2,15 @@ package io.gitbub.nicolasfara.rstmanager.ui.warehouse
 
 import java.util.UUID
 
-import io.gitbub.nicolasfara.rstmanager.Equality.given
-import io.gitbub.nicolasfara.rstmanager.api.Dtos.{
+import io.github.nicolasfara.rstmanager.api.Dtos.{
   DeliveryNoteLineRequest,
   DeliveryNoteRequest,
   DeliveryNoteResponse,
   MaterialResponse,
   SupplierResponse,
 }
+
+import io.gitbub.nicolasfara.rstmanager.Equality.given
 import io.gitbub.nicolasfara.rstmanager.ui.{ FormText, Uuids, WarehouseFormats }
 import io.gitbub.nicolasfara.rstmanager.ui.FormValidation.{ messages, Checked, FieldIssue }
 import io.gitbub.nicolasfara.rstmanager.ui.WarehouseFormats.normalizedCode

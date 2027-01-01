@@ -39,7 +39,8 @@ while IFS= read -r f; do
     domain/*) mods[domain]=1; mods[service]=1 ;;
     service/*) mods[service]=1 ;;
     frontend/*) mods[frontend]=1 ;;
-    build.sbt | project/*) mods[domain]=1; mods[service]=1; mods[frontend]=1 ;;
+    shared/*) mods[sharedJVM]=1; mods[sharedJS]=1; mods[service]=1; mods[frontend]=1 ;;
+    build.sbt | project/*) mods[sharedJVM]=1; mods[sharedJS]=1; mods[domain]=1; mods[service]=1; mods[frontend]=1 ;;
   esac
 done <<< "$changed"
 
@@ -49,7 +50,7 @@ if [[ ${#mods[@]} -eq 0 ]]; then
 fi
 
 ordered=()
-for m in domain service frontend; do [[ -n "${mods[$m]:-}" ]] && ordered+=("$m"); done
+for m in sharedJVM sharedJS domain service frontend; do [[ -n "${mods[$m]:-}" ]] && ordered+=("$m"); done
 echo "Moduli da verificare: ${ordered[*]}"
 
 guard

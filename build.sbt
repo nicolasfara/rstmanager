@@ -61,6 +61,29 @@ inThisBuild(
 //   (baseDirectory.value / "docs").getAbsolutePath,
 // )
 
+/**
+ * The API DTOs and their circe codecs, shared by the backend and the SPA so the JSON contract is written once. A pure cross project: the
+ * same sources (`shared/src`) compile for the JVM (`sharedJVM`, used by `service`) and for Scala.js (`sharedJS`, used by `frontend`). It
+ * depends on circe only: no domain type crosses into it.
+ */
+lazy val shared = crossProject(JSPlatform, JVMPlatform)
+  .crossType(CrossType.Pure)
+  .in(file("shared"))
+  .settings(
+    name := "rstmanager-shared",
+    scalaVersion := scala3Version,
+    scalacOptions ++= projectScalacOptions,
+    libraryDependencies ++= Seq(
+      "io.circe" %% "circe-core" % circeVersion,
+      "io.circe" %% "circe-generic" % circeVersion,
+      "io.circe" %% "circe-parser" % circeVersion % Test,
+      "org.scalatest" %% "scalatest" % "3.2.20" % Test,
+    ),
+  )
+
+lazy val sharedJVM = shared.jvm
+lazy val sharedJS = shared.js
+
 lazy val domain = project
   .in(file("domain"))
   .settings(
@@ -72,7 +95,7 @@ lazy val domain = project
 
 lazy val service = project
   .in(file("service"))
-  .dependsOn(domain % "compile->compile;test->test")
+  .dependsOn(domain % "compile->compile;test->test", sharedJVM)
   .settings(
     name := "rstmanager-service",
     scalaVersion := scala3Version,
@@ -116,6 +139,7 @@ lazy val service = project
 lazy val frontend = project
   .in(file("frontend"))
   .enablePlugins(ScalaJSPlugin)
+  .dependsOn(sharedJS)
   .settings(
     name := "rstmanager",
     scalaVersion := scala3Version,
@@ -125,7 +149,7 @@ lazy val frontend = project
       _.withModuleKind(ModuleKind.ESModule)
     },
     // The frontend is a Scala.js module: under sbt 2 `%%` resolves to Scala.js (sjs1) artifacts here. It cannot depend on
-    // the JVM `domain`/`service` code, so the API DTOs are mirrored locally with circe codecs.
+    // the JVM `domain`/`service` code; the API DTOs come from `sharedJS`.
     libraryDependencies ++= Seq(
       "org.scala-js" %% "scalajs-dom" % "2.8.0",
       "com.raquo" %% "laminar" % "17.2.0",
@@ -139,10 +163,10 @@ lazy val frontend = project
 lazy val root = project
   .in(file("."))
   .enablePlugins(ScalaUnidocPlugin)
-  .aggregate(domain, service, frontend)
+  .aggregate(sharedJVM, sharedJS, domain, service, frontend)
   .settings(
     name := "rstmanager",
-    ScalaUnidoc / unidoc / unidocProjectFilter := inAnyProject -- inProjects(frontend),
+    ScalaUnidoc / unidoc / unidocProjectFilter := inAnyProject -- inProjects(frontend, sharedJS),
     ScalaUnidoc / unidoc / scalacOptions ++= Seq(
       "-project-version",
       version.value,

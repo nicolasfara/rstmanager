@@ -382,7 +382,7 @@ object OrderHttpApi:
       orders: Orders,
       tasks: TaskApp.Store,
   )(id: UUID, request: ManufacturingDto): IO[Either[ApiFailure, OrderResponse]] =
-    IO(UUID.randomUUID().nn).flatMap { manufacturingId =>
+    IO.randomUUID.flatMap { manufacturingId =>
       withCatalog(orders, request.materialIds) { catalog =>
         request.toDomain("manufacturing", manufacturingId, catalog).toEither match
           case Left(errors) => IO.pure(ApiError.validation(errors).asLeft)
@@ -477,7 +477,7 @@ object OrderHttpApi:
     validateTaskIds(tasks, (request.taskId :: request.dependsOn).map(TaskId(_))).flatMap {
       case Some(failure) => IO.pure(failure.asLeft)
       case None =>
-        IO(UUID.randomUUID().nn).flatMap { taskInstanceId =>
+        IO.randomUUID.flatMap { taskInstanceId =>
           request.toCommand(manufacturingId, taskInstanceId).toEither match
             case Left(errors) => IO.pure(ApiError.validation(errors).asLeft)
             case Right(command) => runCommands(orders, id, List(command))

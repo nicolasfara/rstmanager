@@ -1,11 +1,12 @@
 package io.github.nicolasfara.rstmanager.warehouse.service
 
-import java.time.{ Instant, LocalDate }
+import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 import java.util.UUID
 
+import io.github.nicolasfara.rstmanager.planning.service.PlanningClock
 import io.github.nicolasfara.rstmanager.service.http.ApiError
-import io.github.nicolasfara.rstmanager.warehouse.domain.{ Amount, BusinessCalendar, SignedQuantity, UnitOfMeasure, UnitPrice }
+import io.github.nicolasfara.rstmanager.warehouse.domain.{ Amount, SignedQuantity, UnitOfMeasure, UnitPrice }
 import io.github.nicolasfara.rstmanager.warehouse.domain.material.{ MaterialError, MaterialInfo, StockLedger, StockMovement }
 import io.github.nicolasfara.rstmanager.work.domain.manufacturing.scheduled.ScheduledManufacturingId
 import io.github.nicolasfara.rstmanager.work.domain.order.{ Order, OrderId }
@@ -63,8 +64,8 @@ object WarehouseHttpSupport:
   /** An unexpected failure of a warehouse endpoint, logged under `reference` (see [[ApiError.internal]]). */
   def internal(reference: UUID): ApiFailure = ApiError.internal("Errore imprevisto del servizio di magazzino.", reference)
 
-  /** The business day of the current instant: the "today" of a request. */
-  def today: IO[LocalDate] = IO(BusinessCalendar.day(Instant.now().nn))
+  /** The business day of the current instant: the "today" of a request, read from the company clock ([[PlanningClock.business]]). */
+  def today: IO[LocalDate] = PlanningClock.business.today
 
   /** A day as the API writes it: `YYYY-MM-DD`. */
   def formatDay(day: LocalDate): String = day.toString

@@ -19,6 +19,11 @@ SPA non possono divergere.
 
 - **Solo dati e circe.** Niente dominio, iron, cats, tapir o `IO`: il modulo
   deve compilare su Scala.js. Le conversioni stanno nel service.
+- Unica eccezione: il package `api.list`, la semantica pura delle liste paginate
+  sui DTO (`ListQuery`, `Page`, `SearchTerms`, `Sorting`, `ListSearch`, `XList`).
+  Il server la esegue, la SPA usa gli stessi nomi di parametri e colonne. Niente
+  `java.util.Locale`: su Scala.js non esiste e se ne accorge solo il linker
+  (usa `LowerCase`), quindi prova anche `sbt sharedJS/test`.
 - Un file per bounded context (`HrDtos`, `CustomerDtos`, `WorkDtos`,
   `PlanningDtos`, `WarehouseDtos`), riesportato da `Dtos`. I codec stanno
   nell'oggetto che contiene il DTO: si trovano dall'implicit scope, senza

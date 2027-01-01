@@ -55,7 +55,7 @@ object PlanningPage:
     val planningTick: Signal[Any] = AppBus.planningTicks.combineWith(pollTick.signal)
 
     val planningData = loadable(planningTick)(() => ApiClient.currentPlanning())
-    val ordersData = loadable(AppBus.ordersTicks)(() => ApiClient.listOrders())
+    val ordersData = loadable(AppBus.ordersTicks)(() => ApiClient.listActiveOrders())
     val employeesData = loadable(AppBus.employeesTicks)(() => ApiClient.listEmployees())
     val customersData = loadable(AppBus.customersTicks)(() => ApiClient.listCustomers())
     val tasksData = loadable(AppBus.tasksTicks)(() => ApiClient.listTasks())
@@ -499,7 +499,7 @@ object PlanningPage:
     val delayQuery = Var("")
     val delayPager = Pagination(Paging.pageSizes.min)
     val delaySearchFields: Signal[PlanningDelays.DelayGroup => List[String]] =
-      orderCustomerNames.map(names => group => ListSearch.delayGroup(group, names.get(group.orderId)))
+      orderCustomerNames.map(names => group => PlanningDelays.searchFields(group, names.get(group.orderId)))
 
     /** A late manufacturing inside its order card: a button opening the manufacturing page. */
     def delayedManufacturingRow(group: PlanningDelays.DelayGroup, late: PlanningDelays.ManufacturingDelay, customer: Option[String]): HtmlElement =

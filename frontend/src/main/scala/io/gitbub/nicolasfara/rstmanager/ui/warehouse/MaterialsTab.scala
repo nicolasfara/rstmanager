@@ -3,23 +3,14 @@ package io.gitbub.nicolasfara.rstmanager.ui.warehouse
 import scala.concurrent.ExecutionContext.Implicits.global
 
 import io.github.nicolasfara.rstmanager.api.Dtos.*
+import io.github.nicolasfara.rstmanager.api.list.ListSearch
+import io.github.nicolasfara.rstmanager.api.list.Sorting.Column
 
 import com.raquo.laminar.api.L.*
 import io.gitbub.nicolasfara.rstmanager.api.ApiClient
 import io.gitbub.nicolasfara.rstmanager.auth.Role
-import io.gitbub.nicolasfara.rstmanager.ui.{
-  AppBus,
-  BusinessDay,
-  ListSearch,
-  Notifications,
-  Pagination,
-  Paging,
-  SubView,
-  TableSort,
-  WarehouseFormats,
-}
+import io.gitbub.nicolasfara.rstmanager.ui.{ AppBus, BusinessDay, Notifications, Pagination, Paging, SubView, TableSort, WarehouseFormats }
 import io.gitbub.nicolasfara.rstmanager.ui.Components.*
-import io.gitbub.nicolasfara.rstmanager.ui.Sorting.Column
 
 /** What the materials tab shows in place of its list. */
 enum MaterialTarget derives CanEqual:

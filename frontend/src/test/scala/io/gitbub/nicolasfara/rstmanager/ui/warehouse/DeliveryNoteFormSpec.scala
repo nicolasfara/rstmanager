@@ -3,9 +3,9 @@ package io.gitbub.nicolasfara.rstmanager.ui.warehouse
 import java.util.UUID
 
 import io.github.nicolasfara.rstmanager.api.Dtos.*
+import io.github.nicolasfara.rstmanager.api.list.SearchTerms
 
 import io.gitbub.nicolasfara.rstmanager.Equality.given
-import io.gitbub.nicolasfara.rstmanager.ui.SearchTerms
 import org.scalatest.funsuite.AnyFunSuite
 import org.scalatest.matchers.should.Matchers
 

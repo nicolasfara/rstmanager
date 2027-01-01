@@ -2,20 +2,26 @@ package io.github.nicolasfara.rstmanager.work.service
 
 import java.util.UUID
 
+import io.github.nicolasfara.rstmanager.api.CustomerDtos.CustomerResponse
+import io.github.nicolasfara.rstmanager.api.list.{ OrderList, Page }
+import io.github.nicolasfara.rstmanager.customer.domain.Customer
 import io.github.nicolasfara.rstmanager.customer.service.CustomerApp
+import io.github.nicolasfara.rstmanager.customer.service.CustomerHttpApi.given
 import io.github.nicolasfara.rstmanager.hr.domain.EmployeeId
 import io.github.nicolasfara.rstmanager.hr.service.EmployeeApp
 import io.github.nicolasfara.rstmanager.planning.service.PlanningClock
 import io.github.nicolasfara.rstmanager.service.auth.Role
-import io.github.nicolasfara.rstmanager.service.http.{ ApiError, ApiSecurity, Secured }
+import io.github.nicolasfara.rstmanager.service.http.{ ApiError, ApiSecurity, ListParams, Secured }
+import io.github.nicolasfara.rstmanager.service.http.ListParams.given
 import io.github.nicolasfara.rstmanager.warehouse.domain.material.MaterialId
 import io.github.nicolasfara.rstmanager.warehouse.service.{ MaterialApp, WarehouseHttpSupport }
 import io.github.nicolasfara.rstmanager.warehouse.service.MaterialApp.StoredMaterial
 import io.github.nicolasfara.rstmanager.work.domain.manufacturing.scheduled.{ ScheduledManufacturingError, ScheduledManufacturingId }
-import io.github.nicolasfara.rstmanager.work.domain.order.{ CancellationReason, OrderData, OrderError, OrderId, OrderService }
+import io.github.nicolasfara.rstmanager.work.domain.order.{ CancellationReason, Order, OrderData, OrderError, OrderId, OrderService }
 import io.github.nicolasfara.rstmanager.work.domain.task.TaskId
 import io.github.nicolasfara.rstmanager.work.domain.task.scheduled.ScheduledTaskId
 
+import cats.data.{ Validated, ValidatedNec }
 import cats.effect.IO
 import cats.syntax.all.*
 import io.github.iltotore.iron.*
@@ -101,7 +107,29 @@ object OrderHttpApi:
       .out(jsonBody[OrderResponse])
 
   val list: Secured.SecuredEndpoint[Unit, List[OrderResponse]] =
-    Secured.base.get.in(collection).tag("Orders").summary("List orders").out(jsonBody[List[OrderResponse]])
+    Secured.base.get
+      .in(collection)
+      .tag("Orders")
+      .summary("List every order")
+      .description("Every order ever created, closed ones included. Kept for the clients written before the paged list: use `/orders/page` instead.")
+      .deprecated()
+      .out(jsonBody[List[OrderResponse]])
+
+  val page: Secured.SecuredEndpoint[(ListParams, Option[String]), Page[OrderResponse]] =
+    Secured.base.get
+      .in(collection / "page")
+      .in(ListParams.input(OrderList.Columns.all))
+      .in(query[Option[String]](OrderList.statusParam).description(s"Keep one status: ${OrderList.statuses.mkString(", ")} (default: all)."))
+      .tag("Orders")
+      .summary("Search, sort and page the orders")
+      .out(jsonBody[Page[OrderResponse]])
+
+  val active: Secured.SecuredEndpoint[Unit, List[OrderResponse]] =
+    Secured.base.get
+      .in(collection / "active")
+      .tag("Orders")
+      .summary("List the orders in progress or suspended")
+      .out(jsonBody[List[OrderResponse]])
 
   val nextNumber: Secured.SecuredEndpoint[Unit, NextOrderNumberResponse] =
     Secured.base.get
@@ -245,6 +273,8 @@ object OrderHttpApi:
     List(
       create,
       list,
+      page,
+      active,
       nextNumber,
       read,
       update,
@@ -278,7 +308,9 @@ object OrderHttpApi:
     List(
       security.secure(create, Role.Operator)(createLogic(orders, customers, tasks, clock)),
       security.secure(list, Role.Viewer)(_ => listLogic(orders)),
-      // Before `read`, whose `{id}` segment would otherwise be tried on "next-number".
+      // Before `read`, whose `{id}` segment would otherwise be tried on "page", "active" and "next-number".
+      security.secure(page, Role.Viewer)(pageLogic(store, customers, materials)),
+      security.secure(active, Role.Viewer)(_ => activeLogic(orders)),
       security.secure(nextNumber, Role.Operator)(_ => nextNumberLogic(orders, clock)),
       security.secure(read, Role.Viewer)(respondWith(orders, _)),
       security.secure(update, Role.Operator)(updateLogic(orders)),
@@ -356,10 +388,41 @@ object OrderHttpApi:
     clock.today.flatMap(today => OrderApp.nextNumber(orders.store, today.getYear)).map(number => NextOrderNumberResponse(number).asRight)
 
   private def listLogic(orders: Orders): IO[Either[ApiFailure, List[OrderResponse]]] =
-    for
-      all <- OrderApp.list(orders.store)
-      materials <- loadMaterials(orders.materials, all.flatMap(OrderResponse.materialIds))
-    yield all.flatMap(OrderResponse.fromDomain(_, materials).toList).asRight
+    OrderApp.list(orders.store).flatMap(responses(orders.materials, _)).map(_.asRight)
+
+  private def activeLogic(orders: Orders): IO[Either[ApiFailure, List[OrderResponse]]] =
+    OrderApp.listActive(orders.store).flatMap(responses(orders.materials, _)).map(_.asRight)
+
+  /** The responses of `orders`, with the master data of their materials read in a single query. */
+  private def responses(materials: MaterialApp.Store, orders: List[Order]): IO[List[OrderResponse]] =
+    loadMaterials(materials, orders.flatMap(OrderResponse.materialIds)).map(found => orders.flatMap(OrderResponse.fromDomain(_, found)))
+
+  /** One page of the orders. They are searched and sorted without the data of their materials, which is read for the orders of the page only. */
+  private[rstmanager] def pageLogic(store: OrderApp.Store, customers: CustomerApp.Store, materials: MaterialApp.Store)(
+      params: ListParams,
+      status: Option[String],
+  ): IO[Either[ApiFailure, Page[OrderResponse]]] =
+    (params.toQuery(OrderList.Columns.all), validStatus(status)).tupled.toEither match
+      case Left(errors) => IO.pure(ApiError.validation(errors).asLeft)
+      case Right((query, wanted)) =>
+        for
+          all <- OrderApp.list(store)
+          names <- CustomerApp.list(customers).map(_.map(customer => customer.id.value -> customerName(customer)).toMap)
+          found = OrderList.page(all.flatMap(OrderResponse.fromDomain(_, Map.empty)), wanted, query, names)
+          byId = all.flatMap(order => order.orderData.map(_.id.value -> order)).toMap
+          items <- responses(materials, found.items.flatMap(item => byId.get(item.id)))
+        yield found.copy(items = items).asRight
+
+  private def customerName(customer: Customer): String = OrderList.customerName(CustomerResponse.fromDomain(customer))
+
+  private def validStatus(status: Option[String]): ValidatedNec[String, Option[String]] =
+    status.traverse { wanted =>
+      Validated.condNec(
+        OrderList.statuses.contains(wanted),
+        wanted,
+        s"${OrderList.statusParam}: stato '$wanted' sconosciuto (ammessi: ${OrderList.statuses.mkString(", ")})",
+      )
+    }
 
   private def updateLogic(orders: Orders)(id: UUID, request: OrderUpdateRequest): IO[Either[ApiFailure, OrderResponse]] =
     request.toCommands.toEither match

@@ -56,5 +56,5 @@ final class PlanningDelaysSpec extends AnyFunSuite with Matchers:
 
   test("the search fields include the order and the late manufacturings"):
     val group = groups(Nil, List(lateManufacturing(2, 22, 1)), orders).head
-    ListSearch.delayGroup(group, Some("Mario Rossi")) should contain allOf ("ORD-2", "Mario Rossi", "M-22", "Descrizione M-22")
+    PlanningDelays.searchFields(group, Some("Mario Rossi")) should contain allOf ("ORD-2", "Mario Rossi", "M-22", "Descrizione M-22")
 end PlanningDelaysSpec

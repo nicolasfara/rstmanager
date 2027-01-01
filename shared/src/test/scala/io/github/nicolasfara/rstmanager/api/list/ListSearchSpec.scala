@@ -1,4 +1,4 @@
-package io.gitbub.nicolasfara.rstmanager.ui
+package io.github.nicolasfara.rstmanager.api.list
 
 import java.util.UUID
 

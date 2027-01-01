@@ -5,6 +5,7 @@ import scala.concurrent.ExecutionContext.Implicits.global
 import scala.concurrent.Future
 
 import io.github.nicolasfara.rstmanager.api.Dtos.ApiError
+import io.github.nicolasfara.rstmanager.api.list.SearchTerms
 
 import com.raquo.airstream.web.DomEventStream
 import com.raquo.laminar.api.L.*
@@ -566,10 +567,23 @@ object Components:
    * consecutive identical results don't re-render (`distinct`). This keeps refreshes — including the automatic ones — visually smooth.
    */
   def loadable[A](tick: Signal[Any])(load: () => Future[ApiClient.Result[A]]): Signal[Option[ApiClient.Result[A]]] =
-    tick
-      .flatMapSwitch(_ =>
+    loadableBy(tick)(_ => load())
+
+  /**
+   * Variant of [[loadable]] for a list paged by the server: loads again on every `tick` and whenever `request` (page, search, sort, filters) changes.
+   * The changes of `request` are debounced, so typing in the search box sends one request, and so does a filter that also goes back to the first
+   * page. The answer of a superseded request is dropped.
+   */
+  def pagedLoadable[Q, A](tick: Signal[Any], request: Signal[Q])(load: Q => Future[ApiClient.Result[A]]): Signal[Option[ApiClient.Result[A]]] =
+    loadableBy(tick.combineWithFn(request.composeChanges(_.debounce(requestDebounceMs)))((_, asked) => asked))(load)
+
+  private val requestDebounceMs = 200
+
+  private def loadableBy[Q, A](input: Signal[Q])(load: Q => Future[ApiClient.Result[A]]): Signal[Option[ApiClient.Result[A]]] =
+    input
+      .flatMapSwitch(asked =>
         EventStream.fromFuture(
-          load().map {
+          load(asked).map {
             case Left(err) =>
               ErrorCenter.report("Caricamento dati", err)
               Left(err)
@@ -590,7 +604,7 @@ object Components:
 
   // ---- Lists -------------------------------------------------------------------------------------
 
-  /** The search field of a client-side filtered list: typing updates `query` and brings `pager` back to the first page. */
+  /** The search field of a list, searched by the server or on screen: typing updates `query` and brings `pager` back to the first page. */
   def searchBox(query: Var[String], placeholderText: String, pager: Pagination): HtmlElement =
     textInput(query.signal, Observer[String] { text => query.set(text); pager.reset() }, placeholderText, "search")
 

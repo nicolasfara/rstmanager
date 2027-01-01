@@ -1,12 +1,13 @@
 package io.gitbub.nicolasfara.rstmanager.ui
 
 import io.github.nicolasfara.rstmanager.api.Dtos.{ CustomerResponse, EmployeeResponse }
+import io.github.nicolasfara.rstmanager.api.list.OrderList
 
 /** How the pages name the records they reference, and the employee choices of their selects. */
 object Names:
 
   /** A customer as the lists and forms show it: the business name when there is one, else "Nome Cognome". */
-  def customer(c: CustomerResponse): String = c.businessName.getOrElse(s"${c.name} ${c.surname}")
+  def customer(c: CustomerResponse): String = OrderList.customerName(c)
 
   /** An employee as the pages show it: "Nome Cognome". */
   def employee(e: EmployeeResponse): String = s"${e.name} ${e.surname}"

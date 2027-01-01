@@ -1,10 +1,11 @@
-package io.gitbub.nicolasfara.rstmanager.ui
+package io.github.nicolasfara.rstmanager.api.list
 
 import io.github.nicolasfara.rstmanager.api.Dtos.*
 
 /**
- * Pure (DOM-free) search fields of the list pages: for each listed resource, the texts its search box matches the typed terms against (see
- * [[SearchTerms.matchesAny]]). Names resolved from other resources (the customer of an order, the default employee of a task) are passed in.
+ * Pure search fields of the lists, used by the server to answer the `q` parameter of a paged list and by the SPA for the lists it still filters: for
+ * each listed resource, the texts its search box matches the typed terms against (see [[SearchTerms.matchesAny]]). Names resolved from other
+ * resources (the customer of an order, the default employee of a task) are passed in.
  */
 object ListSearch:
 
@@ -35,12 +36,4 @@ object ListSearch:
 
   def order(o: OrderResponse, customer: Option[String]): List[String] =
     o.number :: (customer.toList ++ o.description.toList ++ o.manufacturings.flatMap(m => m.code :: m.description.toList))
-
-  /**
-   * A group of the planning delays: its order (as [[order]]; the customer alone while the order is not loaded) and the late manufacturings' codes.
-   */
-  def delayGroup(g: PlanningDelays.DelayGroup, customer: Option[String]): List[String] =
-    (g.order.fold(customer.toList)(order(_, customer)) ++ g.manufacturings.flatMap(m =>
-      m.manufacturing.toList.flatMap(mf => mf.code :: mf.description.toList),
-    )).distinct
 end ListSearch

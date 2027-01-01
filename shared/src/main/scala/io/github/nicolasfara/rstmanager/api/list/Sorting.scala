@@ -1,8 +1,9 @@
-package io.gitbub.nicolasfara.rstmanager.ui
+package io.github.nicolasfara.rstmanager.api.list
 
 /**
- * Pure (DOM-free) column sorting of the list tables: a click on a column header sorts the loaded rows by that column, ascending first, then
- * descending, then back to the order of the server. Rows without a value in the sorted column always go last, whatever the direction.
+ * Pure column sorting of the list tables, the same on the server (the `sort` parameter of a paged list) and in the SPA: a click on a column header
+ * sorts the rows by that column, ascending first, then descending, then back to the order of the server. Rows without a value in the sorted column
+ * always go last, whatever the direction.
  */
 object Sorting:
 
@@ -16,7 +17,7 @@ object Sorting:
    * How a column orders the rows, ascending or descending: the rows without a value go last in both directions, ties keep their order. Each row's
    * sort key is read once per sort (not once per comparison), so an expensive key (see [[naturalText]]) costs O(n) rather than O(n log n).
    */
-  final class Column[A] private (private[ui] val order: (List[A], Direction) => List[A])
+  final class Column[A] private (private[list] val order: (List[A], Direction) => List[A])
 
   object Column:
 
@@ -67,7 +68,7 @@ object Sorting:
 
   private val chunkPattern = "\\d+|\\D+".r
 
-  private def chunks(text: String): List[String] = chunkPattern.findAllIn(text.toLowerCase.nn).toList
+  private def chunks(text: String): List[String] = chunkPattern.findAllIn(LowerCase(text)).toList
 
   private def compareChunks(xs: List[String], ys: List[String]): Int = (xs, ys) match
     case (x :: xt, y :: yt) =>

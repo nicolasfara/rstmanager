@@ -2,6 +2,8 @@ package io.gitbub.nicolasfara.rstmanager.ui
 
 import scala.annotation.targetName
 
+import io.github.nicolasfara.rstmanager.api.list.SearchTerms
+
 import com.raquo.laminar.api.L.*
 import io.gitbub.nicolasfara.rstmanager.ui.Components.{ inputCls, nextDomId }
 import org.scalajs.dom

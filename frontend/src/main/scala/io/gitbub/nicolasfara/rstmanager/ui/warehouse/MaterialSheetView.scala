@@ -6,6 +6,7 @@ import scala.concurrent.ExecutionContext.Implicits.global
 import scala.concurrent.Future
 
 import io.github.nicolasfara.rstmanager.api.Dtos.*
+import io.github.nicolasfara.rstmanager.api.list.Sorting.{ Column, Direction, SortBy }
 
 import com.raquo.laminar.api.L.*
 import io.gitbub.nicolasfara.rstmanager.Equality.given
@@ -26,7 +27,6 @@ import io.gitbub.nicolasfara.rstmanager.ui.{
   WarehouseFormats,
 }
 import io.gitbub.nicolasfara.rstmanager.ui.Components.*
-import io.gitbub.nicolasfara.rstmanager.ui.Sorting.{ Column, Direction, SortBy }
 import io.gitbub.nicolasfara.rstmanager.ui.warehouse.MovementForm.{ AdjustmentState, Draft, Field, PurchaseState, UnloadState }
 
 /** Which part of the material sheet an opening is about: the movement form ("Movimento") or the movements list ("Movimenti"). */

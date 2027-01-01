@@ -1,5 +1,7 @@
 package io.gitbub.nicolasfara.rstmanager.ui
 
+import io.github.nicolasfara.rstmanager.api.list.SearchTerms
+
 /**
  * Filters of the planning board: by assigned employee, catalog task and manufacturing template (by code), plus a free-text `query`. Each select value
  * is the value of its control; an empty value (or a blank query) matches any slice, and the filters combine in AND. The query is matched term by term

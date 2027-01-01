@@ -593,5 +593,5 @@ object SchedulingService:
     val plannedIds = openOrders.map(_.data.id).toSet
     request.openOrderIds
       .filterNot(plannedIds.contains)
-      .map(orderId => PlanningWarning(s"Order $orderId was requested for planning but is not an in-progress order and was skipped"))
+      .map(orderId => PlanningWarning(s"L'ordine $orderId non è in corso: è stato escluso dalla pianificazione"))
 end SchedulingService

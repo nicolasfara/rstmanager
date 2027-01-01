@@ -636,7 +636,7 @@ class SchedulingServiceTest extends AnyFlatSpecLike:
     val outcome = scheduleOrFail(request(monday, List(orderId, otherOrderId)), List(theOrder), List(employee(employeeA)))
 
     outcome.warnings.map(_.message) shouldEqual
-      List(s"Order $otherOrderId was requested for planning but is not an in-progress order and was skipped")
+      List(s"L'ordine $otherOrderId non è in corso: è stato escluso dalla pianificazione")
 
   "PlanningService" should "complete a feasible planning attempt and publish the completion" in:
     val task = pendingTask(TaskId(UUID.randomUUID().nn), 6)

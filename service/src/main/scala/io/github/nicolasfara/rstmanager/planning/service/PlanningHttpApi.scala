@@ -194,15 +194,15 @@ object PlanningRoutes:
           TaskDuration
             .option(minutes)
             .filter(_ => minutes >= 1)
-            .toRight(validationFailure(NonEmptyChain.one("totalMinutes must be at least 1.")))
+            .toRight(validationFailure(NonEmptyChain.one("totalMinutes: il lavoro da simulare deve durare almeno 1 minuto.")))
             .map(SimulationDemand.TotalDuration(_)),
         )
       case (None, Some(ids)) =>
         NonEmptyList.fromList(ids) match
-          case None => IO.pure(validationFailure(NonEmptyChain.one("manufacturingIds must contain at least one manufacturing.")).asLeft)
+          case None => IO.pure(validationFailure(NonEmptyChain.one("manufacturingIds: scegli almeno una lavorazione.")).asLeft)
           case Some(selection) => resolveManufacturings(manufacturings, tasks, selection)
       case _ =>
-        IO.pure(validationFailure(NonEmptyChain.one("Provide exactly one of totalMinutes or manufacturingIds.")).asLeft)
+        IO.pure(validationFailure(NonEmptyChain.one("Indica le ore di lavoro oppure le lavorazioni da simulare, non entrambe.")).asLeft)
 
   /** Loads the selected catalog templates and their catalog tasks; duplicate ids are allowed and instantiate the template multiple times. */
   private def resolveManufacturings(
@@ -216,7 +216,7 @@ object PlanningRoutes:
           val missing = ids.toList.filterNot(id => found.contains(ManufacturingId(id))).distinct
           IO.pure(
             (StatusCode.UnprocessableEntity ->
-              ApiError("unknown-manufacturings", "Some referenced catalog manufacturings do not exist.", missing.map(_.toString))).asLeft,
+              ApiError("unknown-manufacturings", "Una o più lavorazioni a catalogo indicate non esistono.", missing.map(_.toString))).asLeft,
           )
         case Some(templates) =>
           TaskApp.getMany(tasks, templates.toList.flatMap(_.taskIds.toList)).map { catalog =>
@@ -227,7 +227,7 @@ object PlanningRoutes:
                 (StatusCode.UnprocessableEntity ->
                   ApiError(
                     "unknown-tasks",
-                    "Some catalog tasks referenced by the selected manufacturings do not exist.",
+                    "Una o più task a catalogo usate dalle lavorazioni scelte non esistono.",
                     missingTasks.map(_.toString),
                   )).asLeft
           }
@@ -237,19 +237,19 @@ object PlanningRoutes:
     backend.current.map(aggregate => PlanningStateDto.fromAggregateState(aggregate).leftMap(error => StatusCode.InternalServerError -> error))
 
   private def validationFailure(errors: NonEmptyChain[String]): ApiFailure =
-    StatusCode.UnprocessableEntity -> ApiError("invalid-planning-request", "The planning request is not valid.", errors.toChain.toList)
+    StatusCode.UnprocessableEntity -> ApiError("invalid-planning-request", "La richiesta di pianificazione non è valida.", errors.toChain.toList)
 
   private def entityLoadFailure(error: PlanningEntityGateway.LoadError): ApiFailure =
     error match
       case PlanningEntityGateway.LoadError.UnknownOrders(ids) =>
-        StatusCode.UnprocessableEntity -> ApiError("unknown-orders", "Some referenced orders do not exist or are not open.", ids.map(_.toString))
+        StatusCode.UnprocessableEntity -> ApiError("unknown-orders", "Uno o più ordini indicati non esistono o non sono aperti.", ids.map(_.toString))
       case PlanningEntityGateway.LoadError.UnknownEmployees(ids) =>
-        StatusCode.UnprocessableEntity -> ApiError("unknown-employees", "Some referenced employees do not exist.", ids.map(_.toString))
+        StatusCode.UnprocessableEntity -> ApiError("unknown-employees", "Uno o più dipendenti indicati non esistono.", ids.map(_.toString))
 
   private def commandRejected(errors: NonEmptyChain[PlanningError]): ApiFailure =
     StatusCode.Conflict -> ApiError(
       "planning-command-rejected",
-      "The planning command was rejected by the domain model.",
+      "La pianificazione è stata rifiutata.",
       errors.toChain.toList.map(PlanningDomainErrorDto.fromDomain(_).message),
     )
 end PlanningRoutes

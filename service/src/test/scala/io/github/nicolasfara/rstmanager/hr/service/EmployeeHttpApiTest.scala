@@ -4,6 +4,7 @@ import java.util.UUID
 
 import io.github.nicolasfara.rstmanager.hr.domain.EmployeeError
 import io.github.nicolasfara.rstmanager.hr.domain.calendar.CompanyCalendarError
+import io.github.nicolasfara.rstmanager.service.http.ApiError
 
 import org.scalatest.flatspec.AnyFlatSpecLike
 import org.scalatest.matchers.should.Matchers.*
@@ -26,7 +27,11 @@ class EmployeeHttpApiTest extends AnyFlatSpecLike:
       (StatusCode.UnprocessableEntity, "invalid-request"),
       (StatusCode.Conflict, "employee-id-mismatch"),
     )
-    EmployeeHttpApi.failure(EmployeeError.EmployeeNotFound, id)._2.message shouldEqual s"Employee $id was not found."
+    EmployeeHttpApi.failure(EmployeeError.EmployeeNotFound, id)._2 shouldEqual ApiError(
+      "not-found",
+      "Il dipendente richiesto non esiste.",
+      List(id.toString),
+    )
 
   "CompanyCalendarHttpApi.failure" should "answer every rejection with its status and code" in:
     val answers = List(CompanyCalendarError.ClosureNotFound, CompanyCalendarError.ClosureAlreadyExists, CompanyCalendarError.OverlappingClosures)

@@ -2,6 +2,7 @@ package io.github.nicolasfara.rstmanager.work.service
 
 import java.util.UUID
 
+import io.github.nicolasfara.rstmanager.service.http.ApiError
 import io.github.nicolasfara.rstmanager.work.domain.manufacturing.ManufacturingError
 import io.github.nicolasfara.rstmanager.work.domain.task.TaskError
 
@@ -22,7 +23,7 @@ class WorkHttpFailuresTest extends AnyFlatSpecLike:
       (StatusCode.NotFound, "not-found"),
       (StatusCode.Conflict, "task-id-mismatch"),
     )
-    TaskHttpApi.failure(TaskError.TaskNotFound, id)._2.message shouldEqual s"Task $id was not found."
+    TaskHttpApi.failure(TaskError.TaskNotFound, id)._2 shouldEqual ApiError("not-found", "La task richiesta non esiste.", List(id.toString))
 
   "ManufacturingHttpApi.failure" should "answer every rejection with its status and code" in:
     val answers = List(
@@ -36,5 +37,9 @@ class WorkHttpFailuresTest extends AnyFlatSpecLike:
       (StatusCode.NotFound, "not-found"),
       (StatusCode.Conflict, "manufacturing-id-mismatch"),
     )
-    ManufacturingHttpApi.failure(ManufacturingError.ManufacturingNotFound, id)._2.message shouldEqual s"Manufacturing $id was not found."
+    ManufacturingHttpApi.failure(ManufacturingError.ManufacturingNotFound, id)._2 shouldEqual ApiError(
+      "not-found",
+      "La lavorazione richiesta non esiste.",
+      List(id.toString),
+    )
 end WorkHttpFailuresTest

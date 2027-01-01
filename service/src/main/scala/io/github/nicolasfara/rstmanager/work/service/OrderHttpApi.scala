@@ -48,7 +48,7 @@ object OrderHttpApi:
         "Con la nuova quantità la durata di una task o la quantità di un materiale supererebbe il massimo consentito.",
         Nil,
       )
-    case other => ApiError.conflict("order-command-rejected", s"The order command was rejected: ${other.toString}.", Nil)
+    case other => ApiError.conflict("order-command-rejected", "Il comando sull'ordine è stato rifiutato.", List(other.toString))
 
   /** Like [[conflict]], saying in Italian why the materials of the manufacturing cannot change. */
   private def materialsConflict(error: OrderError): ApiFailure = error match
@@ -338,8 +338,8 @@ object OrderHttpApi:
       customerOk <- CustomerApp.exists(customers, data.customerId)
       missingTasks <- TaskApp.getMany(tasks, taskIds).map(found => taskIds.filterNot(found.contains))
     yield
-      if !customerOk then Some(ApiError.notFound("Customer", data.customerId.toString))
-      else if missingTasks.nonEmpty then Some(ApiError.notFound("Task", missingTasks.mkString(", ")))
+      if !customerOk then Some(ApiError.notFound("Il cliente richiesto non esiste.", List(data.customerId.toString)))
+      else if missingTasks.nonEmpty then Some(ApiError.notFound("Una o più task richieste non esistono.", missingTasks.map(_.toString)))
       else None
 
   /** The warehouse materials with these ids, active or archived; ids of unknown materials are left out. */
@@ -421,7 +421,7 @@ object OrderHttpApi:
   /** Completes a manufacturing with its open tasks; an unknown order or manufacturing is answered with 404. */
   private def completeManufacturingLogic(orders: Orders)(id: UUID, manufacturingId: UUID): IO[Either[ApiFailure, OrderResponse]] =
     OrderApp.get(orders.store, OrderId(id)).flatMap {
-      case None => IO.pure(ApiError.notFound("Order", id.toString).asLeft)
+      case None => IO.pure(ApiError.notFound("L'ordine richiesto non esiste.", List(id.toString)).asLeft)
       case Some(_) =>
         val command = OrderService.Command.CompleteManufacturing(ScheduledManufacturingId(manufacturingId))
         runCommandsWith(orders, id, List(command), completeManufacturingConflict)
@@ -430,7 +430,7 @@ object OrderHttpApi:
   /** Completes a task with its open prerequisites; an unknown order, manufacturing or task is answered with 404. */
   private def completeTaskLogic(orders: Orders)(id: UUID, manufacturingId: UUID, taskId: UUID): IO[Either[ApiFailure, OrderResponse]] =
     OrderApp.get(orders.store, OrderId(id)).flatMap {
-      case None => IO.pure(ApiError.notFound("Order", id.toString).asLeft)
+      case None => IO.pure(ApiError.notFound("L'ordine richiesto non esiste.", List(id.toString)).asLeft)
       case Some(_) =>
         val command = OrderService.Command.CompleteTaskWithDependencies(ScheduledManufacturingId(manufacturingId), ScheduledTaskId(taskId))
         runCommandsWith(orders, id, List(command), completeTaskConflict)
@@ -444,7 +444,7 @@ object OrderHttpApi:
       orders: Orders,
   )(id: UUID, manufacturingId: UUID, request: MaterialsUpdateRequest): IO[Either[ApiFailure, OrderResponse]] =
     OrderApp.get(orders.store, OrderId(id)).flatMap {
-      case None => IO.pure(ApiError.notFound("Order", id.toString).asLeft)
+      case None => IO.pure(ApiError.notFound("L'ordine richiesto non esiste.", List(id.toString)).asLeft)
       case Some(order) =>
         order.orderData.flatMap(_.setOfManufacturing.find(_.info.id == ScheduledManufacturingId(manufacturingId))) match
           case None => IO.pure(manufacturingNotFound(manufacturingId).asLeft)
@@ -490,7 +490,7 @@ object OrderHttpApi:
   /** Verifies every referenced catalog task id exists, returning a not-found failure listing the missing ones. */
   private def validateTaskIds(tasks: TaskApp.Store, taskIds: List[TaskId]): IO[Option[ApiFailure]] =
     TaskApp.getMany(tasks, taskIds.distinct).map(found => taskIds.distinct.filterNot(found.contains)).map { missing =>
-      if missing.nonEmpty then Some(ApiError.notFound("Task", missing.mkString(", "))) else None
+      if missing.nonEmpty then Some(ApiError.notFound("Una o più task richieste non esistono.", missing.map(_.toString))) else None
     }
 
   private def setPreferredEmployeeLogic(
@@ -518,7 +518,7 @@ object OrderHttpApi:
       case None => body
       case Some(empId) =>
         EmployeeApp.exists(employees, EmployeeId(empId)).flatMap {
-          case false => IO.pure(ApiError.notFound("Employee", empId.toString).asLeft)
+          case false => IO.pure(ApiError.notFound("Il dipendente richiesto non esiste.", List(empId.toString)).asLeft)
           case true => body
         }
 
@@ -529,7 +529,7 @@ object OrderHttpApi:
         OrderApp
           .delete(orders.store, OrderId(id), cancellationReason)
           .map(_.leftMap {
-            case OrderError.NoSuchOrder => ApiError.notFound("Order", id.toString)
+            case OrderError.NoSuchOrder => ApiError.notFound("L'ordine richiesto non esiste.", List(id.toString))
             case error => conflict(error)
           })
 
@@ -562,5 +562,8 @@ object OrderHttpApi:
     OrderApp
       .get(orders.store, OrderId(id))
       .flatMap(_.traverse(order => loadMaterials(orders.materials, OrderResponse.materialIds(order)).tupleLeft(order)))
-      .map(_.flatMap((order, materials) => OrderResponse.fromDomain(order, materials)).toRight(ApiError.notFound("Order", id.toString)))
+      .map(
+        _.flatMap((order, materials) => OrderResponse.fromDomain(order, materials))
+          .toRight(ApiError.notFound("L'ordine richiesto non esiste.", List(id.toString))),
+      )
 end OrderHttpApi

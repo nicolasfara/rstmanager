@@ -271,8 +271,8 @@ object OrderDtos:
         val referencedIds = dependencyGraph.toEdgePairs.flatMap((source, target) => List(source, target)).toSet
         val unknownIds = referencedIds.filterNot(knownIds.contains)
         if unknownIds.nonEmpty then
-          s"$path.dependencies references tasks not part of this manufacturing: ${unknownIds.toList.map(_.toString).sorted.mkString(", ")}".invalidNec
-        else if dependencyGraph.hasCycle then s"$path.dependencies must not contain cycles.".invalidNec
+          s"$path.dependencies: alcune dipendenze indicano task che non fanno parte della lavorazione: ${unknownIds.toList.map(_.toString).sorted.mkString(", ")}".invalidNec
+        else if dependencyGraph.hasCycle then s"$path.dependencies: le dipendenze non devono formare un ciclo.".invalidNec
         else dependencyGraph.validNec
       }
 
@@ -437,7 +437,7 @@ object OrderDtos:
       val count = manufacturingIds.size
       def validIndex(value: Int, path: String): ValidatedNec[String, Int] =
         if value >= 0 && value < count then value.validNec
-        else s"$path must be a manufacturing index between 0 and ${count - 1}.".invalidNec
+        else s"$path: deve indicare una lavorazione dell'ordine (indice fra 0 e ${count - 1}).".invalidNec
 
       dependencies
         .getOrElse(Nil)
@@ -457,7 +457,7 @@ object OrderDtos:
           val graph = resolvedEdges.foldLeft(OrderDependencies.empty) { case (current, (source, dependsOn)) =>
             current.addManufacturingDependencies(ScheduledManufacturingId(source), dependsOn.map(ScheduledManufacturingId(_)).toSet)
           }
-          if graph.hasCycle then "dependencies must not contain cycles.".invalidNec
+          if graph.hasCycle then "dependencies: le dipendenze non devono formare un ciclo.".invalidNec
           else graph.validNec
         }
     end dependencyGraph
@@ -554,7 +554,7 @@ object OrderDtos:
           dependency.dependsOn.map(ScheduledManufacturingId(_)).toSet,
         )
       }
-      if graph.hasCycle then "dependencies must not contain cycles.".invalidNec
+      if graph.hasCycle then "dependencies: le dipendenze non devono formare un ciclo.".invalidNec
       else OrderService.Command.ChangeManufacturingDependencies(graph).validNec
 
   object OrderDependenciesUpdateRequest:
@@ -566,7 +566,7 @@ object OrderDtos:
       val graph = dependencies.foldLeft(ManufacturingDependencies()) { (current, dependency) =>
         current.addTaskDependencies(TaskId(dependency.taskId), dependency.dependsOn.map(TaskId(_)).toSet)
       }
-      if graph.hasCycle then "dependencies must not contain cycles.".invalidNec
+      if graph.hasCycle then "dependencies: le dipendenze non devono formare un ciclo.".invalidNec
       else OrderService.Command.ChangeTaskDependencies(ScheduledManufacturingId(manufacturingId), graph).validNec
 
   object TaskDependenciesUpdateRequest:
@@ -615,7 +615,7 @@ object OrderDtos:
       }
 
     private def validateExpectedMinutes(minutes: Int): ValidatedNec[String, TaskDuration] =
-      if minutes < 1 then "expectedMinutes must be at least 1.".invalidNec
+      if minutes < 1 then "expectedMinutes: la durata prevista deve essere di almeno 1 minuto.".invalidNec
       else TaskDuration.validatedNec(minutes).leftMap(_.map(m => s"expectedMinutes $m"))
 
   object TaskProgressUpdateRequest:

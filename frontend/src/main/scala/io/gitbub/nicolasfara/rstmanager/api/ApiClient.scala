@@ -11,7 +11,7 @@ import scala.scalajs.js.timers.setTimeout
 import scala.util.{ Failure, Success }
 
 import io.github.nicolasfara.rstmanager.api.Dtos.*
-import io.github.nicolasfara.rstmanager.api.list.{ ListQuery, OrderList, Page }
+import io.github.nicolasfara.rstmanager.api.list.{ DeliveryNoteList, DeliveryNotePage, ListQuery, MaterialList, OrderList, Page }
 
 import io.circe.{ Decoder, Encoder }
 import io.circe.parser.decode
@@ -328,16 +328,26 @@ object ApiClient:
 
   // ---- Warehouse ---------------------------------------------------------------------------------
 
+  /** Every active supplier, for the selectors; the registry reads [[pageOfSuppliers]]. */
   def listSuppliers(): Future[Result[List[SupplierResponse]]] = get("/warehouse/suppliers")
+  def pageOfSuppliers(query: ListQuery): Future[Result[Page[SupplierResponse]]] = get(s"/warehouse/suppliers/page${queryString(query.toParams)}")
+  def getSupplier(id: UUID): Future[Result[SupplierResponse]] = get(s"/warehouse/suppliers/$id")
   def createSupplier(request: SupplierRequest): Future[Result[SupplierResponse]] =
     post("/warehouse/suppliers", jsonBody(request))
   def updateSupplier(id: UUID, request: SupplierRequest): Future[Result[SupplierResponse]] =
     put(s"/warehouse/suppliers/$id", jsonBody(request))
   def deleteSupplier(id: UUID): Future[Result[Unit]] = deleteUnit(s"/warehouse/suppliers/$id")
 
+  /** Every material, for the selectors; the registry reads [[pageOfMaterials]]. */
   def listMaterials(includeArchived: Boolean): Future[Result[List[MaterialResponse]]] =
     val query = if includeArchived then "?includeArchived=true" else ""
     get(s"/warehouse/materials$query")
+  def pageOfMaterials(query: ListQuery, includeArchived: Boolean): Future[Result[Page[MaterialResponse]]] =
+    val archived = MaterialList.includeArchivedParam -> Option.when(includeArchived)("true")
+    get(s"/warehouse/materials/page${queryString(query.toParams :+ archived)}")
+
+  /** A material, active or archived. */
+  def getMaterial(id: UUID): Future[Result[MaterialResponse]] = get(s"/warehouse/materials/$id")
   def createMaterial(request: MaterialRequest): Future[Result[MaterialResponse]] =
     post("/warehouse/materials", jsonBody(request))
   def updateMaterial(id: UUID, request: MaterialRequest): Future[Result[MaterialResponse]] =
@@ -385,10 +395,23 @@ object ApiClient:
   def listMovements(materialId: UUID, from: Option[String], to: Option[String]): Future[Result[MovementsResponse]] =
     get(s"/warehouse/materials/$materialId/movements${queryString(List("from" -> from, "to" -> to))}")
 
-  /** The delivery notes ("DDT") dated from `from` to `to` (`YYYY-MM-DD`, inclusive) of `supplierId`, every filter optional; newest first. */
-  def listDeliveryNotes(from: Option[String], to: Option[String], supplierId: Option[UUID]): Future[Result[List[DeliveryNoteResponse]]] =
-    val query = queryString(List("from" -> from, "to" -> to, "supplierId" -> supplierId.map(_.toString)))
-    get(s"/warehouse/delivery-notes$query")
+  /**
+   * The page `query` asks for of the delivery notes ("DDT") dated from `from` to `to` (`YYYY-MM-DD`, inclusive) of `supplierId`, every filter
+   * optional.
+   */
+  def pageOfDeliveryNotes(
+      query: ListQuery,
+      from: Option[String],
+      to: Option[String],
+      supplierId: Option[UUID],
+  ): Future[Result[DeliveryNotePage]] =
+    val filters =
+      List(
+        DeliveryNoteList.fromParam -> from,
+        DeliveryNoteList.toParam -> to,
+        DeliveryNoteList.supplierParam -> supplierId.map(_.toString),
+      )
+    get(s"/warehouse/delivery-notes/page${queryString(query.toParams ++ filters)}")
   def getDeliveryNote(id: UUID): Future[Result[DeliveryNoteResponse]] = get(s"/warehouse/delivery-notes/$id")
 
   /** Registers a delivery note (Operator): it loads the stock of every material of its lines. */

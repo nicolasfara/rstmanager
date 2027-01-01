@@ -3,8 +3,10 @@ package io.github.nicolasfara.rstmanager.warehouse.service
 import java.util.{ Locale, UUID }
 
 import io.github.nicolasfara.rstmanager.api.WarehouseDtos
+import io.github.nicolasfara.rstmanager.api.list.{ Page, SupplierList }
 import io.github.nicolasfara.rstmanager.service.auth.Role
-import io.github.nicolasfara.rstmanager.service.http.{ ApiError, ApiSecurity, Secured }
+import io.github.nicolasfara.rstmanager.service.http.{ ApiError, ApiSecurity, ListParams, Secured }
+import io.github.nicolasfara.rstmanager.service.http.ListParams.given
 import io.github.nicolasfara.rstmanager.warehouse.domain.supplier.*
 
 import cats.data.ValidatedNec
@@ -77,6 +79,14 @@ object SupplierHttpApi:
   val list: Secured.SecuredEndpoint[Unit, List[SupplierResponse]] =
     Secured.base.get.in(collection).tag("Warehouse").summary("List the active suppliers").out(jsonBody[List[SupplierResponse]])
 
+  val page: Secured.SecuredEndpoint[ListParams, Page[SupplierResponse]] =
+    Secured.base.get
+      .in(collection / "page")
+      .in(ListParams.input(SupplierList.Columns.all))
+      .tag("Warehouse")
+      .summary("Search, sort and page the active suppliers, by name unless sorted")
+      .out(jsonBody[Page[SupplierResponse]])
+
   val read: Secured.SecuredEndpoint[UUID, SupplierResponse] =
     Secured.base.get.in(collection / path[UUID]("id")).tag("Warehouse").summary("Read an active supplier").out(jsonBody[SupplierResponse])
 
@@ -95,11 +105,13 @@ object SupplierHttpApi:
       .summary("Delete a supplier no material references")
       .out(statusCode(StatusCode.NoContent))
 
-  def endpoints: List[AnyEndpoint] = List(create, list, read, update, delete)
+  def endpoints: List[AnyEndpoint] = List(create, list, page, read, update, delete)
 
   def routes(store: SupplierApp.Store, materials: MaterialApp.Store, security: ApiSecurity): List[ServerEndpoint[Any, IO]] = List(
     security.secure(create, Role.Admin, internal)(createLogic(store)),
     security.secure(list, Role.Viewer, internal)(_ => listLogic(store)),
+    // Before `read`, whose `{id}` segment would otherwise be tried on "page".
+    security.secure(page, Role.Viewer, internal)(pageLogic(store)),
     security.secure(read, Role.Viewer, internal)(readLogic(store)),
     security.secure(update, Role.Admin, internal)(updateLogic(store)),
     security.secure(delete, Role.Admin, internal)(deleteLogic(store, materials)),
@@ -116,6 +128,11 @@ object SupplierHttpApi:
 
   private def listLogic(store: SupplierApp.Store): IO[Either[ApiFailure, List[SupplierResponse]]] =
     SupplierApp.list(store).map(_.sortBy(supplier => (supplier.name: String).toLowerCase(Locale.ROOT).nn).map(SupplierResponse.fromDomain).asRight)
+
+  private[rstmanager] def pageLogic(store: SupplierApp.Store)(params: ListParams): IO[Either[ApiFailure, Page[SupplierResponse]]] =
+    params.toQuery(SupplierList.Columns.all).toEither match
+      case Left(errors) => IO.pure(validation(errors).asLeft)
+      case Right(query) => SupplierApp.list(store).map(found => SupplierList.page(found.map(SupplierResponse.fromDomain), query).asRight)
 
   private def readLogic(store: SupplierApp.Store)(id: UUID): IO[Either[ApiFailure, SupplierResponse]] =
     SupplierApp.get(store, SupplierId(id)).map(_.map(SupplierResponse.fromDomain).toRight(supplierNotFound(id)))

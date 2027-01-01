@@ -4,8 +4,10 @@ import java.time.LocalDate
 import java.util.UUID
 
 import io.github.nicolasfara.rstmanager.api.WarehouseDtos
+import io.github.nicolasfara.rstmanager.api.list.{ MaterialList, Page }
 import io.github.nicolasfara.rstmanager.service.auth.Role
-import io.github.nicolasfara.rstmanager.service.http.{ ApiError, ApiSecurity, Secured }
+import io.github.nicolasfara.rstmanager.service.http.{ ApiError, ApiSecurity, ListParams, Secured }
+import io.github.nicolasfara.rstmanager.service.http.ListParams.given
 import io.github.nicolasfara.rstmanager.warehouse.domain.{ UnitOfMeasure, UnitPrice }
 import io.github.nicolasfara.rstmanager.warehouse.domain.material.*
 import io.github.nicolasfara.rstmanager.warehouse.domain.supplier.{ Supplier, SupplierError, SupplierId }
@@ -190,13 +192,25 @@ object MaterialHttpApi:
       .in(jsonBody[MaterialRequest].example(MaterialRequest.example))
       .out(jsonBody[MaterialResponse])
 
+  private val includeArchivedInput =
+    query[Option[Boolean]](MaterialList.includeArchivedParam).description("Also list archived materials (default false).")
+
   val list: Secured.SecuredEndpoint[Option[Boolean], List[MaterialResponse]] =
     Secured.base.get
       .in(collection)
-      .in(query[Option[Boolean]]("includeArchived").description("Also list archived materials (default false)."))
+      .in(includeArchivedInput)
       .tag("Warehouse")
       .summary("List materials")
       .out(jsonBody[List[MaterialResponse]])
+
+  val page: Secured.SecuredEndpoint[(ListParams, Option[Boolean]), Page[MaterialResponse]] =
+    Secured.base.get
+      .in(collection / "page")
+      .in(ListParams.input(MaterialList.Columns.all))
+      .in(includeArchivedInput)
+      .tag("Warehouse")
+      .summary("Search, sort and page the materials, by internal code unless sorted")
+      .out(jsonBody[Page[MaterialResponse]])
 
   val read: Secured.SecuredEndpoint[UUID, MaterialResponse] =
     Secured.base.get
@@ -268,11 +282,13 @@ object MaterialHttpApi:
       )
       .out(jsonBody[MaterialBulkUpdateResponse])
 
-  def endpoints: List[AnyEndpoint] = List(create, list, updateTemplate, read, update, archive, importXlsx, bulkUpdate)
+  def endpoints: List[AnyEndpoint] = List(create, list, page, updateTemplate, read, update, archive, importXlsx, bulkUpdate)
 
   def routes(store: MaterialApp.Store, suppliers: SupplierApp.Store, security: ApiSecurity): List[ServerEndpoint[Any, IO]] = List(
     security.secure(create, Role.Admin, internal)(createLogic(store, suppliers)),
     security.secure(list, Role.Viewer, internal)(listLogic(store, suppliers)),
+    // Before `read`, whose `{id}` segment would otherwise be tried on "page".
+    security.secure(page, Role.Viewer, internal)(pageLogic(store, suppliers)),
     security.secure(updateTemplate, Role.Viewer, internal)(_ => templateLogic(store, suppliers)),
     security.secure(read, Role.Viewer, internal)(readLogic(store, suppliers)),
     security.secure(update, Role.Admin, internal)(updateLogic(store, suppliers)),
@@ -615,11 +631,23 @@ object MaterialHttpApi:
   private def listLogic(store: MaterialApp.Store, suppliers: SupplierApp.Store)(
       includeArchived: Option[Boolean],
   ): IO[Either[ApiFailure, List[MaterialResponse]]] =
-    MaterialApp
-      .listAll(store)
-      .map(_.filter(material => includeArchived.getOrElse(false) || !material.archived).sortBy(material => material.info.internalCode: String))
+    listed(store, includeArchived)
+      .map(_.sortBy(material => material.info.internalCode: String))
       .flatMap(materials => hydrate(suppliers, materials))
       .map(_.asRight)
+
+  /** One page of the materials. All of them are completed first: their stock and the names of their suppliers can be searched or sorted by. */
+  private[rstmanager] def pageLogic(store: MaterialApp.Store, suppliers: SupplierApp.Store)(
+      params: ListParams,
+      includeArchived: Option[Boolean],
+  ): IO[Either[ApiFailure, Page[MaterialResponse]]] =
+    params.toQuery(MaterialList.Columns.all).toEither match
+      case Left(errors) => IO.pure(validation(errors).asLeft)
+      case Right(query) => listed(store, includeArchived).flatMap(hydrate(suppliers, _)).map(MaterialList.page(_, query).asRight)
+
+  /** The active materials, and the archived ones too with `includeArchived`, in no particular order. */
+  private def listed(store: MaterialApp.Store, includeArchived: Option[Boolean]): IO[List[StoredMaterial]] =
+    MaterialApp.listAll(store).map(_.filter(material => includeArchived.getOrElse(false) || !material.archived))
 
   private[service] def readLogic(store: MaterialApp.Store, suppliers: SupplierApp.Store)(id: UUID): IO[Either[ApiFailure, MaterialResponse]] =
     MaterialApp.find(store, MaterialId(id)).flatMap {

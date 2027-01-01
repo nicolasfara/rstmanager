@@ -239,13 +239,11 @@ final class WarehouseViewsSpec extends AnyFunSuite with Matchers:
       total,
     )
 
-  test("delivery notes are searched by number and totalled without the cancelled ones"):
+  test("delivery notes are searched by number"):
     val notes = List(note("1234/A", "registered", "10.50", true), note("77", "cancelled", "5.00", true), note("1240", "registered", "0.25", true))
     filterDeliveryNotes(notes, "12").map(_.number) shouldBe List("1234/A", "1240")
     filterDeliveryNotes(notes, " 1234/a ").map(_.number) shouldBe List("1234/A")
     filterDeliveryNotes(notes, "").size shouldBe 3
-    deliveryNotesTotal(notes) shouldBe "10.75"
-    deliveryNotesTotal(Nil) shouldBe "0.00"
 
   test("a registered delivery note with an unapplied line is pending; a cancelled one never is"):
     hasPendingLines(note("1", "registered", "1.00", false)) shouldBe true

@@ -602,6 +602,16 @@ object Components:
         case _ => default
       }
 
+    /**
+     * True while the last load of `resource`, one record read by its id, answered that the record does not exist (see [[DraftGuard.trackGone]]). Any
+     * other failure says nothing about the record.
+     */
+    def notFound: Signal[Boolean] =
+      resource.map {
+        case Some(Left(error)) => error.code == "not-found"
+        case _ => false
+      }
+
   // ---- Lists -------------------------------------------------------------------------------------
 
   /** The search field of a list, searched by the server or on screen: typing updates `query` and brings `pager` back to the first page. */

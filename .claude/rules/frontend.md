@@ -49,7 +49,8 @@ ui/Components.scala   primitive condivise (card, field, input, modal, loadable, 
   `TableSort.remote` compongono la richiesta, `Components.pagedLoadable` la
   invia (con debounce) e `pager.controls(Paging.of(page))` mostra il pager. Una
   pagina non è la lista intera: non usarla come lookup per id né per decidere
-  che un record non esiste più.
+  che un record non esiste più. Per quello si rilegge il record per id:
+  `loadable(tick)(() => ApiClient.getX(id)).notFound` con `DraftGuard.trackGone`.
 - Liste ancora caricate per intero (in migrazione): `Pagination.view` +
   `Components.searchBox`/`searchedPages`. Campi cercabili (`ListSearch`),
   ricerca (`SearchTerms`) e ordinamento (`Sorting`) stanno in `shared`, `api.list`.

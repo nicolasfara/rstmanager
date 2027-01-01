@@ -1,11 +1,16 @@
 package io.github.nicolasfara.rstmanager.warehouse.domain
 
+import cats.Order
+import io.github.iltotore.iron.cats.given
 import org.scalacheck.Gen
 import org.scalatest.flatspec.AnyFlatSpecLike
 import org.scalatest.matchers.should.Matchers.*
 import org.scalatestplus.scalacheck.ScalaCheckPropertyChecks
 
 class QuantitiesTest extends AnyFlatSpecLike, ScalaCheckPropertyChecks:
+  // ScalaTest's `>=` needs an Ordering: the one of iron-cats' Order for the refined type.
+  private given Ordering[Amount] = Order[Amount].toOrdering
+
   private val genQuantity: Gen[Quantity] = Gen.chooseNum(0L, 1000000000000L).map(Quantity.applyUnsafe(_))
   private val genUnitPrice: Gen[UnitPrice] = Gen.chooseNum(0L, 10000000000L).map(UnitPrice.applyUnsafe(_))
   private val genAmount: Gen[Amount] = Gen.chooseNum(-1000000000000000000L, 1000000000000000000L).map(Amount.applyUnsafe(_))
@@ -85,9 +90,7 @@ class QuantitiesTest extends AnyFlatSpecLike, ScalaCheckPropertyChecks:
     forAll(genQuantity, genUnitPrice) { (quantity, price) =>
       Valuation.amount(Quantity.zero, price) shouldEqual Amount.zero
       Valuation.amount(quantity, UnitPrice.zero) shouldEqual Amount.zero
-      Quantity
-        .option(quantity.value + 1)
-        .foreach(next => (Valuation.amount(next, price).value: Long) should be >= (Valuation.amount(quantity, price).value: Long))
+      Quantity.option(quantity.value + 1).foreach(next => Valuation.amount(next, price) should be >= Valuation.amount(quantity, price))
     }
 
   "UnitOfMeasure" should "read back every unit from its wire name" in:

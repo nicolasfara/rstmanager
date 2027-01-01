@@ -15,6 +15,8 @@ import io.github.nicolasfara.rstmanager.warehouse.domain.{
 }
 import io.github.nicolasfara.rstmanager.warehouse.domain.material.StockFixtures.*
 
+import cats.syntax.all.*
+import io.github.iltotore.iron.cats.given
 import org.scalacheck.Gen
 import org.scalatest.flatspec.AnyFlatSpecLike
 import org.scalatest.matchers.should.Matchers.*
@@ -30,7 +32,7 @@ class StockLedgerIndexTest extends AnyFlatSpecLike, ScalaCheckPropertyChecks:
   given PropertyCheckConfiguration = PropertyCheckConfiguration(minSuccessful = 200)
 
   private def naiveMaxCostAt(ledger: StockLedger, day: LocalDate): Option[UnitPrice] =
-    ledger.movements.filterNot(_.voided).filterNot(_.on.isAfter(day)).flatMap(_.pricePoint).maxByOption(price => price.value: Long)
+    ledger.movements.filterNot(_.voided).filterNot(_.on.isAfter(day)).flatMap(_.pricePoint).maximumOption
 
   private def naiveValueOf(ledger: StockLedger, movement: StockMovement): Option[Amount] =
     if movement.valuedAtRecordedCost then movement.recordedValue

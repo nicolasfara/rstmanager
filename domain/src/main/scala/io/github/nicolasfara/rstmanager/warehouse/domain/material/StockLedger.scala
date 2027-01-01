@@ -11,7 +11,9 @@ import io.github.nicolasfara.rstmanager.warehouse.domain.deliverynote.DeliveryNo
 import io.github.nicolasfara.rstmanager.warehouse.domain.supplier.SupplierId
 
 import cats.data.NonEmptyList
+import cats.syntax.all.*
 import io.github.iltotore.iron.*
+import io.github.iltotore.iron.cats.given
 import io.github.iltotore.iron.constraint.all.*
 
 /** Refined constraint for the reason of a manual stock movement or of a void. */
@@ -251,10 +253,10 @@ final case class StockLedger(
     NonEmptyList(start, later.map(SignedQuantity.saturating))
 
   /** The lowest balance on `day` or any later day. */
-  def minBalanceFrom(day: LocalDate): SignedQuantity = balancesFrom(day).toList.minBy(balance => balance.value: Long)
+  def minBalanceFrom(day: LocalDate): SignedQuantity = balancesFrom(day).minimum
 
   /** The highest balance on `day` or any later day. */
-  def maxBalanceFrom(day: LocalDate): SignedQuantity = balancesFrom(day).toList.maxBy(balance => balance.value: Long)
+  def maxBalanceFrom(day: LocalDate): SignedQuantity = balancesFrom(day).maximum
 
   /** The highest unit cost recorded on or before `day` (purchases and incoming adjustments with a cost). */
   def maxCostAt(day: LocalDate): Option[UnitPrice] =

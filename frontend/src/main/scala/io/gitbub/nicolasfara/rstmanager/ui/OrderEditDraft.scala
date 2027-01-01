@@ -2,8 +2,6 @@ package io.gitbub.nicolasfara.rstmanager.ui
 
 import java.util.UUID
 
-import scala.util.Try
-
 import io.gitbub.nicolasfara.rstmanager.Equality.given
 import io.gitbub.nicolasfara.rstmanager.api.Dtos.*
 import io.gitbub.nicolasfara.rstmanager.ui.OrderDrafts.{ TaskField, TaskState }
@@ -17,11 +15,16 @@ import io.gitbub.nicolasfara.rstmanager.ui.OrderDrafts.{ TaskField, TaskState }
  * response the draft is [[rebase]]d onto the new snapshot: the edits survive, the untouched fields take the server values, so a structural operation
  * (add or remove a manufacturing or a task) never loses the unsaved edits.
  *
+ * The fields, changes and issues are in [[OrderEditReview]], the multiplier ×N and the provisional totals in [[OrderEditRescale]]; both are
+ * re-exported here.
+ *
  * The multiplier ×N of a saved manufacturing is an editable value like the others. Its task durations and material quantities are the totals for the
  * N units: a new ×N makes the server rescale them proportionally ([[rescaledMinutes]], [[rescaledQuantity]]), so while it is unsaved the planned
  * hours not typed by hand show the rescaled values, and the save sends only the hours typed by hand, as absolute values after the new ×N.
  */
 object OrderEditDraft:
+  export OrderEditReview.*
+  export OrderEditRescale.*
 
   // ---- State -------------------------------------------------------------------------------------
 
@@ -138,7 +141,7 @@ object OrderEditDraft:
   private def savedLines(lines: List[MaterialLineResponse]): List[(String, String, String)] =
     lines.map(line => (line.materialId.toString, line.quantity, line.unitPrice))
 
-  private def materialsChanged(row: MfgRow): Boolean = linesOf(row.materials) != linesOf(row.baseMaterials)
+  private[ui] def materialsChanged(row: MfgRow): Boolean = linesOf(row.materials) != linesOf(row.baseMaterials)
 
   /**
    * The draft moved onto a newer `order` snapshot. Rows that still exist keep the fields the user changed (their baseline moves to the server) and
@@ -301,197 +304,6 @@ object OrderEditDraft:
   def updateMaterials(draft: Draft, mfgId: UUID)(change: List[MaterialDrafts.Row] => List[MaterialDrafts.Row]): Draft =
     draft.copy(mfgs = draft.mfgs.map(row => if row.id == mfgId then row.copy(materials = change(row.materials)) else row))
 
-  // ---- Fields, changes and issues ----------------------------------------------------------------
-
-  enum HeaderPart derives CanEqual:
-    case Priority, Deadline, Description, Delivery
-
-  enum MfgPart derives CanEqual:
-    case Description, Deadline, Status, Employee, Dependencies, Materials, Quantity
-
-  enum TaskPart derives CanEqual:
-    case Employee, Expected, Completed, Dependencies
-
-  /** An editable field of the page: what a change or an issue points to. */
-  enum EditField derives CanEqual:
-    case Header(part: HeaderPart)
-    case Mfg(mfgId: UUID, part: MfgPart)
-    case Task(mfgId: UUID, taskId: UUID, part: TaskPart)
-
-    /** The manufacturing the field belongs to (its card), if any. */
-    def card: Option[UUID] = this match
-      case Header(_) => None
-      case Mfg(id, _) => Some(id)
-      case Task(id, _, _) => Some(id)
-
-  /** The stable DOM id of a field (prefix `oe-`, so it never collides with the create page's `oc-` ids). */
-  def domId(field: EditField): String = field match
-    case EditField.Header(HeaderPart.Priority) => "oe-priority"
-    case EditField.Header(HeaderPart.Deadline) => "oe-deadline"
-    case EditField.Header(HeaderPart.Description) => "oe-description"
-    case EditField.Header(HeaderPart.Delivery) => "oe-delivery"
-    case EditField.Mfg(id, MfgPart.Description) => s"oe-mfg-$id-description"
-    case EditField.Mfg(id, MfgPart.Deadline) => s"oe-mfg-$id-deadline"
-    case EditField.Mfg(id, MfgPart.Status) => s"oe-mfg-$id-status"
-    case EditField.Mfg(id, MfgPart.Employee) => s"oe-mfg-$id-employee"
-    case EditField.Mfg(id, MfgPart.Dependencies) => s"oe-mfg-$id-dependencies"
-    case EditField.Mfg(id, MfgPart.Materials) => s"oe-mfg-$id-materials"
-    case EditField.Mfg(id, MfgPart.Quantity) => s"oe-mfg-$id-quantity"
-    case EditField.Task(_, id, TaskPart.Employee) => s"oe-task-$id-employee"
-    case EditField.Task(_, id, TaskPart.Expected) => s"oe-task-$id-expected"
-    case EditField.Task(_, id, TaskPart.Completed) => s"oe-task-$id-completed"
-    case EditField.Task(_, id, TaskPart.Dependencies) => s"oe-task-$id-dependencies"
-
-  /** One unsaved change, e.g. «Testata: priorità», «MFG-01 · Cucitura: ore fatte», «MFG-02: materiali». */
-  final case class Change(field: EditField, label: String) derives CanEqual
-
-  /**
-   * One value that cannot be sent: `message` is the inline text under the field (capitalized, e.g. «Usa il formato h:mm (es. 1:35)»), `context` names
-   * the field in the checklist (e.g. «MFG-01 · Cucitura, ore fatte»).
-   */
-  final case class Issue(field: EditField, context: String, message: String) derives CanEqual:
-    /** The checklist line: «context: message», the message decapitalized. */
-    def text: String = s"$context: ${message.headOption.fold(message)(first => s"${first.toLower}${message.drop(1)}")}"
-
-  private def durationChanged(baseline: String, current: String): Boolean = Formats.parseDuration(baseline) != Formats.parseDuration(current)
-
-  private def headerChanges(draft: Draft): List[HeaderPart] =
-    val (base, cur) = (draft.baseline, draft.header)
-    List(
-      Option.when(cur.priority != base.priority)(HeaderPart.Priority),
-      Option.when(cur.deadline.trim.nn != base.deadline.trim)(HeaderPart.Deadline),
-      Option.when(cur.description.trim.nn != base.description.trim)(HeaderPart.Description),
-      Option.when(cur.delivery.trim.nn != base.delivery.trim)(HeaderPart.Delivery),
-    ).flatten
-
-  private def mfgChanges(row: MfgRow): List[MfgPart] =
-    val (base, cur) = (row.baseline, row.current)
-    List(
-      Option.when(cur.description.trim.nn != base.description.trim)(MfgPart.Description),
-      Option.when(cur.deadline.trim.nn != base.deadline.trim)(MfgPart.Deadline),
-      Option.when(cur.status != base.status)(MfgPart.Status),
-      Option.when(cur.employeeId != base.employeeId)(MfgPart.Employee),
-      Option.when(cur.dependsOn != base.dependsOn)(MfgPart.Dependencies),
-      Option.when(materialsChanged(row))(MfgPart.Materials),
-      Option.when(OrderDrafts.parseQuantity(cur.quantity) != Some(row.quantity))(MfgPart.Quantity),
-    ).flatten
-
-  /** The changes of task `row` of manufacturing `mfg`: its planned hours are compared with the [[expectedBaseline]]. */
-  private def taskChanges(mfg: MfgRow, row: TaskRow): List[TaskPart] =
-    val (base, cur) = (row.baseline, row.current)
-    List(
-      Option.when(cur.employeeId != base.employeeId)(TaskPart.Employee),
-      Option.when(durationChanged(expectedBaseline(mfg, row), cur.expected))(TaskPart.Expected),
-      Option.when(durationChanged(base.completed, cur.completed))(TaskPart.Completed),
-      Option.when(cur.dependsOn != base.dependsOn)(TaskPart.Dependencies),
-    ).flatten
-
-  private def headerLabel(part: HeaderPart): String = part match
-    case HeaderPart.Priority => "priorità"
-    case HeaderPart.Deadline => "deadline fine lavorazione"
-    case HeaderPart.Description => "descrizione"
-    case HeaderPart.Delivery => "consegna cliente"
-
-  private def mfgLabel(part: MfgPart): String = part match
-    case MfgPart.Description => "descrizione"
-    case MfgPart.Deadline => "deadline"
-    case MfgPart.Status => "stato"
-    case MfgPart.Employee => "dipendente preferito"
-    case MfgPart.Dependencies => "dipendenze"
-    case MfgPart.Materials => "materiali"
-    case MfgPart.Quantity => "quantità (×N)"
-
-  private def taskLabel(part: TaskPart): String = part match
-    case TaskPart.Employee => "dipendente"
-    case TaskPart.Expected => "ore previste"
-    case TaskPart.Completed => "ore fatte"
-    case TaskPart.Dependencies => "dipendenze"
-
-  /** «code · task name», how a task is named in the change and issue lists. */
-  private def taskSubject(row: MfgRow, task: TaskRow, taskName: UUID => String): String = s"${row.code} · ${taskName(task.templateTaskId)}"
-
-  /** Every unsaved change, in page order: the header, then each manufacturing with its tasks. `taskName` names a template task. */
-  def changes(draft: Draft, taskName: UUID => String): List[Change] =
-    headerChanges(draft).map(part => Change(EditField.Header(part), s"Testata: ${headerLabel(part)}")) ++
-      draft.mfgs.flatMap { row =>
-        mfgChanges(row).map(part => Change(EditField.Mfg(row.id, part), s"${row.code}: ${mfgLabel(part)}")) ++
-          row.tasks.flatMap(task =>
-            taskChanges(row, task).map(part =>
-              Change(EditField.Task(row.id, task.id, part), s"${taskSubject(row, task, taskName)}: ${taskLabel(part)}"),
-            ),
-          )
-      }
-
-  /** True while some value differs from the server one. */
-  def isDirty(draft: Draft): Boolean =
-    headerChanges(draft).nonEmpty || draft.mfgs.exists(isMfgDirty)
-
-  /** True while some value of manufacturing `row` (or of its tasks or materials) differs from the server one: its card shows "non salvata". */
-  def isMfgDirty(row: MfgRow): Boolean = mfgChanges(row).nonEmpty || row.tasks.exists(task => taskChanges(row, task).nonEmpty)
-
-  /** Inline message of a multiplier ×N that is not a whole number from 1 to [[OrderDrafts.maxQuantity]]. */
-  val quantityInvalid: String = s"Indica un numero intero da 1 a ${OrderDrafts.maxQuantity}"
-
-  /** Inline message of a cleared customer delivery. */
-  val deliveryRequired: String = "Data di consegna cliente obbligatoria"
-
-  /** Inline message of a blank duration. */
-  val durationRequired: String = "Indica le ore (h:mm, es. 1:35)"
-
-  /** Inline message of an unreadable duration (e.g. "1.30"). */
-  val durationFormat: String = "Usa il formato h:mm (es. 1:35)"
-
-  /** Inline message of planned hours below one minute. */
-  val expectedTooLow: String = "Le ore previste devono essere almeno 0:01"
-
-  /** The issue of a duration text, if any: blank, unreadable, or (for planned hours, `atLeastOne`) zero. */
-  def durationIssue(text: String, atLeastOne: Boolean): Option[String] =
-    if text.trim.nn.isEmpty then Some(durationRequired)
-    else
-      Formats.parseDuration(text) match
-        case None => Some(durationFormat)
-        case Some(minutes) if atLeastOne && minutes < 1 => Some(expectedTooLow)
-        case Some(_) => None
-
-  /**
-   * Every value that cannot be sent, in page order: a cleared customer delivery or work deadline (header or manufacturing), an invalid multiplier ×N,
-   * unreadable or blank durations, planned hours below one minute, and the messages of changed material lines checked against `materials(mfgId)`.
-   */
-  def issues(draft: Draft, taskName: UUID => String, materials: UUID => MaterialDrafts.Context): List[Issue] =
-    val delivery = Option
-      .when(draft.header.delivery.trim.nn.isEmpty)(Issue(EditField.Header(HeaderPart.Delivery), "Testata, consegna cliente", deliveryRequired))
-      .toList
-    val header = Option
-      .when(draft.header.deadline.trim.nn.isEmpty && draft.baseline.deadline.trim.nn.nonEmpty)(
-        Issue(EditField.Header(HeaderPart.Deadline), "Testata, deadline fine lavorazione", "Deadline fine lavorazione obbligatoria"),
-      )
-      .toList
-    delivery ++ header ++ draft.mfgs.flatMap { row =>
-      val deadline = Option
-        .when(row.current.deadline.trim.nn.isEmpty)(Issue(EditField.Mfg(row.id, MfgPart.Deadline), s"${row.code}, deadline", "Deadline obbligatoria"))
-        .toList
-      val quantity = Option
-        .when(OrderDrafts.parseQuantity(row.current.quantity).isEmpty)(
-          Issue(EditField.Mfg(row.id, MfgPart.Quantity), s"${row.code}, quantità", quantityInvalid),
-        )
-        .toList
-      val tasks = row.tasks.flatMap { task =>
-        val subject = taskSubject(row, task, taskName)
-        durationIssue(task.current.expected, true).map(m =>
-          Issue(EditField.Task(row.id, task.id, TaskPart.Expected), s"$subject, ore previste", m),
-        ) ++
-          durationIssue(task.current.completed, false).map(m => Issue(EditField.Task(row.id, task.id, TaskPart.Completed), s"$subject, ore fatte", m))
-      }
-      val lines =
-        if materialsChanged(row) then
-          MaterialDrafts
-            .errors(row.materials, materials(row.id))
-            .map(m => Issue(EditField.Mfg(row.id, MfgPart.Materials), s"${row.code}, materiali", m))
-        else Nil
-      deadline ++ quantity ++ tasks ++ lines
-    }
-  end issues
-
   // ---- Effects -----------------------------------------------------------------------------------
 
   /** One request that saves part of the draft; each returns the updated order. Executed in list order, stopping at the first failure. */
@@ -575,137 +387,6 @@ object OrderEditDraft:
     }
     orderUpdate.toList ++ mfgUpdates ++ mfgEmployees ++ taskUpdates ++ taskEmployees ++ orderDependencies ++ taskDependencies ++ materialUpdates
   end effects
-
-  // ---- Multiplier ×N ----------------------------------------------------------------------------
-
-  /**
-   * An amount `value` (whole minutes, or thousandths of a material unit) for `from` units rescaled to `to` units, exactly as the server does:
-   * `value × to / from` rounded half up in integer arithmetic, at least 1 for a positive amount; a zero (or negative) amount is kept.
-   */
-  def rescaleUnits(value: Long, from: Int, to: Int): Long =
-    if value <= 0 || from <= 0 then value
-    else math.max(1L, (2L * value * to + from) / (2L * from))
-
-  /** Planned minutes `minutes` for `from` units rescaled to `to` units ([[rescaleUnits]]). */
-  def rescaledMinutes(minutes: Int, from: Int, to: Int): Int = rescaleUnits(minutes.toLong, from, to).toInt
-
-  /** [[rescaleUnits]] for a material counted in whole units, on thousandths: rounded up to a whole unit (so at least 1 for a positive amount). */
-  def rescaleWhole(thousandths: Long, from: Int, to: Int): Long =
-    val rescaled = rescaleUnits(thousandths, from, to)
-    if rescaled <= 0 then rescaled else (rescaled + 999) / 1000 * 1000
-
-  /** Whether a material line is counted in whole units (pieces, packs): its rescale rounds up. An unknown or missing unit is fractional. */
-  def isWholeUnit(unit: Option[String]): Boolean = unit.flatMap(WarehouseFormats.MeasureUnit.fromWire).exists(!_.allowsFractions)
-
-  /**
-   * Material quantity `quantity` (decimal text) for `from` units rescaled to `to` units, as the server does: on its thousandths, [[rescaleWhole]] for
-   * a material counted in whole units (`wholeUnits`), [[rescaleUnits]] otherwise, back to a 3-decimal quantity; `None` when `quantity` is not a
-   * decimal.
-   */
-  def rescaledQuantity(quantity: String, from: Int, to: Int, wholeUnits: Boolean): Option[String] =
-    Try(BigDecimal(quantity.trim.nn).setScale(MaterialDrafts.quantityScale, BigDecimal.RoundingMode.HALF_UP)).toOption.map { value =>
-      val thousandths = value.bigDecimal.unscaledValue.longValue
-      val rescaled = if wholeUnits then rescaleWhole(thousandths, from, to) else rescaleUnits(thousandths, from, to)
-      BigDecimal(rescaled, MaterialDrafts.quantityScale).bigDecimal.toPlainString
-    }
-
-  /**
-   * The planned hours (`h:mm`) task `task` of manufacturing `row` will have before any hand edit: the server hours, rescaled while a new valid ×N is
-   * unsaved.
-   */
-  def expectedBaseline(row: MfgRow, task: TaskRow): String =
-    row.targetQuantity.fold(task.baseline.expected)(to => Formats.duration(rescaledMinutes(task.server.expectedMinutes, row.quantity, to)))
-
-  /**
-   * One value of the rescale preview: what (task name, material code), the saved value and the rescaled one, as display text; `typed` is the value
-   * typed by hand, which is saved in place of the rescaled one.
-   */
-  final case class RescaleItem(label: String, before: String, after: String, typed: Option[String]) derives CanEqual
-
-  /** A task (named `label`) whose hours already done exceed the planned hours it will have after the save, both `h:mm`. */
-  final case class Overrun(label: String, done: String, planned: String) derives CanEqual
-
-  /**
-   * What a new ×N of a manufacturing changes on save: the planned hours of its tasks, the quantities of its material lines (none when
-   * `materialsTyped`: the edited lines are sent as typed, without a rescale), and the open tasks whose hours done would exceed the new planned hours.
-   */
-  final case class RescalePreview(hours: List[RescaleItem], materials: List[RescaleItem], materialsTyped: Boolean, overruns: List[Overrun])
-      derives CanEqual
-
-  /** The preview of what a new ×N of `row` rescales on save, with tasks named by `taskName`; `None` while the ×N is unchanged or invalid. */
-  def rescalePreview(row: MfgRow, taskName: UUID => String): Option[RescalePreview] =
-    row.targetQuantity.map { to =>
-      val from = row.quantity
-      val hours = row.tasks.map { task =>
-        val after = expectedBaseline(row, task)
-        val typed = Option.when(task.expectedEdited && durationChanged(after, task.current.expected))(task.current.expected.trim.nn)
-        RescaleItem(taskName(task.templateTaskId), Formats.duration(task.server.expectedMinutes), after, typed)
-      }
-      val materialsTyped = materialsChanged(row)
-      val lines =
-        if materialsTyped then Nil
-        else
-          row.server.materials.flatMap { line =>
-            def text(value: String): String = line.unit.fold(WarehouseFormats.formatDecimal(value, 0, MaterialDrafts.quantityScale))(
-              WarehouseFormats.formatQty(value, _),
-            )
-            rescaledQuantity(line.quantity, from, to, isWholeUnit(line.unit)).map(after =>
-              RescaleItem(line.internalCode.getOrElse(Formats.shortId(line.materialId)), text(line.quantity), text(after), None),
-            )
-          }
-      val overruns = row.tasks.filter(_.server.status != "completed").flatMap { task =>
-        val planned = Formats.parseDuration(task.current.expected).getOrElse(Formats.parseDuration(expectedBaseline(row, task)).getOrElse(0))
-        val done = Formats.parseDuration(task.current.completed).getOrElse(task.server.completedMinutes.getOrElse(0))
-        Option.when(done > planned)(Overrun(taskName(task.templateTaskId), Formats.duration(done), Formats.duration(planned)))
-      }
-      RescalePreview(hours, lines, materialsTyped, overruns)
-    }
-
-  // ---- Provisional totals ------------------------------------------------------------------------
-
-  /** The planned minutes of `row` after the save: the hours shown in its task fields (the saved ones where the text is unreadable). */
-  def plannedMinutes(row: MfgRow): Int =
-    row.tasks.map(task => Formats.parseDuration(task.current.expected).getOrElse(task.server.expectedMinutes)).sum
-
-  private def decimal(text: String): Option[BigDecimal] = Try(BigDecimal(text.trim.nn)).toOption
-
-  private def money(value: BigDecimal): String = value.setScale(2, BigDecimal.RoundingMode.HALF_UP).bigDecimal.toPlainString
-
-  /**
-   * The materials cost of `row` after a new ×N `to`: each saved line rescaled ([[rescaledQuantity]]) at its frozen price. The saved cost when the
-   * lines were edited (sent as typed) or a value is unreadable.
-   */
-  private def rescaledCost(row: MfgRow, to: Int): BigDecimal =
-    val saved = decimal(row.server.materialsCost).getOrElse(BigDecimal(0))
-    if materialsChanged(row) then saved
-    else
-      val lines = row.server.materials.map { line =>
-        for
-          quantity <- rescaledQuantity(line.quantity, row.quantity, to, isWholeUnit(line.unit)).flatMap(decimal)
-          price <- decimal(line.unitPrice)
-        yield quantity * price
-      }
-      if lines.forall(_.isDefined) then lines.flatten.sum else saved
-
-  /**
-   * The totals of `row` as they will be after the save while a new ×N is unsaved (planned hours shown, materials rescaled), to show as provisional;
-   * `None` while the ×N is unchanged or invalid.
-   */
-  def provisionalTotals(row: MfgRow): Option[OrderDrafts.MfgTotals] =
-    row.targetQuantity.map(to => OrderDrafts.MfgTotals(row.tasks.size, plannedMinutes(row), money(rescaledCost(row, to))))
-
-  /**
-   * The order totals (planned minutes, materials cost) as they will be after the save while some ×N is unsaved: the rows with a new ×N count their
-   * [[provisionalTotals]], the others their saved values. `None` while no ×N changed.
-   */
-  def provisionalOrderTotals(draft: Draft): Option[(Int, String)] =
-    Option.when(draft.mfgs.exists(_.targetQuantity.isDefined)) {
-      val minutes =
-        draft.mfgs.map(row => if row.targetQuantity.isDefined then plannedMinutes(row) else row.server.tasks.map(_.expectedMinutes).sum).sum
-      val delta =
-        draft.mfgs.flatMap(row => row.targetQuantity.map(to => rescaledCost(row, to) - decimal(row.server.materialsCost).getOrElse(BigDecimal(0))))
-      (minutes, money(decimal(draft.order.materialsCost).getOrElse(BigDecimal(0)) + delta.sum))
-    }
 
   // ---- Stock warnings ----------------------------------------------------------------------------
 

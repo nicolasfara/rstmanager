@@ -3,6 +3,7 @@ package io.github.nicolasfara.rstmanager.planning
 import java.time.ZonedDateTime
 import java.util.UUID
 
+import io.github.nicolasfara.rstmanager.TestIds
 import io.github.nicolasfara.rstmanager.customer.domain.CustomerId
 import io.github.nicolasfara.rstmanager.hr.domain.*
 import io.github.nicolasfara.rstmanager.hr.domain.calendar.CompanyCalendar
@@ -31,6 +32,8 @@ import org.scalatest.flatspec.AnyFlatSpecLike
 import org.scalatest.matchers.should.Matchers.*
 
 class OrderSimulationServiceTest extends AnyFlatSpecLike:
+  private val ids: TestIds = TestIds()
+
   private val monday: ZonedDateTime = ZonedDateTime.parse("2026-06-15T00:00:00Z")
   private val tuesday: ZonedDateTime = monday.plusDays(1).nn
   private val wednesday: ZonedDateTime = monday.plusDays(2).nn
@@ -49,10 +52,10 @@ class OrderSimulationServiceTest extends AnyFlatSpecLike:
   private def existingOrder(id: OrderId, hours: Int): InProgressOrder =
     val manufacturing = ScheduledManufacturing.NotStartedManufacturing(
       ScheduledManufacturingInfo(
-        ScheduledManufacturingId(UUID.randomUUID().nn),
+        ScheduledManufacturingId(ids.next()),
         "MFG-EXISTING".refineUnsafe[ManufacturingCode],
         monday.plusDays(5).nn,
-        NonEmptyList.one(PendingTask(ScheduledTaskId(UUID.randomUUID().nn), TaskId(UUID.randomUUID().nn), TaskDuration.applyUnsafe(hours * 60))),
+        NonEmptyList.one(PendingTask(ScheduledTaskId(ids.next()), TaskId(ids.next()), TaskDuration.applyUnsafe(hours * 60))),
         ManufacturingDependencies(),
       ),
     )
@@ -60,7 +63,7 @@ class OrderSimulationServiceTest extends AnyFlatSpecLike:
       OrderData(
         id,
         s"ORD-$id".refineUnsafe[OrderNumber],
-        CustomerId(UUID.randomUUID().nn),
+        CustomerId(ids.next()),
         monday.minusDays(7).nn,
         monday.plusDays(5).nn,
         OrderPriority.Normal,
@@ -75,7 +78,7 @@ class OrderSimulationServiceTest extends AnyFlatSpecLike:
 
   private def template(taskIds: NonEmptyList[TaskId], dependencies: ManufacturingDependencies): Manufacturing =
     Manufacturing(
-      ManufacturingId(UUID.randomUUID().nn),
+      ManufacturingId(ids.next()),
       "MFG-TPL".refineUnsafe[ManufacturingCode],
       "Serramenti".refineUnsafe[ManufacturingName],
       None,
@@ -102,7 +105,7 @@ class OrderSimulationServiceTest extends AnyFlatSpecLike:
     // The existing order fills Monday entirely (8h), so the simulated 8 hours only start on Tuesday.
     val result =
       simulateOrFail(
-        List(existingOrder(OrderId(UUID.randomUUID().nn), 8)),
+        List(existingOrder(OrderId(ids.next()), 8)),
         List(employee(employeeA)),
         SimulationDemand.TotalDuration(TaskDuration(8 * 60)),
       )
@@ -111,8 +114,8 @@ class OrderSimulationServiceTest extends AnyFlatSpecLike:
     result.estimatedCompletionDate shouldEqual Some(tuesday)
 
   it should "respect catalog task dependencies in the manufacturing-based mode" in:
-    val cutting: TaskId = TaskId(UUID.randomUUID().nn)
-    val assembly: TaskId = TaskId(UUID.randomUUID().nn)
+    val cutting: TaskId = TaskId(ids.next())
+    val assembly: TaskId = TaskId(ids.next())
     val dependencies = ManufacturingDependencies().addTaskDependencies(assembly, Set(cutting))
     val selection = NonEmptyList.one(
       template(NonEmptyList.of(cutting, assembly), dependencies) ->
@@ -126,7 +129,7 @@ class OrderSimulationServiceTest extends AnyFlatSpecLike:
     result.estimatedCompletionDate shouldEqual Some(tuesday)
 
   it should "honour the template per-task duration overrides like a real order created from the catalog" in:
-    val cutting: TaskId = TaskId(UUID.randomUUID().nn)
+    val cutting: TaskId = TaskId(ids.next())
     val selection = NonEmptyList.one(
       template(NonEmptyList.one(cutting), ManufacturingDependencies())
         .copy(taskDurations = Map(cutting -> TaskDuration(2 * 60))) -> NonEmptyList.one(catalogTask(cutting, "Taglio", 8)),

@@ -2,6 +2,8 @@ package io.github.nicolasfara.rstmanager.customer.domain
 
 import java.util.UUID
 
+import io.github.nicolasfara.rstmanager.TestIds
+
 import io.github.iltotore.iron.*
 import org.scalacheck.Gen
 import org.scalatest.flatspec.AnyFlatSpecLike
@@ -9,6 +11,7 @@ import org.scalatest.matchers.should.Matchers.*
 import org.scalatestplus.scalacheck.ScalaCheckPropertyChecks
 
 class CustomerTest extends AnyFlatSpecLike, ScalaCheckPropertyChecks:
+  private val ids: TestIds = TestIds()
 
   private final case class ValidCustomerInput(
       id: CustomerId,
@@ -23,7 +26,7 @@ class CustomerTest extends AnyFlatSpecLike, ScalaCheckPropertyChecks:
       fiscalCode: String,
   )
 
-  private val genUUID: Gen[UUID] = Gen.delay(UUID.randomUUID().nn)
+  private val genUUID: Gen[UUID] = Gen.uuid
   private val genNonEmptyString: Gen[String] = Gen.alphaNumStr.suchThat(_.nonEmpty)
   private val genEmail: Gen[String] =
     for
@@ -286,7 +289,7 @@ class CustomerTest extends AnyFlatSpecLike, ScalaCheckPropertyChecks:
 
   "updateEmail" should "replace only the nested email field" in:
     val customer = Customer(
-      id = CustomerId(UUID.randomUUID().nn),
+      id = CustomerId(ids.next()),
       contactInfo = ContactInfo(
         name = "John".refineUnsafe[Name],
         surname = "Doe".refineUnsafe[Surname],

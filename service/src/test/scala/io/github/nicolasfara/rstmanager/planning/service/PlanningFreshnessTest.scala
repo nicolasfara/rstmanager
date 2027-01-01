@@ -1,8 +1,8 @@
 package io.github.nicolasfara.rstmanager.planning.service
 
 import java.time.{ LocalDate, ZoneOffset, ZonedDateTime }
-import java.util.UUID
 
+import io.github.nicolasfara.rstmanager.TestIds
 import io.github.nicolasfara.rstmanager.planning.{ Planning, PlanningRequest, PlanningRequestId, PlanningTrigger }
 import io.github.nicolasfara.rstmanager.warehouse.domain.BusinessCalendar
 
@@ -13,11 +13,13 @@ import org.scalatest.flatspec.AnyFlatSpecLike
 import org.scalatest.matchers.should.Matchers.*
 
 class PlanningFreshnessTest extends AnyFlatSpecLike:
+  private val ids: TestIds = TestIds()
+
   private val friday = LocalDate.of(2026, 11, 27)
   private val saturday = LocalDate.of(2026, 11, 28)
 
   private def planFrom(startOn: ZonedDateTime): PlanningFreshness.State =
-    val request = PlanningRequest(PlanningRequestId(UUID.randomUUID().nn), startOn, PlanningTrigger.DailyPlanning, startOn, Nil)
+    val request = PlanningRequest(PlanningRequestId(ids.next()), startOn, PlanningTrigger.DailyPlanning, startOn, Nil)
     AggregateState.Valid(Planning.InProgressPlanning(request, Vector.empty, Vector.empty, Vector.empty, Vector.empty, Vector.empty), 2L)
 
   private def romeMidnight(day: LocalDate): ZonedDateTime = day.atStartOfDay(BusinessCalendar.zone).nn

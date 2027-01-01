@@ -14,11 +14,11 @@ Quattro moduli sbt, un package per bounded context:
   eventi, errori, tipi raffinati iron, servizi di dominio. Non dipende mai da `service`.
 - **`service`**: shell impuro. cats-effect, http4s + tapir, skunk (Postgres),
   backend edomata, auth Keycloak, codec/schema dei journal, consumer e scheduler.
-- **`shared`** (`sharedJvm` + `sharedJs`): i DTO dell'API con i codec circe,
+- **`shared`** (`sharedJVM` + `sharedJS`): i DTO dell'API con i codec circe,
   scritti una volta e compilati per JVM e Scala.js (`shared/src`, package
   `io.github.nicolasfara.rstmanager.api`). Solo dati e circe, niente dominio.
 - **`frontend`**: Scala.js + Laminar. Non dipende dai moduli JVM, ma usa i DTO
-  di `sharedJs`. Package `io.gitbub.…` (grafia intenzionale).
+  di `sharedJS`. Package `io.gitbub.…` (grafia intenzionale).
 
 Dipendenze sempre verso l'interno: `service → domain`, `service → shared`,
 `frontend → shared`. Notification edomata →

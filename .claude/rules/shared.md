@@ -8,9 +8,12 @@ paths:
 # Modulo `shared`: il contratto JSON dell'API
 
 `shared/src/main/scala/io/github/nicolasfara/rstmanager/api/` contiene i DTO
-di ogni endpoint con i loro codec circe. Gli stessi sorgenti si compilano due
-volte: `sharedJvm` per il `service`, `sharedJs` per il `frontend`. Esiste una
-sola definizione di ogni payload, quindi backend e SPA non possono divergere.
+di ogni endpoint con i loro codec circe. È un cross project puro
+(`sbt-scalajs-crossproject`, `CrossType.Pure`): gli stessi sorgenti si compilano
+due volte, `sharedJVM` per il `service` e `sharedJS` per il `frontend`
+(con sbt 2 le dipendenze usano `%%`, che sceglie l'artefatto della
+piattaforma). Esiste una sola definizione di ogni payload, quindi backend e
+SPA non possono divergere.
 
 ## Regole
 

@@ -37,13 +37,13 @@ Three sbt modules, one bounded-context-per-package layout
 - **`service`** — the impure shell. cats-effect `IO`/`Resource`, http4s + tapir
   endpoints, skunk Postgres sessions, edomata backends, auth (Keycloak JWT),
   codecs, and cross-context orchestration (consumers, schedulers).
-- **`shared`** (`sharedJvm` + `sharedJs`) — the API DTOs and their circe codecs,
+- **`shared`** (`sharedJVM` + `sharedJS`) — the API DTOs and their circe codecs,
   compiled for the JVM and Scala.js and used by both `service` and `frontend`.
   Plain data and circe only: no domain type. The service re-exports them from its
   `XHttpApi`/`XDtos` objects and adds `toDomain`/`fromDomain`/`example` as
   extension methods inside a `given` (see `.claude/rules/shared.md`).
 - **`frontend`** — Scala.js + Laminar. It **cannot** depend on `domain`/`service`
-  (JVM); it gets the DTOs from `sharedJs`. Never try to share the JVM domain
+  (JVM); it gets the DTOs from `sharedJS`. Never try to share the JVM domain
   into the frontend.
 
 Keep the dependency arrow pointing inward: `service` → `domain`, never the

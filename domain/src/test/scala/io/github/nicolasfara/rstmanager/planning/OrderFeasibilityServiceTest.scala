@@ -3,6 +3,7 @@ package io.github.nicolasfara.rstmanager.planning
 import java.time.{ ZoneId, ZonedDateTime }
 import java.util.UUID
 
+import io.github.nicolasfara.rstmanager.TestIds
 import io.github.nicolasfara.rstmanager.customer.domain.CustomerId
 import io.github.nicolasfara.rstmanager.hr.domain.*
 import io.github.nicolasfara.rstmanager.hr.domain.calendar.CompanyCalendar
@@ -25,6 +26,8 @@ import org.scalatest.flatspec.AnyFlatSpecLike
 import org.scalatest.matchers.should.Matchers.*
 
 class OrderFeasibilityServiceTest extends AnyFlatSpecLike:
+  private val ids: TestIds = TestIds()
+
   private val monday: ZonedDateTime = ZonedDateTime.parse("2026-06-15T00:00:00Z")
   private def weekday(offset: Int): ZonedDateTime = monday.plusDays(offset).nn
   private val tuesday = weekday(1)
@@ -54,10 +57,10 @@ class OrderFeasibilityServiceTest extends AnyFlatSpecLike:
   ): InProgressOrder =
     val manufacturing = ScheduledManufacturing.NotStartedManufacturing(
       ScheduledManufacturingInfo(
-        ScheduledManufacturingId(UUID.randomUUID().nn),
+        ScheduledManufacturingId(ids.next()),
         "MFG-1".refineUnsafe[ManufacturingCode],
         manufacturingCompletion.getOrElse(deadline),
-        NonEmptyList.one(PendingTask(ScheduledTaskId(UUID.randomUUID().nn), TaskId(UUID.randomUUID().nn), TaskDuration.applyUnsafe(hours * 60))),
+        NonEmptyList.one(PendingTask(ScheduledTaskId(ids.next()), TaskId(ids.next()), TaskDuration.applyUnsafe(hours * 60))),
         ManufacturingDependencies(),
       ),
     )
@@ -65,7 +68,7 @@ class OrderFeasibilityServiceTest extends AnyFlatSpecLike:
       OrderData(
         id,
         s"ORD-${id.toString.take(4)}".refineUnsafe[OrderNumber],
-        CustomerId(UUID.randomUUID().nn),
+        CustomerId(ids.next()),
         monday.minusDays(7).nn,
         deadline.plusDays(5).nn,
         priority,
@@ -76,7 +79,7 @@ class OrderFeasibilityServiceTest extends AnyFlatSpecLike:
   end order
 
   private def existing(hours: Int, deadline: ZonedDateTime): InProgressOrder =
-    order(OrderId(UUID.randomUUID().nn), hours, deadline, OrderPriority.Normal, None)
+    order(OrderId(ids.next()), hours, deadline, OrderPriority.Normal, None)
 
   private def candidate(hours: Int, deadline: ZonedDateTime): InProgressOrder =
     order(OrderFeasibilityService.candidateId, hours, deadline, OrderPriority.Normal, None)

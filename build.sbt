@@ -72,7 +72,7 @@ lazy val domain = project
 
 lazy val service = project
   .in(file("service"))
-  .dependsOn(domain)
+  .dependsOn(domain % "compile->compile;test->test")
   .settings(
     name := "rstmanager-service",
     scalaVersion := scala3Version,

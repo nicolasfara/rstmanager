@@ -2,7 +2,7 @@ import org.scalajs.linker.interface.ModuleSplitStyle
 import sbtassembly.AssemblyPlugin.autoImport.*
 import sbtassembly.MergeStrategy
 
-lazy val scala3Version = "3.9.0"
+lazy val scala3Version = "3.10.1"
 lazy val http4sVersion = "0.23.39"
 lazy val slf4jVersion = "2.0.20"
 lazy val logbackVersion = "1.6.8"

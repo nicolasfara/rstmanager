@@ -3,6 +3,7 @@ package io.github.nicolasfara.rstmanager.warehouse.service
 import java.time.LocalDate
 import java.util.UUID
 
+import io.github.nicolasfara.rstmanager.api.WarehouseDtos
 import io.github.nicolasfara.rstmanager.service.auth.Role
 import io.github.nicolasfara.rstmanager.service.http.{ ApiError, ApiSecurity, Secured }
 import io.github.nicolasfara.rstmanager.warehouse.domain.*
@@ -12,8 +13,6 @@ import io.github.nicolasfara.rstmanager.work.service.OrderApp
 
 import cats.effect.IO
 import cats.syntax.all.*
-import io.circe.Codec
-import io.circe.generic.semiauto.deriveCodec
 import sttp.tapir.*
 import sttp.tapir.json.circe.*
 import sttp.tapir.server.ServerEndpoint
@@ -27,103 +26,67 @@ import sttp.tapir.server.ServerEndpoint
  * a pure read: nothing is persisted, and it is computed on request only. Quantities are decimal strings with 3 decimals, in each material's unit.
  */
 object MaterialRequirementsHttpApi:
+  export io.github.nicolasfara.rstmanager.api.WarehouseDtos.{
+    MaterialRequirementResponse,
+    MaterialRequirementsResponse,
+    MaterialShortageResponse,
+    UnknownMaterialDemandResponse,
+  }
+
   import ApiError.ApiFailure
   import WarehouseHttpSupport.*
 
-  /** Stock, commitment and availability of one material (`available` is negative when the open orders need more than the stock). */
-  final case class MaterialRequirementResponse(
-      materialId: UUID,
-      internalCode: String,
-      description: String,
-      unit: String,
-      stock: String,
-      committed: String,
-      available: String,
-  )
+  given materialRequirementResponseCompanionOps: AnyRef with
+    extension (companion: WarehouseDtos.MaterialRequirementResponse.type)
+      def fromDomain(requirement: MaterialRequirement, materials: Map[MaterialId, MaterialRecord]): Option[MaterialRequirementResponse] =
+        materials.get(requirement.materialId).map { material =>
+          MaterialRequirementResponse(
+            requirement.materialId.value,
+            material.info.internalCode,
+            material.info.description,
+            material.info.unit.wireName,
+            requirement.stock.toDecimalString,
+            requirement.committed.toDecimalString,
+            requirement.available.toDecimalString,
+          )
+        }
 
-  object MaterialRequirementResponse:
-    def fromDomain(requirement: MaterialRequirement, materials: Map[MaterialId, MaterialRecord]): Option[MaterialRequirementResponse] =
-      materials.get(requirement.materialId).map { material =>
-        MaterialRequirementResponse(
-          requirement.materialId.value,
-          material.info.internalCode,
-          material.info.description,
-          material.info.unit.wireName,
-          requirement.stock.toDecimalString,
-          requirement.committed.toDecimalString,
-          requirement.available.toDecimalString,
+  given materialShortageResponseCompanionOps: AnyRef with
+    extension (companion: WarehouseDtos.MaterialShortageResponse.type)
+      def fromDomain(shortage: MaterialShortage): MaterialShortageResponse =
+        MaterialShortageResponse(
+          shortage.orderId.value,
+          shortage.orderNumber,
+          shortage.manufacturingId.value,
+          shortage.manufacturingCode,
+          shortage.materialId.value,
+          shortage.required.toDecimalString,
+          shortage.missing.toDecimalString,
         )
-      }
 
-  /** A manufacturing the stock of a material cannot cover: `missing` (at most `required`) has to be ordered. */
-  final case class MaterialShortageResponse(
-      orderId: UUID,
-      orderNumber: String,
-      manufacturingId: UUID,
-      manufacturingCode: String,
-      materialId: UUID,
-      required: String,
-      missing: String,
-  )
+  given unknownMaterialDemandResponseCompanionOps: AnyRef with
+    extension (companion: WarehouseDtos.UnknownMaterialDemandResponse.type)
+      def fromDomain(demand: UnknownMaterialDemand): UnknownMaterialDemandResponse =
+        UnknownMaterialDemandResponse(
+          demand.orderId.value,
+          demand.orderNumber,
+          demand.manufacturingId.value,
+          demand.manufacturingCode,
+          demand.materialId.value,
+          demand.required.toDecimalString,
+        )
 
-  object MaterialShortageResponse:
-    def fromDomain(shortage: MaterialShortage): MaterialShortageResponse =
-      MaterialShortageResponse(
-        shortage.orderId.value,
-        shortage.orderNumber,
-        shortage.manufacturingId.value,
-        shortage.manufacturingCode,
-        shortage.materialId.value,
-        shortage.required.toDecimalString,
-        shortage.missing.toDecimalString,
-      )
+  given materialRequirementsResponseCompanionOps: AnyRef with
+    extension (companion: WarehouseDtos.MaterialRequirementsResponse.type)
+      def fromDomain(at: LocalDate, requirements: Requirements, materials: List[MaterialRecord]): MaterialRequirementsResponse =
+        val byId = materials.map(material => material.info.id -> material).toMap
+        MaterialRequirementsResponse(
+          formatDay(at),
+          requirements.materials.flatMap(MaterialRequirementResponse.fromDomain(_, byId)),
+          requirements.shortages.map(MaterialShortageResponse.fromDomain),
+          requirements.unknownMaterials.map(UnknownMaterialDemandResponse.fromDomain),
+        )
 
-  /** A material line of an open order naming a material the warehouse does not know. */
-  final case class UnknownMaterialDemandResponse(
-      orderId: UUID,
-      orderNumber: String,
-      manufacturingId: UUID,
-      manufacturingCode: String,
-      materialId: UUID,
-      required: String,
-  )
-
-  object UnknownMaterialDemandResponse:
-    def fromDomain(demand: UnknownMaterialDemand): UnknownMaterialDemandResponse =
-      UnknownMaterialDemandResponse(
-        demand.orderId.value,
-        demand.orderNumber,
-        demand.manufacturingId.value,
-        demand.manufacturingCode,
-        demand.materialId.value,
-        demand.required.toDecimalString,
-      )
-
-  /**
-   * The requirements on day `at` (YYYY-MM-DD): every material of the warehouse (archived ones included) sorted by internal code, the shortages in
-   * allocation order per material, and the demand on unknown materials.
-   */
-  final case class MaterialRequirementsResponse(
-      at: String,
-      materials: List[MaterialRequirementResponse],
-      shortages: List[MaterialShortageResponse],
-      unknownMaterials: List[UnknownMaterialDemandResponse],
-  )
-
-  object MaterialRequirementsResponse:
-    def fromDomain(at: LocalDate, requirements: Requirements, materials: List[MaterialRecord]): MaterialRequirementsResponse =
-      val byId = materials.map(material => material.info.id -> material).toMap
-      MaterialRequirementsResponse(
-        formatDay(at),
-        requirements.materials.flatMap(MaterialRequirementResponse.fromDomain(_, byId)),
-        requirements.shortages.map(MaterialShortageResponse.fromDomain),
-        requirements.unknownMaterials.map(UnknownMaterialDemandResponse.fromDomain),
-      )
-
-  given Codec[MaterialRequirementResponse] = deriveCodec
-  given Codec[MaterialShortageResponse] = deriveCodec
-  given Codec[UnknownMaterialDemandResponse] = deriveCodec
-  given Codec[MaterialRequirementsResponse] = deriveCodec
   given Schema[MaterialRequirementResponse] = Schema.derived
   given Schema[MaterialShortageResponse] = Schema.derived
   given Schema[UnknownMaterialDemandResponse] = Schema.derived

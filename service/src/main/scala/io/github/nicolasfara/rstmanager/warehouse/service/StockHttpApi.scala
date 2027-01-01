@@ -3,12 +3,13 @@ package io.github.nicolasfara.rstmanager.warehouse.service
 import java.time.LocalDate
 import java.util.UUID
 
+import io.github.nicolasfara.rstmanager.api.WarehouseDtos
 import io.github.nicolasfara.rstmanager.service.auth.Role
 import io.github.nicolasfara.rstmanager.service.http.{ ApiError, ApiSecurity, Secured }
 import io.github.nicolasfara.rstmanager.warehouse.domain.{ Quantity, SignedQuantity, UnitPrice }
 import io.github.nicolasfara.rstmanager.warehouse.domain.material.*
 import io.github.nicolasfara.rstmanager.warehouse.domain.supplier.SupplierId
-import io.github.nicolasfara.rstmanager.warehouse.service.MaterialHttpApi.{ MaterialResponse, MaterialSupplierDto }
+import io.github.nicolasfara.rstmanager.warehouse.service.MaterialHttpApi.{ MaterialResponse, MaterialSupplierDto, given }
 import io.github.nicolasfara.rstmanager.warehouse.service.SupplierApp.StoredSupplier
 import io.github.nicolasfara.rstmanager.warehouse.service.WarehouseHttpSupport.OrderLabel
 import io.github.nicolasfara.rstmanager.work.domain.order.OrderId
@@ -17,8 +18,6 @@ import io.github.nicolasfara.rstmanager.work.service.OrderApp
 import cats.data.ValidatedNec
 import cats.effect.IO
 import cats.syntax.all.*
-import io.circe.Codec
-import io.circe.generic.semiauto.deriveCodec
 import io.github.iltotore.iron.*
 import io.github.iltotore.iron.cats.*
 import sttp.model.StatusCode
@@ -35,200 +34,135 @@ import sttp.tapir.server.ServerEndpoint
  * then is the business day the request is handled on. Error messages are in Italian.
  */
 object StockHttpApi:
+  export io.github.nicolasfara.rstmanager.api.WarehouseDtos.{
+    AdjustmentRequest,
+    MovementRecordedResponse,
+    MovementResponse,
+    MovementsResponse,
+    PurchaseRequest,
+    UnloadRequest,
+  }
+
   import ApiError.ApiFailure
   import WarehouseHttpSupport.*
 
   /** Builds a movement command once the service has chosen the movement id. */
   type MovementCommand = MovementId => MaterialService.Command
 
-  final case class PurchaseRequest(
-      mpnCode: String,
-      supplierId: UUID,
-      quantity: String,
-      unitCost: String,
-      on: Option[String],
-      note: Option[String],
-  ):
-    def toDomain: ValidatedNec[String, MovementCommand] =
-      (
-        field("MPN", MaterialInfo.normalizedCode(mpnCode).refineValidatedNec[MpnCode]),
-        field("Quantità", Quantity.fromDecimalString(quantity).toValidatedNec),
-        field("Costo unitario", UnitPrice.fromDecimalString(unitCost).toValidatedNec),
-        parseOptionalDay(on, "Data"),
-      ).mapN((code, parsedQuantity, cost, day) =>
-        MaterialService.Command.RecordPurchase(_, code, SupplierId(supplierId), parsedQuantity, cost, normalized(note), day),
-      )
+  given purchaseRequestOps: AnyRef with
+    extension (dto: PurchaseRequest)
+      def toDomain: ValidatedNec[String, MovementCommand] =
+        import dto.*
+        (
+          field("MPN", MaterialInfo.normalizedCode(mpnCode).refineValidatedNec[MpnCode]),
+          field("Quantità", Quantity.fromDecimalString(quantity).toValidatedNec),
+          field("Costo unitario", UnitPrice.fromDecimalString(unitCost).toValidatedNec),
+          parseOptionalDay(on, "Data"),
+        ).mapN((code, parsedQuantity, cost, day) =>
+          MaterialService.Command.RecordPurchase(_, code, SupplierId(supplierId), parsedQuantity, cost, normalized(note), day),
+        )
 
-  object PurchaseRequest:
-    val example: PurchaseRequest =
-      PurchaseRequest(
-        "AC-152-NAVY",
-        UUID.fromString("00000000-0000-0000-0000-000000000301").nn,
-        "25.500",
-        "3.5000",
-        Some("2026-10-20"),
-        Some("DDT 1234 del 20/10/2026"),
-      )
+  given purchaseRequestCompanionOps: AnyRef with
+    extension (companion: WarehouseDtos.PurchaseRequest.type)
+      def example: PurchaseRequest =
+        PurchaseRequest(
+          "AC-152-NAVY",
+          UUID.fromString("00000000-0000-0000-0000-000000000301").nn,
+          "25.500",
+          "3.5000",
+          Some("2026-10-20"),
+          Some("DDT 1234 del 20/10/2026"),
+        )
 
-  final case class UnloadRequest(quantity: String, on: Option[String], reason: String):
-    def toDomain: ValidatedNec[String, MovementCommand] =
-      (
-        field("Quantità", Quantity.fromDecimalString(quantity).toValidatedNec),
-        parseOptionalDay(on, "Data"),
-        parseReason(reason, "Motivo"),
-      ).mapN((parsedQuantity, day, parsedReason) => MaterialService.Command.Unload(_, parsedQuantity, parsedReason, day))
+  given unloadRequestOps: AnyRef with
+    extension (dto: UnloadRequest)
+      def toDomain: ValidatedNec[String, MovementCommand] =
+        import dto.*
+        (
+          field("Quantità", Quantity.fromDecimalString(quantity).toValidatedNec),
+          parseOptionalDay(on, "Data"),
+          parseReason(reason, "Motivo"),
+        ).mapN((parsedQuantity, day, parsedReason) => MaterialService.Command.Unload(_, parsedQuantity, parsedReason, day))
 
-  object UnloadRequest:
-    val example: UnloadRequest = UnloadRequest("2.000", Some("2026-10-21"), "Campionatura per cliente")
+  given unloadRequestCompanionOps: AnyRef with
+    extension (companion: WarehouseDtos.UnloadRequest.type)
+      def example: UnloadRequest = UnloadRequest("2.000", Some("2026-10-21"), "Campionatura per cliente")
 
-  final case class AdjustmentRequest(delta: String, unitCost: Option[String], on: Option[String], reason: String):
-    def toDomain: ValidatedNec[String, MovementCommand] =
-      (
-        field("Variazione", SignedQuantity.fromDecimalString(delta).toValidatedNec),
-        unitCost.map(_.trim.nn).filter(_.nonEmpty).traverse(cost => field("Costo unitario", UnitPrice.fromDecimalString(cost).toValidatedNec)),
-        parseOptionalDay(on, "Data"),
-        parseReason(reason, "Motivo"),
-      ).mapN((parsedDelta, cost, day, parsedReason) => MaterialService.Command.Adjust(_, parsedDelta, cost, parsedReason, day))
+  given adjustmentRequestOps: AnyRef with
+    extension (dto: AdjustmentRequest)
+      def toDomain: ValidatedNec[String, MovementCommand] =
+        import dto.*
+        (
+          field("Variazione", SignedQuantity.fromDecimalString(delta).toValidatedNec),
+          unitCost.map(_.trim.nn).filter(_.nonEmpty).traverse(cost => field("Costo unitario", UnitPrice.fromDecimalString(cost).toValidatedNec)),
+          parseOptionalDay(on, "Data"),
+          parseReason(reason, "Motivo"),
+        ).mapN((parsedDelta, cost, day, parsedReason) => MaterialService.Command.Adjust(_, parsedDelta, cost, parsedReason, day))
 
-  object AdjustmentRequest:
-    val example: AdjustmentRequest = AdjustmentRequest("40.000", Some("3.2000"), Some("2026-10-01"), "Giacenza iniziale all'avvio del magazzino")
+  given adjustmentRequestCompanionOps: AnyRef with
+    extension (companion: WarehouseDtos.AdjustmentRequest.type)
+      def example: AdjustmentRequest = AdjustmentRequest("40.000", Some("3.2000"), Some("2026-10-01"), "Giacenza iniziale all'avvio del magazzino")
 
-  /** The movement just recorded and the material with its updated stock. */
-  final case class MovementRecordedResponse(movementId: UUID, material: MaterialResponse)
+  given movementResponseCompanionOps: AnyRef with
+    extension (companion: WarehouseDtos.MovementResponse.type)
+      def fromDomain(
+          line: LedgerLine,
+          ledger: StockLedger,
+          suppliers: Map[SupplierId, StoredSupplier],
+          orders: Map[OrderId, OrderLabel],
+      ): MovementResponse =
+        val movement = line.movement
+        val unitCost = ledger.unitCostOf(movement)
+        val base = MovementResponse(
+          movement.id.value,
+          movement.sequence,
+          "adjustment",
+          formatDay(movement.on),
+          movement.delta.abs.toDecimalString,
+          movement.delta.toDecimalString,
+          unitCost.map(_.toDecimalString),
+          line.value.map(_.toDecimalString),
+          None,
+          None,
+          None,
+          None,
+          movement.voided,
+          movement.voiding.map(voiding => formatDay(voiding.voidedOn)),
+          movement.voiding.map(voiding => voiding.reason: String),
+          line.balance.toDecimalString,
+          None,
+          None,
+          None,
+          None,
+          None,
+          None,
+        )
+        movement.kind match
+          case MovementKind.Purchase(code, supplierId, _, _, note, deliveryNote) =>
+            base.copy(
+              kind = "purchase",
+              supplier = Some(MaterialSupplierDto.of(supplierId, suppliers)),
+              mpnCode = Some(code),
+              note = note,
+              deliveryNoteId = deliveryNote.map(_.id.value),
+              deliveryNoteNumber = deliveryNote.map(ref => ref.number: String),
+            )
+          case MovementKind.Unload(reason) => base.copy(kind = "unload", reason = Some(reason))
+          case MovementKind.Adjustment(_, reason) => base.copy(reason = Some(reason))
+          case MovementKind.Consumption(ref) =>
+            val label = orders.get(ref.orderId)
+            base.copy(
+              kind = "consumption",
+              orderId = Some(ref.orderId.value),
+              manufacturingId = Some(ref.manufacturingId.value),
+              orderNumber = label.map(_.number),
+              manufacturingCode = label.flatMap(_.manufacturingCodes.get(ref.manufacturingId)),
+            )
+        end match
+      end fromDomain
+    end extension
+  end movementResponseCompanionOps
 
-  /**
-   * A movement in the list.
-   *
-   * @param kind
-   *   `purchase`, `unload`, `adjustment`, or `consumption` (automatic consumption by an order manufacturing: an outflow, or its reversal when `delta`
-   *   is positive).
-   * @param quantity
-   *   Magnitude of the change (non-negative).
-   * @param delta
-   *   Signed change of the stock.
-   * @param unitCost
-   *   Unit cost the movement is valued at: the purchase cost, the cost of an incoming adjustment, or for an outgoing movement or a consumption
-   *   reversal the highest cost of its day; absent when there is none.
-   * @param value
-   *   Signed value of the movement (negative when stock goes out); absent without a cost.
-   * @param balance
-   *   Balance after the movement (a voided movement leaves it unchanged).
-   * @param orderId
-   *   Order of a consumption.
-   * @param manufacturingId
-   *   Scheduled manufacturing (inside the order) of a consumption.
-   * @param orderNumber
-   *   Number of the order of a consumption, when the order can be loaded.
-   * @param manufacturingCode
-   *   Template code of the manufacturing of a consumption, when it is still in the order.
-   * @param deliveryNoteId
-   *   Delivery note (DDT) of a purchase it recorded: such a purchase changes only with the note, it cannot be voided by hand.
-   * @param deliveryNoteNumber
-   *   Number of the delivery note of a purchase, as it was when the purchase was recorded.
-   */
-  final case class MovementResponse(
-      id: UUID,
-      sequence: Int,
-      kind: String,
-      on: String,
-      quantity: String,
-      delta: String,
-      unitCost: Option[String],
-      value: Option[String],
-      supplier: Option[MaterialSupplierDto],
-      mpnCode: Option[String],
-      reason: Option[String],
-      note: Option[String],
-      voided: Boolean,
-      voidedOn: Option[String],
-      voidReason: Option[String],
-      balance: String,
-      orderId: Option[UUID],
-      manufacturingId: Option[UUID],
-      orderNumber: Option[String],
-      manufacturingCode: Option[String],
-      deliveryNoteId: Option[UUID],
-      deliveryNoteNumber: Option[String],
-  )
-
-  object MovementResponse:
-    def fromDomain(
-        line: LedgerLine,
-        ledger: StockLedger,
-        suppliers: Map[SupplierId, StoredSupplier],
-        orders: Map[OrderId, OrderLabel],
-    ): MovementResponse =
-      val movement = line.movement
-      val unitCost = ledger.unitCostOf(movement)
-      val base = MovementResponse(
-        movement.id.value,
-        movement.sequence,
-        "adjustment",
-        formatDay(movement.on),
-        movement.delta.abs.toDecimalString,
-        movement.delta.toDecimalString,
-        unitCost.map(_.toDecimalString),
-        line.value.map(_.toDecimalString),
-        None,
-        None,
-        None,
-        None,
-        movement.voided,
-        movement.voiding.map(voiding => formatDay(voiding.voidedOn)),
-        movement.voiding.map(voiding => voiding.reason: String),
-        line.balance.toDecimalString,
-        None,
-        None,
-        None,
-        None,
-        None,
-        None,
-      )
-      movement.kind match
-        case MovementKind.Purchase(code, supplierId, _, _, note, deliveryNote) =>
-          base.copy(
-            kind = "purchase",
-            supplier = Some(MaterialSupplierDto.of(supplierId, suppliers)),
-            mpnCode = Some(code),
-            note = note,
-            deliveryNoteId = deliveryNote.map(_.id.value),
-            deliveryNoteNumber = deliveryNote.map(ref => ref.number: String),
-          )
-        case MovementKind.Unload(reason) => base.copy(kind = "unload", reason = Some(reason))
-        case MovementKind.Adjustment(_, reason) => base.copy(reason = Some(reason))
-        case MovementKind.Consumption(ref) =>
-          val label = orders.get(ref.orderId)
-          base.copy(
-            kind = "consumption",
-            orderId = Some(ref.orderId.value),
-            manufacturingId = Some(ref.manufacturingId.value),
-            orderNumber = label.map(_.number),
-            manufacturingCode = label.flatMap(_.manufacturingCodes.get(ref.manufacturingId)),
-          )
-      end match
-    end fromDomain
-  end MovementResponse
-
-  /**
-   * The movements of a material from `from` to `to` (both optional, inclusive) in chronological order (day, then recording order), with the balance
-   * before the first day and after the last.
-   */
-  final case class MovementsResponse(
-      materialId: UUID,
-      unit: String,
-      from: Option[String],
-      to: Option[String],
-      openingBalance: String,
-      closingBalance: String,
-      movements: List[MovementResponse],
-  )
-
-  given Codec[PurchaseRequest] = deriveCodec
-  given Codec[UnloadRequest] = deriveCodec
-  given Codec[AdjustmentRequest] = deriveCodec
-  given Codec[MovementRecordedResponse] = deriveCodec
-  given Codec[MovementResponse] = deriveCodec
-  given Codec[MovementsResponse] = deriveCodec
   given Schema[PurchaseRequest] = Schema.derived
   given Schema[UnloadRequest] = Schema.derived
   given Schema[AdjustmentRequest] = Schema.derived

@@ -2,13 +2,13 @@ package io.gitbub.nicolasfara.rstmanager.api
 
 import java.util.UUID
 
+import io.github.nicolasfara.rstmanager.api.Dtos.*
+
 import io.circe.parser.decode
 import io.circe.syntax.*
 import io.gitbub.nicolasfara.rstmanager.Equality.given
 import org.scalatest.funsuite.AnyFunSuite
 import org.scalatest.matchers.should.Matchers
-
-import Dtos.*
 
 /** Wire format of the delivery note DTOs and of the fields they added to the MPN and movement DTOs (legacy payloads must still decode). */
 final class DeliveryNoteDtosSpec extends AnyFunSuite with Matchers:

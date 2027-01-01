@@ -2,7 +2,8 @@ package io.gitbub.nicolasfara.rstmanager.ui
 
 import java.util.UUID
 
-import io.gitbub.nicolasfara.rstmanager.api.Dtos.{ ScheduledTaskDto, TaskProgressUpdateRequest }
+import io.github.nicolasfara.rstmanager.api.Dtos.{ ScheduledTaskDto, TaskProgressUpdateRequest }
+
 import io.gitbub.nicolasfara.rstmanager.ui.FormValidation.FieldIssue
 import io.gitbub.nicolasfara.rstmanager.ui.TaskProgressForm.{ Field, Mode, Outcome, State, Submission }
 import org.scalatest.funsuite.AnyFunSuite

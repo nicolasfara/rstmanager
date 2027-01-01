@@ -2,8 +2,9 @@ package io.gitbub.nicolasfara.rstmanager.ui.warehouse
 
 import java.util.UUID
 
+import io.github.nicolasfara.rstmanager.api.Dtos.{ AdjustmentRequest, MaterialResponse, PurchaseRequest, UnloadRequest }
+
 import io.gitbub.nicolasfara.rstmanager.Equality.given
-import io.gitbub.nicolasfara.rstmanager.api.Dtos.{ AdjustmentRequest, MaterialResponse, PurchaseRequest, UnloadRequest }
 import io.gitbub.nicolasfara.rstmanager.ui.{ FormText, IsoDay, WarehouseFormats }
 import io.gitbub.nicolasfara.rstmanager.ui.FormValidation.{ messageFor, messages, FieldIssue }
 

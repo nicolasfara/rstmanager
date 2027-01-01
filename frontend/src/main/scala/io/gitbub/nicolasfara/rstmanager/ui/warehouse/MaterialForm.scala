@@ -2,7 +2,8 @@ package io.gitbub.nicolasfara.rstmanager.ui.warehouse
 
 import java.util.UUID
 
-import io.gitbub.nicolasfara.rstmanager.api.Dtos.{ MaterialRequest, MaterialResponse, MpnDto }
+import io.github.nicolasfara.rstmanager.api.Dtos.{ MaterialRequest, MaterialResponse, MpnDto }
+
 import io.gitbub.nicolasfara.rstmanager.ui.{ FormText, Uuids, WarehouseFormats }
 import io.gitbub.nicolasfara.rstmanager.ui.FormValidation.{ messages, Checked, FieldIssue }
 import io.gitbub.nicolasfara.rstmanager.ui.WarehouseFormats.{ normalizedCode, MeasureUnit }

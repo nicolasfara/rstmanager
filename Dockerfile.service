@@ -10,8 +10,9 @@ ENV SBT_OPTS="-Dsbt.supershell=false"
 COPY build.sbt ./
 COPY project ./project
 
-RUN sbt -batch "domain/update; service/update"
+RUN sbt -batch "sharedJvm/update; domain/update; service/update"
 
+COPY shared/src/main ./shared/src/main
 COPY domain/src/main ./domain/src/main
 COPY service/src/main ./service/src/main
 

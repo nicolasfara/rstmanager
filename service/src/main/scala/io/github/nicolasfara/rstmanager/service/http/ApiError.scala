@@ -2,24 +2,26 @@ package io.github.nicolasfara.rstmanager.service.http
 
 import java.util.UUID
 
+import io.github.nicolasfara.rstmanager.api.Dtos
+
 import cats.data.NonEmptyChain
-import io.circe.Codec
-import io.circe.generic.semiauto.deriveCodec
 import sttp.model.StatusCode
 import sttp.tapir.*
 import sttp.tapir.json.circe.*
 
 /**
- * Uniform error payload returned by every REST endpoint. `code` is the stable, machine-readable kebab-case identifier; `message` and `details` are
- * shown to the user as they are, so they are in Italian and never carry internal details (exception text, stack traces).
+ * Uniform error payload returned by every REST endpoint, the shared [[Dtos.ApiError]]. `code` is the stable, machine-readable kebab-case identifier;
+ * `message` and `details` are shown to the user as they are, so they are in Italian and never carry internal details (exception text, stack traces).
  */
-final case class ApiError(code: String, message: String, details: List[String])
+type ApiError = Dtos.ApiError
 
+/** The service side of [[ApiError]]: the base endpoint and the constructors of the failures the routes answer with. */
 object ApiError:
+  def apply(code: String, message: String, details: List[String]): ApiError = Dtos.ApiError(code, message, details)
+
   /** A status code paired with the error body sent to the client. */
   type ApiFailure = (StatusCode, ApiError)
 
-  given Codec[ApiError] = deriveCodec
   given Schema[ApiError] = Schema.derived
 
   /** Shared base endpoint under `/api/v1` returning [[ApiError]] on failure. */

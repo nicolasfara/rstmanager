@@ -4,7 +4,7 @@ import java.time.LocalDate
 import java.util.UUID
 
 import io.github.nicolasfara.rstmanager.hr.domain.calendar.{ ClosureId, CompanyClosure }
-import io.github.nicolasfara.rstmanager.hr.service.CompanyCalendarHttpApi.{ ClosureRequest, ClosureResponse }
+import io.github.nicolasfara.rstmanager.hr.service.CompanyCalendarHttpApi.{ ClosureRequest, ClosureResponse, given }
 
 import cats.data.ValidatedNec
 import io.github.iltotore.iron.*

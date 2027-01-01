@@ -3,6 +3,7 @@ package io.github.nicolasfara.rstmanager.hr.service
 import java.time.LocalDate
 import java.util.UUID
 
+import io.github.nicolasfara.rstmanager.api.HrDtos
 import io.github.nicolasfara.rstmanager.hr.domain.*
 import io.github.nicolasfara.rstmanager.service.auth.Role
 import io.github.nicolasfara.rstmanager.service.http.{ ApiError, ApiSecurity, Secured }
@@ -16,8 +17,6 @@ import io.github.nicolasfara.rstmanager.service.http.RequestParsing.{
 import cats.data.{ NonEmptyChain, ValidatedNec }
 import cats.effect.IO
 import cats.syntax.all.*
-import io.circe.Codec
-import io.circe.generic.semiauto.deriveCodec
 import io.github.iltotore.iron.*
 import io.github.iltotore.iron.cats.*
 import sttp.model.StatusCode
@@ -27,103 +26,92 @@ import sttp.tapir.server.ServerEndpoint
 
 /** JSON DTOs, tapir endpoints, and http4s server logic for the employee CRUD API. */
 object EmployeeHttpApi:
+  export io.github.nicolasfara.rstmanager.api.HrDtos.{ EmployeeContractDto, EmployeeRequest, EmployeeResponse, HoursOverrideDto }
+
   import ApiError.ApiFailure
 
-  final case class EmployeeContractDto(kind: String, startDate: String, endDate: Option[String], weeklyHours: Option[Int]):
-    def toDomain(path: String): ValidatedNec[String, Contract] =
-      normalizeKind(kind) match
-        case "full_time" | "fulltime" => parseDate(startDate, s"$path.startDate").map(Contract.createFullTime)
-        case "fixed_term" | "fixedterm" =>
-          (parseDate(startDate, s"$path.startDate"), required(endDate, s"$path.endDate").andThen(parseDate(_, s"$path.endDate")))
-            .mapN((_, _))
-            .andThen { case (start, end) => Contract.createFixedTerm(start, end) }
-        case "part_time" | "parttime" =>
-          (parseDate(startDate, s"$path.startDate"), required(weeklyHours, s"$path.weeklyHours"))
-            .mapN((_, _))
-            .andThen { case (start, hours) => Contract.createPartTime(start, hours) }
-        case other => s"$path.kind '$other' non è un valore ammesso: usa full_time, fixed_term oppure part_time.".invalidNec
+  given employeeContractDtoOps: AnyRef with
+    extension (dto: EmployeeContractDto)
+      def toDomain(path: String): ValidatedNec[String, Contract] =
+        import dto.*
+        normalizeKind(kind) match
+          case "full_time" | "fulltime" => parseDate(startDate, s"$path.startDate").map(Contract.createFullTime)
+          case "fixed_term" | "fixedterm" =>
+            (parseDate(startDate, s"$path.startDate"), required(endDate, s"$path.endDate").andThen(parseDate(_, s"$path.endDate")))
+              .mapN((_, _))
+              .andThen { case (start, end) => Contract.createFixedTerm(start, end) }
+          case "part_time" | "parttime" =>
+            (parseDate(startDate, s"$path.startDate"), required(weeklyHours, s"$path.weeklyHours"))
+              .mapN((_, _))
+              .andThen { case (start, hours) => Contract.createPartTime(start, hours) }
+          case other => s"$path.kind '$other' non è un valore ammesso: usa full_time, fixed_term oppure part_time.".invalidNec
 
-  object EmployeeContractDto:
-    val example: EmployeeContractDto =
-      EmployeeContractDto("full_time", "2026-01-01T00:00:00.000Z", None, None)
+  given employeeContractDtoCompanionOps: AnyRef with
+    extension (companion: HrDtos.EmployeeContractDto.type)
+      def example: EmployeeContractDto =
+        EmployeeContractDto("full_time", "2026-01-01T00:00:00.000Z", None, None)
 
-    def fromDomain(contract: Contract): EmployeeContractDto = contract match
-      case Contract.FullTime(startDate) => EmployeeContractDto("full_time", formatDate(startDate), None, None)
-      case Contract.FixedTerm(startDate, endDate) => EmployeeContractDto("fixed_term", formatDate(startDate), Some(formatDate(endDate)), None)
-      case Contract.PartTime(startDate, weeklyHours) => EmployeeContractDto("part_time", formatDate(startDate), None, Some(weeklyHours.value))
+      def fromDomain(contract: Contract): EmployeeContractDto = contract match
+        case Contract.FullTime(startDate) => EmployeeContractDto("full_time", formatDate(startDate), None, None)
+        case Contract.FixedTerm(startDate, endDate) => EmployeeContractDto("fixed_term", formatDate(startDate), Some(formatDate(endDate)), None)
+        case Contract.PartTime(startDate, weeklyHours) => EmployeeContractDto("part_time", formatDate(startDate), None, Some(weeklyHours.value))
 
-  final case class HoursOverrideDto(
-      kind: String,
-      hours: Option[Int],
-      reason: Option[String],
-      day: Option[String],
-      startDate: Option[String],
-      endDate: Option[String],
-  ):
-    def toDomain(path: String): ValidatedNec[String, HoursOverride] =
-      normalizeKind(kind) match
-        case "working_day" | "workingday" =>
-          (
-            required(hours, s"$path.hours").andThen(DailyHours.validatedNec),
-            reason.traverse(_.refineValidatedNec[OverrideReason]),
-            required(day, s"$path.day").andThen(parseDate(_, s"$path.day")),
-          ).mapN(WorkingDayOverride.apply)
-        case "vacation" =>
-          (
-            required(startDate, s"$path.startDate").andThen(parseDate(_, s"$path.startDate")),
-            required(endDate, s"$path.endDate").andThen(parseDate(_, s"$path.endDate")),
-          ).mapN((_, _)).andThen { case (start, end) => VacationOverride.createVacationOverride(start, end) }
-        case other => s"$path.kind '$other' non è un valore ammesso: usa working_day oppure vacation.".invalidNec
-  end HoursOverrideDto
+  given hoursOverrideDtoOps: AnyRef with
+    extension (dto: HoursOverrideDto)
+      def toDomain(path: String): ValidatedNec[String, HoursOverride] =
+        import dto.*
+        normalizeKind(kind) match
+          case "working_day" | "workingday" =>
+            (
+              required(hours, s"$path.hours").andThen(DailyHours.validatedNec),
+              reason.traverse(_.refineValidatedNec[OverrideReason]),
+              required(day, s"$path.day").andThen(parseDate(_, s"$path.day")),
+            ).mapN(WorkingDayOverride.apply)
+          case "vacation" =>
+            (
+              required(startDate, s"$path.startDate").andThen(parseDate(_, s"$path.startDate")),
+              required(endDate, s"$path.endDate").andThen(parseDate(_, s"$path.endDate")),
+            ).mapN((_, _)).andThen { case (start, end) => VacationOverride.createVacationOverride(start, end) }
+          case other => s"$path.kind '$other' non è un valore ammesso: usa working_day oppure vacation.".invalidNec
 
-  object HoursOverrideDto:
-    val example: HoursOverrideDto =
-      HoursOverrideDto("working_day", Some(6), Some("Reduced shift"), Some("2026-06-15T00:00:00.000Z"), None, None)
+  given hoursOverrideDtoCompanionOps: AnyRef with
+    extension (companion: HrDtos.HoursOverrideDto.type)
+      def example: HoursOverrideDto =
+        HoursOverrideDto("working_day", Some(6), Some("Reduced shift"), Some("2026-06-15T00:00:00.000Z"), None, None)
 
-    def fromDomain(hoursOverride: HoursOverride): HoursOverrideDto = hoursOverride match
-      case WorkingDayOverride(hours, reason, day) =>
-        HoursOverrideDto("working_day", Some(hours.value), reason.map(r => r: String), Some(formatDate(day)), None, None)
-      case VacationOverride(firstDay, lastDay) =>
-        HoursOverrideDto("vacation", None, None, None, Some(formatDate(firstDay)), Some(formatDate(lastDay)))
+      def fromDomain(hoursOverride: HoursOverride): HoursOverrideDto = hoursOverride match
+        case WorkingDayOverride(hours, reason, day) =>
+          HoursOverrideDto("working_day", Some(hours.value), reason.map(r => r: String), Some(formatDate(day)), None, None)
+        case VacationOverride(firstDay, lastDay) =>
+          HoursOverrideDto("vacation", None, None, None, Some(formatDate(firstDay)), Some(formatDate(lastDay)))
 
-  final case class EmployeeRequest(
-      name: String,
-      surname: String,
-      contract: EmployeeContractDto,
-      budgetWeeklyHours: Int,
-      overrides: List[HoursOverrideDto],
-  ):
-    def toDomain(id: UUID): ValidatedNec[String, Employee] =
-      (
-        contract.toDomain("contract"),
-        overrides.zipWithIndex.traverse { case (dto, index) => dto.toDomain(s"overrides[$index]") },
-      ).mapN((_, _)).andThen { case (employmentContract, hoursOverrides) =>
-        Employee.createEmployee(EmployeeId(id), name, surname, employmentContract, budgetWeeklyHours, hoursOverrides)
-      }
+  given employeeRequestOps: AnyRef with
+    extension (dto: EmployeeRequest)
+      def toDomain(id: UUID): ValidatedNec[String, Employee] =
+        import dto.*
+        (
+          contract.toDomain("contract"),
+          overrides.zipWithIndex.traverse { case (dto, index) => dto.toDomain(s"overrides[$index]") },
+        ).mapN((_, _)).andThen { case (employmentContract, hoursOverrides) =>
+          Employee.createEmployee(EmployeeId(id), name, surname, employmentContract, budgetWeeklyHours, hoursOverrides)
+        }
 
-  object EmployeeRequest:
-    val example: EmployeeRequest =
-      EmployeeRequest("Mario", "Rossi", EmployeeContractDto.example, 40, List(HoursOverrideDto.example))
+  given employeeRequestCompanionOps: AnyRef with
+    extension (companion: HrDtos.EmployeeRequest.type)
+      def example: EmployeeRequest =
+        EmployeeRequest("Mario", "Rossi", EmployeeContractDto.example, 40, List(HoursOverrideDto.example))
 
-  final case class EmployeeResponse(
-      id: UUID,
-      name: String,
-      surname: String,
-      contract: EmployeeContractDto,
-      budgetWeeklyHours: Int,
-      overrides: List[HoursOverrideDto],
-  )
-
-  object EmployeeResponse:
-    def fromDomain(employee: Employee): EmployeeResponse =
-      EmployeeResponse(
-        employee.id.value,
-        employee.info.name,
-        employee.info.surname,
-        EmployeeContractDto.fromDomain(employee.contract),
-        employee.budgetHours.default.value,
-        employee.budgetHours.overrides.map(HoursOverrideDto.fromDomain),
-      )
+  given employeeResponseCompanionOps: AnyRef with
+    extension (companion: HrDtos.EmployeeResponse.type)
+      def fromDomain(employee: Employee): EmployeeResponse =
+        EmployeeResponse(
+          employee.id.value,
+          employee.info.name,
+          employee.info.surname,
+          EmployeeContractDto.fromDomain(employee.contract),
+          employee.budgetHours.default.value,
+          employee.budgetHours.overrides.map(HoursOverrideDto.fromDomain),
+        )
 
   /** The answer to a rejected command on employee `id`. */
   private[service] def failure(error: EmployeeError, id: UUID): ApiFailure = error match
@@ -138,10 +126,6 @@ object EmployeeHttpApi:
     case EmployeeError.EmployeeIdMismatch =>
       ApiError.conflict("employee-id-mismatch", "L'id del dipendente non corrisponde al dipendente indicato nel percorso.", Nil)
 
-  given Codec[EmployeeContractDto] = deriveCodec
-  given Codec[HoursOverrideDto] = deriveCodec
-  given Codec[EmployeeRequest] = deriveCodec
-  given Codec[EmployeeResponse] = deriveCodec
   given Schema[EmployeeContractDto] = Schema.derived
   given Schema[HoursOverrideDto] = Schema.derived
   given Schema[EmployeeRequest] = Schema.derived

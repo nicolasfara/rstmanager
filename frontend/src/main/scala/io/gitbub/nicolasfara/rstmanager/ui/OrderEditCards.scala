@@ -2,9 +2,10 @@ package io.gitbub.nicolasfara.rstmanager.ui
 
 import java.util.UUID
 
+import io.github.nicolasfara.rstmanager.api.Dtos.*
+
 import com.raquo.laminar.api.L.*
 import io.gitbub.nicolasfara.rstmanager.Equality.given
-import io.gitbub.nicolasfara.rstmanager.api.Dtos.*
 import io.gitbub.nicolasfara.rstmanager.ui.Components.*
 import io.gitbub.nicolasfara.rstmanager.ui.OrderDrafts.{ TaskField, TaskState }
 import io.gitbub.nicolasfara.rstmanager.ui.OrderEditDraft.{ EditField, MfgPart, MfgRow, TaskPart, TaskRow }

@@ -7,7 +7,7 @@ import java.util.UUID
 import io.github.nicolasfara.rstmanager.warehouse.domain.{ UnitOfMeasure, UnitPrice }
 import io.github.nicolasfara.rstmanager.warehouse.domain.material.{ MaterialId, MaterialInfo, Mpn }
 import io.github.nicolasfara.rstmanager.warehouse.domain.supplier.{ Supplier, SupplierId }
-import io.github.nicolasfara.rstmanager.warehouse.service.MaterialHttpApi.MaterialImportResponse
+import io.github.nicolasfara.rstmanager.warehouse.service.MaterialHttpApi.{ MaterialImportResponse, given }
 import io.github.nicolasfara.rstmanager.warehouse.service.MaterialImport.*
 
 import cats.data.ValidatedNec

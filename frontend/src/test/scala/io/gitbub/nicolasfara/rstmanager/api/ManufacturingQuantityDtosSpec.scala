@@ -2,12 +2,12 @@ package io.gitbub.nicolasfara.rstmanager.api
 
 import java.util.UUID
 
+import io.github.nicolasfara.rstmanager.api.Dtos.*
+
 import io.circe.parser.decode
 import io.circe.syntax.*
 import org.scalatest.funsuite.AnyFunSuite
 import org.scalatest.matchers.should.Matchers
-
-import Dtos.*
 
 /** Wire format of the manufacturing multiplier ×N, the per-unit catalog materials and the material requirements. */
 final class ManufacturingQuantityDtosSpec extends AnyFunSuite with Matchers:

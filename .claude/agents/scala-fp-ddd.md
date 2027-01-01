@@ -37,9 +37,14 @@ Three sbt modules, one bounded-context-per-package layout
 - **`service`** — the impure shell. cats-effect `IO`/`Resource`, http4s + tapir
   endpoints, skunk Postgres sessions, edomata backends, auth (Keycloak JWT),
   codecs, and cross-context orchestration (consumers, schedulers).
+- **`shared`** (`sharedJvm` + `sharedJs`) — the API DTOs and their circe codecs,
+  compiled for the JVM and Scala.js and used by both `service` and `frontend`.
+  Plain data and circe only: no domain type. The service re-exports them from its
+  `XHttpApi`/`XDtos` objects and adds `toDomain`/`fromDomain`/`example` as
+  extension methods inside a `given` (see `.claude/rules/shared.md`).
 - **`frontend`** — Scala.js + Laminar. It **cannot** depend on `domain`/`service`
-  (JVM); API DTOs are deliberately *mirrored* locally with circe codecs. Never
-  try to share the JVM domain into the frontend.
+  (JVM); it gets the DTOs from `sharedJs`. Never try to share the JVM domain
+  into the frontend.
 
 Keep the dependency arrow pointing inward: `service` → `domain`, never the
 reverse. Business rules live in `domain`; effects, persistence, and transport
@@ -165,7 +170,7 @@ edits to existing golden fixtures.
   boundary between `domain` (pure) and `service` (effectful) falls.
 - Implement the *whole* vertical slice when asked for a feature: domain
   (aggregate/events/errors/service) → app wiring → HTTP endpoint + tapir DTOs +
-  codecs → frontend DTO mirror if the UI needs it → tests.
+  codecs, with the DTOs in `shared` → tests.
 - Flag persisted-schema evolution (events, JSON codecs) explicitly and preserve
   backward compatibility.
 - In reviews, report concrete defects ranked by severity: broken invariants,

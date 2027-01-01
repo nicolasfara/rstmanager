@@ -4,7 +4,7 @@ paths:
   - "domain/**/*Service.scala"
   - "service/**/codecs/**"
   - "service/src/test/resources/golden/**"
-  - "frontend/**/api/Dtos.scala"
+  - "shared/src/**/api/**"
 ---
 
 # Schema persistito: eventi, notification, DTO
@@ -50,7 +50,10 @@ Procedura completa: skill **`evolve-event-schema`**.
   `OrderEventSchema`: "v1: … v2: …").
 - Date sempre con `CommonCodecs` (`…ss.SSSXXX`), mai `toString`: anche un solo
   millisecondo in forma diversa rompe il round-trip byte per byte.
-- DTO HTTP: aggiungere campi è sicuro se lato frontend sono `Option` o hanno un
-  default in decodifica. Rinominare o rimuovere richiede di aggiornare **insieme**
-  il backend e il mirror in `frontend/.../api/Dtos.scala`.
+- DTO HTTP (modulo `shared`, una sola definizione per backend e frontend):
+  aggiungere campi è sicuro se sono `Option` o hanno un default decodificato
+  (`ConfiguredCodec.derived(using withDefaults)`), perché una SPA aperta da prima
+  del deploy riceve le risposte nuove e il backend riceve richieste vecchie.
+  Rinominare o rimuovere un campo rompe i client già caricati: evitalo o
+  aggiungi il nuovo accanto al vecchio.
 - Prima del deploy di uno schema nuovo: `JournalCheck` su una copia del DB.

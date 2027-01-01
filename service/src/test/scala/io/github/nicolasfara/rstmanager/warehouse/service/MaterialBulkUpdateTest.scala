@@ -8,7 +8,7 @@ import io.github.nicolasfara.rstmanager.warehouse.domain.{ SignedQuantity, UnitO
 import io.github.nicolasfara.rstmanager.warehouse.domain.material.*
 import io.github.nicolasfara.rstmanager.warehouse.domain.supplier.{ Supplier, SupplierId }
 import io.github.nicolasfara.rstmanager.warehouse.service.MaterialBulkUpdate.*
-import io.github.nicolasfara.rstmanager.warehouse.service.MaterialHttpApi.{ MaterialBulkUpdateResponse, MaterialChangeDto }
+import io.github.nicolasfara.rstmanager.warehouse.service.MaterialHttpApi.{ MaterialBulkUpdateResponse, MaterialChangeDto, given }
 import io.github.nicolasfara.rstmanager.warehouse.service.MaterialImport.{ ImportRow, Problem }
 
 import cats.data.ValidatedNec

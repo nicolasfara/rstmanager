@@ -2,6 +2,7 @@ package io.github.nicolasfara.rstmanager.customer.service
 
 import java.util.{ Locale, UUID }
 
+import io.github.nicolasfara.rstmanager.api.CustomerDtos
 import io.github.nicolasfara.rstmanager.customer.domain.*
 import io.github.nicolasfara.rstmanager.service.auth.Role
 import io.github.nicolasfara.rstmanager.service.http.{ ApiError, ApiSecurity, Secured }
@@ -9,8 +10,6 @@ import io.github.nicolasfara.rstmanager.service.http.{ ApiError, ApiSecurity, Se
 import cats.data.{ NonEmptyChain, ValidatedNec }
 import cats.effect.IO
 import cats.syntax.all.*
-import io.circe.Codec
-import io.circe.generic.semiauto.deriveCodec
 import sttp.model.StatusCode
 import sttp.tapir.*
 import sttp.tapir.json.circe.*
@@ -18,119 +17,89 @@ import sttp.tapir.server.ServerEndpoint
 
 /** JSON DTOs, tapir endpoints, and http4s server logic for the customer CRUD API. */
 object CustomerHttpApi:
+  export io.github.nicolasfara.rstmanager.api.CustomerDtos.{ CustomerRequest, CustomerResponse }
+
   import ApiError.ApiFailure
 
-  final case class CustomerRequest(
-      name: String,
-      surname: String,
-      email: Option[String],
-      phone: Option[String],
-      street: Option[String],
-      city: Option[String],
-      postalCode: Option[String],
-      country: Option[String],
-      fiscalCode: Option[String],
-      customerType: String,
-      businessName: Option[String],
-      pec: Option[String],
-      notes: Option[String],
-      boatModel: Option[String],
-      boatName: Option[String],
-      boatBerth: Option[String],
-      port: Option[String],
-  ):
-    def toDomain(id: UUID): ValidatedNec[String, Customer] =
-      customerTypeToDomain(customerType).andThen { parsedType =>
-        Customer.createCustomer(
-          CustomerId(id),
-          name,
-          surname,
-          email,
-          phone,
-          street,
-          city,
-          postalCode,
-          country,
-          fiscalCode,
-          parsedType,
-          businessName,
-          pec,
-          notes,
-          boatModel,
-          boatName,
-          boatBerth,
-          port,
+  given customerRequestOps: AnyRef with
+    extension (dto: CustomerRequest)
+      def toDomain(id: UUID): ValidatedNec[String, Customer] =
+        import dto.*
+        customerTypeToDomain(customerType).andThen { parsedType =>
+          Customer.createCustomer(
+            CustomerId(id),
+            name,
+            surname,
+            email,
+            phone,
+            street,
+            city,
+            postalCode,
+            country,
+            fiscalCode,
+            parsedType,
+            businessName,
+            pec,
+            notes,
+            boatModel,
+            boatName,
+            boatBerth,
+            port,
+          )
+        }
+    end extension
+  end customerRequestOps
+
+  given customerRequestCompanionOps: AnyRef with
+    extension (companion: CustomerDtos.CustomerRequest.type)
+      def example: CustomerRequest =
+        CustomerRequest(
+          "Giulia",
+          "Bianchi",
+          Some("giulia.bianchi@example.com"),
+          Some("+393331234567"),
+          Some("Via Roma 10"),
+          Some("Bologna"),
+          Some("40121"),
+          Some("IT"),
+          Some("RSSMRA85M01H501Z"),
+          "individual",
+          None,
+          Some("giulia.bianchi@pec.example.com"),
+          Some("Cliente storico"),
+          Some("Sun Odyssey 410"),
+          Some("Aurora"),
+          Some("B12"),
+          Some("Marina di Rimini"),
         )
-      }
-  end CustomerRequest
+    end extension
+  end customerRequestCompanionOps
 
-  object CustomerRequest:
-    val example: CustomerRequest =
-      CustomerRequest(
-        "Giulia",
-        "Bianchi",
-        Some("giulia.bianchi@example.com"),
-        Some("+393331234567"),
-        Some("Via Roma 10"),
-        Some("Bologna"),
-        Some("40121"),
-        Some("IT"),
-        Some("RSSMRA85M01H501Z"),
-        "individual",
-        None,
-        Some("giulia.bianchi@pec.example.com"),
-        Some("Cliente storico"),
-        Some("Sun Odyssey 410"),
-        Some("Aurora"),
-        Some("B12"),
-        Some("Marina di Rimini"),
-      )
-  end CustomerRequest
-
-  final case class CustomerResponse(
-      id: UUID,
-      name: String,
-      surname: String,
-      email: Option[String],
-      phone: Option[String],
-      street: Option[String],
-      city: Option[String],
-      postalCode: Option[String],
-      country: Option[String],
-      fiscalCode: Option[String],
-      customerType: String,
-      businessName: Option[String],
-      pec: Option[String],
-      notes: Option[String],
-      boatModel: Option[String],
-      boatName: Option[String],
-      boatBerth: Option[String],
-      port: Option[String],
-  )
-
-  object CustomerResponse:
-    def fromDomain(customer: Customer): CustomerResponse =
-      CustomerResponse(
-        customer.id.value,
-        customer.contactInfo.name,
-        customer.contactInfo.surname,
-        customer.contactInfo.email,
-        customer.contactInfo.phone,
-        customer.address.street,
-        customer.address.city,
-        customer.address.postalCode,
-        customer.address.country,
-        customer.fiscalCode,
-        customer.customerType.toString.toLowerCase(Locale.ROOT).nn,
-        customer.businessName,
-        customer.pec,
-        customer.notes,
-        customer.boat.model,
-        customer.boat.name,
-        customer.boat.berth,
-        customer.boat.port,
-      )
-  end CustomerResponse
+  given customerResponseCompanionOps: AnyRef with
+    extension (companion: CustomerDtos.CustomerResponse.type)
+      def fromDomain(customer: Customer): CustomerResponse =
+        CustomerResponse(
+          customer.id.value,
+          customer.contactInfo.name,
+          customer.contactInfo.surname,
+          customer.contactInfo.email,
+          customer.contactInfo.phone,
+          customer.address.street,
+          customer.address.city,
+          customer.address.postalCode,
+          customer.address.country,
+          customer.fiscalCode,
+          customer.customerType.toString.toLowerCase(Locale.ROOT).nn,
+          customer.businessName,
+          customer.pec,
+          customer.notes,
+          customer.boat.model,
+          customer.boat.name,
+          customer.boat.berth,
+          customer.boat.port,
+        )
+    end extension
+  end customerResponseCompanionOps
 
   private def customerTypeToDomain(value: String): ValidatedNec[String, CustomerType] =
     val normalized: String = value.trim.nn.toLowerCase(Locale.ROOT).nn
@@ -150,8 +119,6 @@ object CustomerHttpApi:
     case CustomerError.CustomerIdMismatch =>
       ApiError.conflict("customer-id-mismatch", "L'id del cliente non corrisponde al cliente indicato nel percorso.", Nil)
 
-  given Codec[CustomerRequest] = deriveCodec
-  given Codec[CustomerResponse] = deriveCodec
   given Schema[CustomerRequest] = Schema.derived
   given Schema[CustomerResponse] = Schema.derived
 

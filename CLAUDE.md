@@ -6,7 +6,7 @@ pianificazione della produzione, magazzino (materiali, fornitori, DDT).
 
 ## Architettura in 30 secondi
 
-Tre moduli sbt, un package per bounded context:
+Quattro moduli sbt, un package per bounded context:
 `customer`, `hr` (+ `hr.calendar`), `work` {`order`, `manufacturing`, `task`},
 `planning`, `warehouse` {`material`, `supplier`, `deliverynote`}.
 
@@ -14,11 +14,14 @@ Tre moduli sbt, un package per bounded context:
   eventi, errori, tipi raffinati iron, servizi di dominio. Non dipende mai da `service`.
 - **`service`**: shell impuro. cats-effect, http4s + tapir, skunk (Postgres),
   backend edomata, auth Keycloak, codec/schema dei journal, consumer e scheduler.
-- **`frontend`**: Scala.js + Laminar. **Non** dipende dai moduli JVM: i DTO
-  sono replicati in `frontend/.../api/Dtos.scala`. Package `io.gitbub.…`
-  (grafia intenzionale).
+- **`shared`** (`sharedJvm` + `sharedJs`): i DTO dell'API con i codec circe,
+  scritti una volta e compilati per JVM e Scala.js (`shared/src`, package
+  `io.github.nicolasfara.rstmanager.api`). Solo dati e circe, niente dominio.
+- **`frontend`**: Scala.js + Laminar. Non dipende dai moduli JVM, ma usa i DTO
+  di `sharedJs`. Package `io.gitbub.…` (grafia intenzionale).
 
-Dipendenze sempre verso l'interno: `service → domain`. Notification edomata →
+Dipendenze sempre verso l'interno: `service → domain`, `service → shared`,
+`frontend → shared`. Notification edomata →
 outbox → consumer sono l'unica cucitura tra contesti.
 
 ## Dove sono le regole
@@ -32,6 +35,7 @@ tocchi il layer corrispondente. Leggile prima di scrivere codice in un layer nuo
 | `functional-patterns.md` | totalità, errori come valori, combinatori, tempo e determinismo, effetti |
 | `domain.md` | anatomia di un aggregato (`XAggregate`/`XService`/`XError`/`XEvent`), invarianti, value object |
 | `service.md` | `XApp`, `XHttpApi`, ruoli, codec, reazioni cross-context, persistenza |
+| `shared.md` | modulo `shared`: DTO e codec dell'API condivisi, riesportazione ed extension nel service |
 | `event-schema.md` | schema append-only: versioni, upcaster, fixture golden, matrice delle modifiche |
 | `frontend.md` | stratificazione `Dtos`/`ApiClient`/`AppBus`/`XForm`/`XFormView`, regole Laminar |
 | `testing.md` | cosa testare e dove, fixture deterministiche |
@@ -46,7 +50,7 @@ Slice di riferimento da copiare: **Supplier** (`warehouse/domain/supplier`,
   **`evolve-event-schema`** (ogni modifica a eventi/notification/codec persistiti),
   **`new-frontend-form`** (form + lista), **`verify`** (definition of done).
 - Agenti (`.claude/agents/`): **`scala-fp-ddd`** (domain e service, design e
-  review), **`scala-laminar-frontend`** (UI, reattività, ApiClient, mirror DTO),
+  review), **`scala-laminar-frontend`** (UI, reattività, ApiClient),
   **`ux-designer`** (audit di usabilità nel browser e fix).
 
 ## Comandi

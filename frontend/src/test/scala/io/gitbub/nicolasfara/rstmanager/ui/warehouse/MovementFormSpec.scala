@@ -2,7 +2,8 @@ package io.gitbub.nicolasfara.rstmanager.ui.warehouse
 
 import java.util.UUID
 
-import io.gitbub.nicolasfara.rstmanager.api.Dtos.*
+import io.github.nicolasfara.rstmanager.api.Dtos.*
+
 import org.scalatest.funsuite.AnyFunSuite
 import org.scalatest.matchers.should.Matchers
 

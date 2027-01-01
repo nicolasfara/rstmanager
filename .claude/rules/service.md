@@ -61,8 +61,11 @@ Un `object` per risorsa, in quest'ordine:
   dal server con `IO.randomUUID`), `PUT` sostituisce, `DELETE` → `204`.
 - Le regole cross-aggregato (es. "fornitore usato da materiali") si verificano
   nella logica dell'endpoint, prima del comando, con un `conflict` esplicito.
-- Dopo un'aggiunta o una modifica di un contratto **aggiorna il mirror** in
-  `frontend/.../api/Dtos.scala` e il metodo in `ApiClient`.
+- I DTO dell'API stanno nel modulo `shared` (`shared/src/.../api/XDtos.scala`),
+  con i codec: l'`XHttpApi` li riesporta (`export api.XDtos.{ XRequest, … }`) e
+  aggiunge solo ciò che è del service come extension in un `given` (vedi
+  `.claude/rules/shared.md`). Lo schema tapir (`Schema.derived`) resta qui.
+  Dopo una modifica del contratto aggiorna il metodo in `ApiClient`.
 
 ## Codec
 

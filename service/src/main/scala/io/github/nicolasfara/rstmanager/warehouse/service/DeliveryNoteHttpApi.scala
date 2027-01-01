@@ -3,6 +3,7 @@ package io.github.nicolasfara.rstmanager.warehouse.service
 import java.time.LocalDate
 import java.util.{ Locale, UUID }
 
+import io.github.nicolasfara.rstmanager.api.WarehouseDtos
 import io.github.nicolasfara.rstmanager.service.auth.Role
 import io.github.nicolasfara.rstmanager.service.http.{ ApiError, ApiSecurity, Secured }
 import io.github.nicolasfara.rstmanager.warehouse.domain.{ DeliveryNoteReconciliation, DesiredDeliveryNote, Quantity, UnitPrice }
@@ -15,8 +16,6 @@ import io.github.nicolasfara.rstmanager.warehouse.service.SupplierApp.StoredSupp
 import cats.data.{ NonEmptyChain, Validated, ValidatedNec }
 import cats.effect.IO
 import cats.syntax.all.*
-import io.circe.Codec
-import io.circe.generic.semiauto.deriveCodec
 import io.github.iltotore.iron.*
 import io.github.iltotore.iron.cats.*
 import sttp.tapir.*
@@ -36,6 +35,14 @@ import sttp.tapir.server.ServerEndpoint
  * messages are in Italian.
  */
 object DeliveryNoteHttpApi:
+  export io.github.nicolasfara.rstmanager.api.WarehouseDtos.{
+    CancelDeliveryNoteRequest,
+    DeliveryNoteLineRequest,
+    DeliveryNoteLineResponse,
+    DeliveryNoteRequest,
+    DeliveryNoteResponse,
+  }
+
   import ApiError.ApiFailure
   import WarehouseHttpSupport.*
 
@@ -43,50 +50,58 @@ object DeliveryNoteHttpApi:
    * One line of a note: `quantity` of material `materialId` under the MPN `mpnCode` of the note's supplier at `unitCost`. With `newMpn` the MPN, when
    * the material does not have it yet, is added to the material with `unitCost` as its expected unit cost.
    */
-  final case class DeliveryNoteLineRequest(materialId: UUID, mpnCode: String, newMpn: Boolean, quantity: String, unitCost: String):
-    /** The parsed line, each problem prefixed with `Riga n`. */
-    def parse(n: Int): ValidatedNec[String, ParsedLine] =
-      (
-        field(s"Riga $n: MPN", MaterialInfo.normalizedCode(mpnCode).refineValidatedNec[MpnCode]),
-        field(
-          s"Riga $n: Quantità",
-          Quantity
-            .fromDecimalString(quantity)
-            .toValidatedNec
-            .andThen(parsed => Validated.condNec(parsed.value > 0L, parsed, "la quantità deve essere maggiore di zero")),
-        ),
-        field(s"Riga $n: Costo unitario", UnitPrice.fromDecimalString(unitCost).toValidatedNec),
-      ).mapN((code, parsedQuantity, cost) => ParsedLine(n, MaterialId(materialId), code, newMpn, parsedQuantity, cost))
-  end DeliveryNoteLineRequest
+  given deliveryNoteLineRequestOps: AnyRef with
+    extension (dto: DeliveryNoteLineRequest)
+      /** The parsed line, each problem prefixed with `Riga n`. */
+      def parse(n: Int): ValidatedNec[String, ParsedLine] =
+        import dto.*
+        (
+          field(s"Riga $n: MPN", MaterialInfo.normalizedCode(mpnCode).refineValidatedNec[MpnCode]),
+          field(
+            s"Riga $n: Quantità",
+            Quantity
+              .fromDecimalString(quantity)
+              .toValidatedNec
+              .andThen(parsed => Validated.condNec(parsed.value > 0L, parsed, "la quantità deve essere maggiore di zero")),
+          ),
+          field(s"Riga $n: Costo unitario", UnitPrice.fromDecimalString(unitCost).toValidatedNec),
+        ).mapN((code, parsedQuantity, cost) => ParsedLine(n, MaterialId(materialId), code, newMpn, parsedQuantity, cost))
 
-  final case class DeliveryNoteRequest(number: String, date: String, supplierId: UUID, note: Option[String], lines: List[DeliveryNoteLineRequest]):
-    /** The parsed request, reporting every malformed field at once. */
-    def parse: ValidatedNec[String, ParsedDeliveryNote] =
-      (
-        field("Numero", number.trim.nn.refineValidatedNec[DeliveryNoteNumber]),
-        parseDay(date, "Data"),
-        if lines.isEmpty then "Righe: il DDT deve avere almeno una riga".invalidNec
-        else lines.zipWithIndex.traverse((line, index) => line.parse(index + 1)),
-      ).mapN((parsedNumber, day, parsedLines) => ParsedDeliveryNote(parsedNumber, day, SupplierId(supplierId), normalized(note), parsedLines))
+  given deliveryNoteRequestOps: AnyRef with
+    extension (dto: DeliveryNoteRequest)
+      /** The parsed request, reporting every malformed field at once. */
+      def parse: ValidatedNec[String, ParsedDeliveryNote] =
+        import dto.*
+        (
+          field("Numero", number.trim.nn.refineValidatedNec[DeliveryNoteNumber]),
+          parseDay(date, "Data"),
+          if lines.isEmpty then "Righe: il DDT deve avere almeno una riga".invalidNec
+          else lines.zipWithIndex.traverse((line, index) => line.parse(index + 1)),
+        ).mapN((parsedNumber, day, parsedLines) => ParsedDeliveryNote(parsedNumber, day, SupplierId(supplierId), normalized(note), parsedLines))
 
-  object DeliveryNoteRequest:
-    val example: DeliveryNoteRequest =
-      DeliveryNoteRequest(
-        "1234/A",
-        "2026-11-02",
-        UUID.fromString("00000000-0000-0000-0000-000000000301").nn,
-        Some("Consegna parziale"),
-        List(
-          DeliveryNoteLineRequest(UUID.fromString("00000000-0000-0000-0000-000000000401").nn, "AC-152-NAVY", newMpn = false, "25.500", "3.5000"),
-          DeliveryNoteLineRequest(UUID.fromString("00000000-0000-0000-0000-000000000402").nn, "VIT-M6-20", newMpn = true, "100", "0.0125"),
-        ),
-      )
+  given deliveryNoteRequestCompanionOps: AnyRef with
+    extension (companion: WarehouseDtos.DeliveryNoteRequest.type)
+      def example: DeliveryNoteRequest =
+        DeliveryNoteRequest(
+          "1234/A",
+          "2026-11-02",
+          UUID.fromString("00000000-0000-0000-0000-000000000301").nn,
+          Some("Consegna parziale"),
+          List(
+            DeliveryNoteLineRequest(UUID.fromString("00000000-0000-0000-0000-000000000401").nn, "AC-152-NAVY", newMpn = false, "25.500", "3.5000"),
+            DeliveryNoteLineRequest(UUID.fromString("00000000-0000-0000-0000-000000000402").nn, "VIT-M6-20", newMpn = true, "100", "0.0125"),
+          ),
+        )
 
-  final case class CancelDeliveryNoteRequest(reason: String):
-    def parse: ValidatedNec[String, String :| CancellationReason] = field("Motivo", reason.trim.nn.refineValidatedNec[CancellationReason])
+  given cancelDeliveryNoteRequestOps: AnyRef with
+    extension (dto: CancelDeliveryNoteRequest)
+      def parse: ValidatedNec[String, String :| CancellationReason] =
+        import dto.*
+        field("Motivo", reason.trim.nn.refineValidatedNec[CancellationReason])
 
-  object CancelDeliveryNoteRequest:
-    val example: CancelDeliveryNoteRequest = CancelDeliveryNoteRequest("DDT registrato due volte")
+  given cancelDeliveryNoteRequestCompanionOps: AnyRef with
+    extension (companion: WarehouseDtos.CancelDeliveryNoteRequest.type)
+      def example: CancelDeliveryNoteRequest = CancelDeliveryNoteRequest("DDT registrato due volte")
 
   /** A line as parsed from the request, `n` being its 1-based position (`Riga n` in the messages). */
   final case class ParsedLine(n: Int, materialId: MaterialId, mpnCode: String :| MpnCode, newMpn: Boolean, quantity: Quantity, unitCost: UnitPrice)
@@ -210,92 +225,54 @@ object DeliveryNoteHttpApi:
     }
   end dryRun
 
-  final case class DeliveryNoteLineResponse(
-      materialId: UUID,
-      internalCode: String,
-      description: String,
-      unit: String,
-      mpnCode: String,
-      quantity: String,
-      unitCost: String,
-      total: String,
-      applied: Boolean,
-  )
-
-  /**
-   * A delivery note.
-   *
-   * @param status
-   *   `registered` or `cancelled`.
-   * @param supplierActive
-   *   False for a supplier deleted after the note was registered.
-   * @param lines
-   *   The lines of the note; `applied` is false while the purchase of the line's material is not yet what the note says (or, for a cancelled note,
-   *   not yet cleared): the next reconciliation retries it.
-   */
-  final case class DeliveryNoteResponse(
-      id: UUID,
-      number: String,
-      date: String,
-      supplierId: UUID,
-      supplierName: String,
-      supplierActive: Boolean,
-      note: Option[String],
-      status: String,
-      registeredOn: String,
-      changedOn: Option[String],
-      cancelledOn: Option[String],
-      cancelReason: Option[String],
-      lines: List[DeliveryNoteLineResponse],
-      total: String,
-  )
-
-  object DeliveryNoteResponse:
-    /** The response for `note` (none for a note that does not exist), naming its supplier and materials from the maps. */
-    def fromDomain(
-        note: DeliveryNoteAggregate,
-        suppliers: Map[SupplierId, StoredSupplier],
-        materials: Map[MaterialId, StoredMaterial],
-    ): Option[DeliveryNoteResponse] =
-      (note.record, DeliveryNoteReconciliation.desired(note)).mapN { (record, desired) =>
-        val info = record.info
-        val pending =
-          DeliveryNoteReconciliation.pending(desired, DeliveryNoteReconciliation.applied(info.id, materials.values.toList.map(_.material)))
-        val supplier = suppliers.get(info.supplierId)
-        val cancellation = note match
-          case DeliveryNoteAggregate.Cancelled(_, cancelledOn, reason) => Some((cancelledOn, reason: String))
-          case DeliveryNoteAggregate.Registered(_) | DeliveryNoteAggregate.Empty => None
-        DeliveryNoteResponse(
-          info.id.value,
-          info.number,
-          formatDay(info.date),
-          info.supplierId.value,
-          supplier.fold(info.supplierId.value.toString)(_.supplier.name),
-          supplier.exists(!_.deleted),
-          info.note,
-          if cancellation.isDefined then "cancelled" else "registered",
-          formatDay(record.registeredOn),
-          record.changedOn.map(formatDay),
-          cancellation.map((on, _) => formatDay(on)),
-          cancellation.map(_._2),
-          info.lines.map { line =>
-            val material = materials.get(line.materialId).map(_.info)
-            DeliveryNoteLineResponse(
-              line.materialId.value,
-              material.fold(line.materialId.value.toString)(_.internalCode),
-              material.fold("")(_.description),
-              line.unit.wireName,
-              line.mpnCode,
-              line.quantity.toDecimalString,
-              line.unitCost.toDecimalString,
-              line.total.toDecimalString,
-              !pending.contains(line.materialId),
-            )
-          },
-          info.total.toDecimalString,
-        )
-      }
-  end DeliveryNoteResponse
+  given deliveryNoteResponseCompanionOps: AnyRef with
+    extension (companion: WarehouseDtos.DeliveryNoteResponse.type)
+      /** The response for `note` (none for a note that does not exist), naming its supplier and materials from the maps. */
+      def fromDomain(
+          note: DeliveryNoteAggregate,
+          suppliers: Map[SupplierId, StoredSupplier],
+          materials: Map[MaterialId, StoredMaterial],
+      ): Option[DeliveryNoteResponse] =
+        (note.record, DeliveryNoteReconciliation.desired(note)).mapN { (record, desired) =>
+          val info = record.info
+          val pending =
+            DeliveryNoteReconciliation.pending(desired, DeliveryNoteReconciliation.applied(info.id, materials.values.toList.map(_.material)))
+          val supplier = suppliers.get(info.supplierId)
+          val cancellation = note match
+            case DeliveryNoteAggregate.Cancelled(_, cancelledOn, reason) => Some((cancelledOn, reason: String))
+            case DeliveryNoteAggregate.Registered(_) | DeliveryNoteAggregate.Empty => None
+          DeliveryNoteResponse(
+            info.id.value,
+            info.number,
+            formatDay(info.date),
+            info.supplierId.value,
+            supplier.fold(info.supplierId.value.toString)(_.supplier.name),
+            supplier.exists(!_.deleted),
+            info.note,
+            if cancellation.isDefined then "cancelled" else "registered",
+            formatDay(record.registeredOn),
+            record.changedOn.map(formatDay),
+            cancellation.map((on, _) => formatDay(on)),
+            cancellation.map(_._2),
+            info.lines.map { line =>
+              val material = materials.get(line.materialId).map(_.info)
+              DeliveryNoteLineResponse(
+                line.materialId.value,
+                material.fold(line.materialId.value.toString)(_.internalCode),
+                material.fold("")(_.description),
+                line.unit.wireName,
+                line.mpnCode,
+                line.quantity.toDecimalString,
+                line.unitCost.toDecimalString,
+                line.total.toDecimalString,
+                !pending.contains(line.materialId),
+              )
+            },
+            info.total.toDecimalString,
+          )
+        }
+    end extension
+  end deliveryNoteResponseCompanionOps
 
   private def failure(error: DeliveryNoteError, id: UUID): ApiFailure = error match
     case DeliveryNoteError.DeliveryNoteAlreadyExists => conflict("delivery-note-already-exists", "Esiste già un DDT con questo id.", Nil)
@@ -312,11 +289,6 @@ object DeliveryNoteHttpApi:
 
   private val deliveryNoteCancelled: ApiFailure = conflict("delivery-note-cancelled", "Il DDT è annullato e non può più essere modificato.", Nil)
 
-  given Codec[DeliveryNoteLineRequest] = deriveCodec
-  given Codec[DeliveryNoteRequest] = deriveCodec
-  given Codec[CancelDeliveryNoteRequest] = deriveCodec
-  given Codec[DeliveryNoteLineResponse] = deriveCodec
-  given Codec[DeliveryNoteResponse] = deriveCodec
   given Schema[DeliveryNoteLineRequest] = Schema.derived
   given Schema[DeliveryNoteRequest] = Schema.derived
   given Schema[CancelDeliveryNoteRequest] = Schema.derived

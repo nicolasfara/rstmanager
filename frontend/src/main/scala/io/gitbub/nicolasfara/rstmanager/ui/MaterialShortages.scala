@@ -4,7 +4,7 @@ import java.util.UUID
 
 import scala.math.BigDecimal.RoundingMode
 
-import io.gitbub.nicolasfara.rstmanager.api.Dtos.{ MaterialRequirementResponse, MaterialRequirementsResponse, MaterialShortageResponse }
+import io.github.nicolasfara.rstmanager.api.Dtos.{ MaterialRequirementResponse, MaterialRequirementsResponse, MaterialShortageResponse }
 
 /**
  * Pure (DOM-free) reading of the material requirements of the open orders for the planning board: which manufacturings are short of material (the

@@ -4,11 +4,11 @@ import java.time.{ LocalDate, ZonedDateTime }
 import java.util.UUID
 
 import io.github.nicolasfara.rstmanager.customer.service.CustomerHttpApi
-import io.github.nicolasfara.rstmanager.customer.service.CustomerHttpApi.CustomerRequest
+import io.github.nicolasfara.rstmanager.customer.service.CustomerHttpApi.{ CustomerRequest, given }
 import io.github.nicolasfara.rstmanager.hr.service.{ CompanyCalendarHttpApi, EmployeeHttpApi }
-import io.github.nicolasfara.rstmanager.hr.service.CompanyCalendarHttpApi.ClosureRequest
-import io.github.nicolasfara.rstmanager.hr.service.EmployeeHttpApi.EmployeeRequest
-import io.github.nicolasfara.rstmanager.planning.service.PlanningApiDtos.PlanningAttemptRequest
+import io.github.nicolasfara.rstmanager.hr.service.CompanyCalendarHttpApi.{ ClosureRequest, given }
+import io.github.nicolasfara.rstmanager.hr.service.EmployeeHttpApi.{ EmployeeRequest, given }
+import io.github.nicolasfara.rstmanager.planning.service.PlanningApiDtos.{ PlanningAttemptRequest, given }
 import io.github.nicolasfara.rstmanager.planning.service.PlanningEndpoints
 import io.github.nicolasfara.rstmanager.warehouse.domain.{ UnitOfMeasure, UnitPrice }
 import io.github.nicolasfara.rstmanager.warehouse.domain.material.{ MaterialCode, MaterialDescription, MaterialId, MaterialInfo, MaterialRecord }
@@ -20,14 +20,14 @@ import io.github.nicolasfara.rstmanager.warehouse.service.{
   SupplierHttpApi,
   WarehouseReportsHttpApi,
 }
-import io.github.nicolasfara.rstmanager.warehouse.service.DeliveryNoteHttpApi.{ CancelDeliveryNoteRequest, DeliveryNoteRequest }
+import io.github.nicolasfara.rstmanager.warehouse.service.DeliveryNoteHttpApi.{ CancelDeliveryNoteRequest, DeliveryNoteRequest, given }
 import io.github.nicolasfara.rstmanager.warehouse.service.MaterialApp.StoredMaterial
-import io.github.nicolasfara.rstmanager.warehouse.service.MaterialHttpApi.MaterialRequest
-import io.github.nicolasfara.rstmanager.warehouse.service.StockHttpApi.{ AdjustmentRequest, PurchaseRequest, UnloadRequest }
-import io.github.nicolasfara.rstmanager.warehouse.service.SupplierHttpApi.SupplierRequest
+import io.github.nicolasfara.rstmanager.warehouse.service.MaterialHttpApi.{ MaterialRequest, given }
+import io.github.nicolasfara.rstmanager.warehouse.service.StockHttpApi.{ AdjustmentRequest, PurchaseRequest, UnloadRequest, given }
+import io.github.nicolasfara.rstmanager.warehouse.service.SupplierHttpApi.{ SupplierRequest, given }
 import io.github.nicolasfara.rstmanager.work.domain.manufacturing.scheduled.ScheduledManufacturingId
 import io.github.nicolasfara.rstmanager.work.service.{ ManufacturingHttpApi, OrderHttpApi, TaskHttpApi }
-import io.github.nicolasfara.rstmanager.work.service.ManufacturingHttpApi.ManufacturingRequest
+import io.github.nicolasfara.rstmanager.work.service.ManufacturingHttpApi.{ ManufacturingRequest, given }
 import io.github.nicolasfara.rstmanager.work.service.OrderDtos.{
   ManufacturingUpdateRequest,
   MaterialCatalog,
@@ -36,8 +36,9 @@ import io.github.nicolasfara.rstmanager.work.service.OrderDtos.{
   OrderUpdateRequest,
   TaskProgressUpdateRequest,
   TransitionRequest,
+  given,
 }
-import io.github.nicolasfara.rstmanager.work.service.TaskHttpApi.TaskRequest
+import io.github.nicolasfara.rstmanager.work.service.TaskHttpApi.{ TaskRequest, given }
 
 import cats.data.ValidatedNec
 import io.github.iltotore.iron.*

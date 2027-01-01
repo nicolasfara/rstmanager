@@ -7,10 +7,10 @@ import io.github.nicolasfara.rstmanager.TestIds
 import io.github.nicolasfara.rstmanager.hr.domain.*
 import io.github.nicolasfara.rstmanager.hr.domain.calendar.CompanyCalendar
 import io.github.nicolasfara.rstmanager.planning.OrderFeasibilityService
-import io.github.nicolasfara.rstmanager.planning.service.PlanningApiDtos.OrderFeasibilityResponse
+import io.github.nicolasfara.rstmanager.planning.service.PlanningApiDtos.{ OrderFeasibilityResponse, given }
 import io.github.nicolasfara.rstmanager.warehouse.domain.BusinessCalendar
 import io.github.nicolasfara.rstmanager.work.domain.order.Order.InProgressOrder
-import io.github.nicolasfara.rstmanager.work.service.OrderDtos.{ ManufacturingDto, MaterialCatalog, OrderRequest, ScheduledTaskDto }
+import io.github.nicolasfara.rstmanager.work.service.OrderDtos.{ ManufacturingDto, MaterialCatalog, OrderRequest, ScheduledTaskDto, given }
 
 import io.github.iltotore.iron.*
 import org.scalatest.flatspec.AnyFlatSpecLike

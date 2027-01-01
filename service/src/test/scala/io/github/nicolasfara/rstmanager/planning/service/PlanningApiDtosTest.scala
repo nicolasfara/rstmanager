@@ -6,6 +6,7 @@ import java.util.UUID
 import io.github.nicolasfara.rstmanager.planning.{ OrderFeasibilityService, PlanningError, PlanningTrigger, UnplannedReason }
 import io.github.nicolasfara.rstmanager.planning.OrderFeasibilityService.{ FeasibilityResult, InducedDelay }
 import io.github.nicolasfara.rstmanager.planning.service.PlanningApiDtos.*
+import io.github.nicolasfara.rstmanager.planning.service.PlanningApiDtos.given
 import io.github.nicolasfara.rstmanager.work.domain.order.OrderId
 import io.github.nicolasfara.rstmanager.work.domain.task.TaskDuration
 

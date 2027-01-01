@@ -1,6 +1,7 @@
 package io.gitbub.nicolasfara.rstmanager.ui.warehouse
 
-import io.gitbub.nicolasfara.rstmanager.api.Dtos.{ ApiError, MaterialImportResponse }
+import io.github.nicolasfara.rstmanager.api.Dtos.{ ApiError, MaterialImportResponse }
+
 import org.scalatest.funsuite.AnyFunSuite
 import org.scalatest.matchers.should.Matchers
 

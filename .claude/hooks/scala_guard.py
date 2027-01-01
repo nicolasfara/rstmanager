@@ -46,6 +46,10 @@ def _service_main(path: str) -> bool:
     return path.startswith("service/src/main/")
 
 
+def _shared(path: str) -> bool:
+    return path.startswith("shared/src/")
+
+
 def _frontend(path: str) -> bool:
     return path.startswith("frontend/src/")
 
@@ -81,6 +85,12 @@ RULES: list[Rule] = [
     # --- service ---
     Rule(R(r"\b(ZonedDateTime|LocalDate|LocalDateTime)\.now\b"), "ora aziendale solo da `PlanningClock` (fuso Europe/Rome) o `IO.realTimeInstant`, mai `now()` nel fuso del server", _not_planning_clock),
     Rule(R(r"\bscala\.concurrent\.Future\b|\bAwait\.result\b"), "niente Future/Await nel backend: cats-effect IO", _service_main),
+    # --- shared ---
+    Rule(
+        R(r"^\s*import\s+(io\.github\.nicolasfara\.rstmanager\.(customer|hr|work|planning|warehouse|service|time)\b|cats\.|io\.github\.iltotore|sttp\.|edomata)", re.M),
+        "il modulo `shared` contiene solo DTO e codec circe: niente dominio, cats, iron o tapir (le conversioni stanno nel service)",
+        _shared,
+    ),
     # --- frontend ---
     Rule(R(r"^\s*package\s+io\.github\.", re.M), "il package del frontend è `io.gitbub.nicolasfara.rstmanager` (grafia intenzionale)", _frontend),
     Rule(R(r"\bdom\.fetch\b"), "nessun `fetch` diretto nelle pagine: aggiungi un metodo in `api/ApiClient`", _frontend_main_not_client),

@@ -2,7 +2,7 @@ package io.gitbub.nicolasfara.rstmanager.ui
 
 import java.util.UUID
 
-import io.gitbub.nicolasfara.rstmanager.api.Dtos.*
+import io.github.nicolasfara.rstmanager.api.Dtos.*
 
 /**
  * Pure (DOM-free) lookups of the planning board, built in one pass from the loaded orders and the names of customers, catalog tasks and employees:

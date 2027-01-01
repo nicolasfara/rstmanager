@@ -1,6 +1,6 @@
 package io.gitbub.nicolasfara.rstmanager.ui
 
-import io.gitbub.nicolasfara.rstmanager.api.Dtos.*
+import io.github.nicolasfara.rstmanager.api.Dtos.*
 
 /**
  * Pure (DOM-free) search fields of the list pages: for each listed resource, the texts its search box matches the typed terms against (see

@@ -2,6 +2,7 @@ package io.github.nicolasfara.rstmanager.warehouse.service
 
 import java.util.{ Locale, UUID }
 
+import io.github.nicolasfara.rstmanager.api.WarehouseDtos
 import io.github.nicolasfara.rstmanager.service.auth.Role
 import io.github.nicolasfara.rstmanager.service.http.{ ApiError, ApiSecurity, Secured }
 import io.github.nicolasfara.rstmanager.warehouse.domain.supplier.*
@@ -9,8 +10,6 @@ import io.github.nicolasfara.rstmanager.warehouse.domain.supplier.*
 import cats.data.ValidatedNec
 import cats.effect.IO
 import cats.syntax.all.*
-import io.circe.Codec
-import io.circe.generic.semiauto.deriveCodec
 import sttp.model.StatusCode
 import sttp.tapir.*
 import sttp.tapir.json.circe.*
@@ -18,52 +17,41 @@ import sttp.tapir.server.ServerEndpoint
 
 /** JSON DTOs, tapir endpoints, and http4s server logic for the supplier CRUD API under `/warehouse/suppliers`. Error messages are in Italian. */
 object SupplierHttpApi:
+  export io.github.nicolasfara.rstmanager.api.WarehouseDtos.{ SupplierRequest, SupplierResponse }
+
   import ApiError.ApiFailure
   import WarehouseHttpSupport.{ conflict, internal, notFound, validation }
 
-  final case class SupplierRequest(
-      name: String,
-      vatNumber: Option[String],
-      email: Option[String],
-      phone: Option[String],
-      address: Option[String],
-      notes: Option[String],
-  ):
-    def toDomain(id: UUID): ValidatedNec[String, Supplier] =
-      Supplier.createSupplier(SupplierId(id), name, vatNumber, email, phone, address, notes)
+  given supplierRequestOps: AnyRef with
+    extension (dto: SupplierRequest)
+      def toDomain(id: UUID): ValidatedNec[String, Supplier] =
+        import dto.*
+        Supplier.createSupplier(SupplierId(id), name, vatNumber, email, phone, address, notes)
 
-  object SupplierRequest:
-    val example: SupplierRequest =
-      SupplierRequest(
-        "Tessuti Nautici Srl",
-        Some("IT01234567890"),
-        Some("ordini@tessutinautici.it"),
-        Some("+39 0541 123456"),
-        Some("Via del Porto 3, 47921 Rimini"),
-        Some("Consegna in 5 giorni lavorativi"),
-      )
+  given supplierRequestCompanionOps: AnyRef with
+    extension (companion: WarehouseDtos.SupplierRequest.type)
+      def example: SupplierRequest =
+        SupplierRequest(
+          "Tessuti Nautici Srl",
+          Some("IT01234567890"),
+          Some("ordini@tessutinautici.it"),
+          Some("+39 0541 123456"),
+          Some("Via del Porto 3, 47921 Rimini"),
+          Some("Consegna in 5 giorni lavorativi"),
+        )
 
-  final case class SupplierResponse(
-      id: UUID,
-      name: String,
-      vatNumber: Option[String],
-      email: Option[String],
-      phone: Option[String],
-      address: Option[String],
-      notes: Option[String],
-  )
-
-  object SupplierResponse:
-    def fromDomain(supplier: Supplier): SupplierResponse =
-      SupplierResponse(
-        supplier.id.value,
-        supplier.name,
-        supplier.vatNumber,
-        supplier.email.map(email => email: String),
-        supplier.phone,
-        supplier.address,
-        supplier.notes,
-      )
+  given supplierResponseCompanionOps: AnyRef with
+    extension (companion: WarehouseDtos.SupplierResponse.type)
+      def fromDomain(supplier: Supplier): SupplierResponse =
+        SupplierResponse(
+          supplier.id.value,
+          supplier.name,
+          supplier.vatNumber,
+          supplier.email.map(email => email: String),
+          supplier.phone,
+          supplier.address,
+          supplier.notes,
+        )
 
   private def supplierNotFound(id: UUID): ApiFailure = notFound("Il fornitore richiesto non esiste.", List(id.toString))
 
@@ -73,8 +61,6 @@ object SupplierHttpApi:
     case SupplierError.SupplierIdMismatch =>
       conflict("supplier-id-mismatch", "L'id del fornitore non corrisponde al fornitore indicato nel percorso.", Nil)
 
-  given Codec[SupplierRequest] = deriveCodec
-  given Codec[SupplierResponse] = deriveCodec
   given Schema[SupplierRequest] = Schema.derived
   given Schema[SupplierResponse] = Schema.derived
 

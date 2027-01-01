@@ -1,6 +1,6 @@
 package io.gitbub.nicolasfara.rstmanager.ui.warehouse
 
-import io.gitbub.nicolasfara.rstmanager.api.Dtos.{ ApiError, MaterialImportResponse }
+import io.github.nicolasfara.rstmanager.api.Dtos.{ ApiError, MaterialImportResponse }
 
 /**
  * Pure (DOM-free) state of the "Carica materiali da Excel" dialog: the chosen file, the outcome of its check (a dry run of the import), and the

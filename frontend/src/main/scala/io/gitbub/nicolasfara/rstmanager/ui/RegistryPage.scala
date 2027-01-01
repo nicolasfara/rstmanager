@@ -1,7 +1,8 @@
 package io.gitbub.nicolasfara.rstmanager.ui
 
+import io.github.nicolasfara.rstmanager.api.Dtos.ApiError
+
 import com.raquo.laminar.api.L.*
-import io.gitbub.nicolasfara.rstmanager.api.Dtos.ApiError
 import io.gitbub.nicolasfara.rstmanager.auth.Role
 import io.gitbub.nicolasfara.rstmanager.ui.Components.*
 

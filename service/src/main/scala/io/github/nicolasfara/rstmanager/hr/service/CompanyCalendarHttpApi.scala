@@ -2,6 +2,7 @@ package io.github.nicolasfara.rstmanager.hr.service
 
 import java.util.{ Locale, UUID }
 
+import io.github.nicolasfara.rstmanager.api.HrDtos
 import io.github.nicolasfara.rstmanager.hr.domain.calendar.*
 import io.github.nicolasfara.rstmanager.service.auth.Role
 import io.github.nicolasfara.rstmanager.service.http.{ ApiError, ApiSecurity, Secured }
@@ -10,8 +11,6 @@ import io.github.nicolasfara.rstmanager.service.http.RequestParsing.{ formatCale
 import cats.data.ValidatedNec
 import cats.effect.IO
 import cats.syntax.all.*
-import io.circe.Codec
-import io.circe.generic.semiauto.deriveCodec
 import sttp.model.StatusCode
 import sttp.tapir.*
 import sttp.tapir.json.circe.*
@@ -19,6 +18,8 @@ import sttp.tapir.server.ServerEndpoint
 
 /** JSON DTOs, tapir endpoints, and http4s server logic for the company calendar closures API. */
 object CompanyCalendarHttpApi:
+  export io.github.nicolasfara.rstmanager.api.HrDtos.{ ClosureRequest, ClosureResponse }
+
   import ApiError.ApiFailure
 
   /**
@@ -26,48 +27,34 @@ object CompanyCalendarHttpApi:
    *   - `period`: `startDate` and `endDate`, both included; `month` and `day` are ignored.
    *   - `annual`: `month` (1-12) and `day` (valid for that month, 29/02 allowed); the dates are ignored.
    */
-  final case class ClosureRequest(
-      kind: String,
-      reason: String,
-      startDate: Option[String],
-      endDate: Option[String],
-      month: Option[Int],
-      day: Option[Int],
-  ):
-    def toDomain(id: UUID): ValidatedNec[String, CompanyClosure] =
-      normalizeKind(kind) match
-        case "period" =>
-          (
-            required(startDate, "startDate").andThen(parseDate(_, "startDate")),
-            required(endDate, "endDate").andThen(parseDate(_, "endDate")),
-          ).mapN((_, _)).andThen { case (first, last) => CompanyClosure.createPeriod(ClosureId(id), first, last, reason) }
-        case "annual" =>
-          (required(month, "month"), required(day, "day")).mapN((_, _)).andThen { case (closureMonth, closureDay) =>
-            CompanyClosure.createAnnual(ClosureId(id), closureMonth, closureDay, reason)
-          }
-        case other => s"kind '$other' non è un valore ammesso: usa period oppure annual.".invalidNec
-  end ClosureRequest
+  given closureRequestOps: AnyRef with
+    extension (dto: ClosureRequest)
+      def toDomain(id: UUID): ValidatedNec[String, CompanyClosure] =
+        import dto.*
+        normalizeKind(kind) match
+          case "period" =>
+            (
+              required(startDate, "startDate").andThen(parseDate(_, "startDate")),
+              required(endDate, "endDate").andThen(parseDate(_, "endDate")),
+            ).mapN((_, _)).andThen { case (first, last) => CompanyClosure.createPeriod(ClosureId(id), first, last, reason) }
+          case "annual" =>
+            (required(month, "month"), required(day, "day")).mapN((_, _)).andThen { case (closureMonth, closureDay) =>
+              CompanyClosure.createAnnual(ClosureId(id), closureMonth, closureDay, reason)
+            }
+          case other => s"kind '$other' non è un valore ammesso: usa period oppure annual.".invalidNec
 
-  object ClosureRequest:
-    val example: ClosureRequest =
-      ClosureRequest("period", "Chiusura estiva", Some("2026-08-10T00:00:00.000Z"), Some("2026-08-21T00:00:00.000Z"), None, None)
+  given closureRequestCompanionOps: AnyRef with
+    extension (companion: HrDtos.ClosureRequest.type)
+      def example: ClosureRequest =
+        ClosureRequest("period", "Chiusura estiva", Some("2026-08-10T00:00:00.000Z"), Some("2026-08-21T00:00:00.000Z"), None, None)
 
-  final case class ClosureResponse(
-      id: UUID,
-      kind: String,
-      reason: String,
-      startDate: Option[String],
-      endDate: Option[String],
-      month: Option[Int],
-      day: Option[Int],
-  )
-
-  object ClosureResponse:
-    def fromDomain(closure: CompanyClosure): ClosureResponse = closure match
-      case CompanyClosure.Period(id, firstDay, lastDay, reason) =>
-        ClosureResponse(id.value, "period", reason, Some(formatDate(firstDay)), Some(formatDate(lastDay)), None, None)
-      case CompanyClosure.Annual(id, month, dayOfMonth, reason) =>
-        ClosureResponse(id.value, "annual", reason, None, None, Some(month), Some(dayOfMonth))
+  given closureResponseCompanionOps: AnyRef with
+    extension (companion: HrDtos.ClosureResponse.type)
+      def fromDomain(closure: CompanyClosure): ClosureResponse = closure match
+        case CompanyClosure.Period(id, firstDay, lastDay, reason) =>
+          ClosureResponse(id.value, "period", reason, Some(formatDate(firstDay)), Some(formatDate(lastDay)), None, None)
+        case CompanyClosure.Annual(id, month, dayOfMonth, reason) =>
+          ClosureResponse(id.value, "annual", reason, None, None, Some(month), Some(dayOfMonth))
 
   private[service] def failure(error: CompanyCalendarError, id: UUID): ApiFailure = error match
     case CompanyCalendarError.ClosureNotFound => ApiError.notFound("La chiusura richiesta non esiste.", List(id.toString))
@@ -81,8 +68,6 @@ object CompanyCalendarHttpApi:
 
   private def normalizeKind(value: String): String = value.trim.nn.toLowerCase(Locale.ROOT).nn
 
-  given Codec[ClosureRequest] = deriveCodec
-  given Codec[ClosureResponse] = deriveCodec
   given Schema[ClosureRequest] = Schema.derived
   given Schema[ClosureResponse] = Schema.derived
 

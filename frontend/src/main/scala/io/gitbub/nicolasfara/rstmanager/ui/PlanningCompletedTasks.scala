@@ -2,8 +2,9 @@ package io.gitbub.nicolasfara.rstmanager.ui
 
 import java.util.UUID
 
+import io.github.nicolasfara.rstmanager.api.Dtos.OrderResponse
+
 import com.raquo.laminar.api.L.*
-import io.gitbub.nicolasfara.rstmanager.api.Dtos.OrderResponse
 import io.gitbub.nicolasfara.rstmanager.auth.{ AuthService, Role }
 import io.gitbub.nicolasfara.rstmanager.ui.Components.*
 import io.gitbub.nicolasfara.rstmanager.ui.PlanningBoard.{ completedRows, CompletedRow }

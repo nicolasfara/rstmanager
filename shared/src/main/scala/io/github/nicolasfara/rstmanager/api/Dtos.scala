@@ -1,17 +1,17 @@
-package io.gitbub.nicolasfara.rstmanager.api
+package io.github.nicolasfara.rstmanager.api
 
 import io.circe.Codec
 import io.circe.derivation.Configuration
 import io.circe.generic.semiauto.deriveCodec
 
 /**
- * DTOs mirroring the RST Manager REST API JSON payloads.
- *
- * These duplicate the shapes defined in the `service` module on purpose: the frontend is a Scala.js module and cannot link against the JVM
- * `domain`/`service` classes, so the JSON contract is restated here with circe codecs. Optional JSON fields are modelled as [[scala.Option]].
+ * The JSON payloads of the RST Manager REST API, with their circe codecs: the single definition of the contract, compiled for the JVM (the `service`
+ * encodes responses and decodes requests with these codecs) and for Scala.js (the SPA does the opposite). Optional JSON fields are modelled as
+ * [[scala.Option]].
  *
  * One file per bounded context ([[HrDtos]], [[CustomerDtos]], [[WorkDtos]], [[PlanningDtos]], [[WarehouseDtos]]), re-exported here so that `Dtos.*`
- * names every DTO; each object holds the codecs of its own DTOs, found through their implicit scope.
+ * names every DTO; each object holds the codecs of its own DTOs, found through their implicit scope. The DTOs are plain data: the service adds its
+ * conversions to and from the domain as extension methods.
  */
 object Dtos:
   export HrDtos.*

@@ -2,7 +2,7 @@ package io.gitbub.nicolasfara.rstmanager.ui
 
 import java.util.UUID
 
-import io.gitbub.nicolasfara.rstmanager.api.Dtos.ScheduledTaskDto
+import io.github.nicolasfara.rstmanager.api.Dtos.ScheduledTaskDto
 
 /**
  * Pure (DOM-free) rules and copy of the manufacturing page ([[ManufacturingDetailView]]): the aggregated progress, what completing one task closes

@@ -58,8 +58,8 @@ e fai un bump su ognuna.
 
 - Fold (`transition`): deve accettare anche i valori di default introdotti
   dall'upcaster.
-- DTO/frontend: se il dato arriva alla UI, aggiorna `Dtos.scala` con una
-  decodifica tollerante.
+- DTO/frontend: se il dato arriva alla UI, aggiungilo al DTO in `shared/`
+  con una decodifica tollerante (Option o default + `withDefaults`).
 - Prima del deploy: `JournalCheck` su una copia del DB di produzione (README,
   "Pre-deploy journal check").
 - Nella PR, scrivi esplicitamente: "schema X vN → vN+1, upcaster …, nessuna

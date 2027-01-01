@@ -2,7 +2,8 @@ package io.gitbub.nicolasfara.rstmanager.ui.warehouse
 
 import java.util.UUID
 
-import io.gitbub.nicolasfara.rstmanager.api.Dtos.{ SupplierRequest, SupplierResponse }
+import io.github.nicolasfara.rstmanager.api.Dtos.{ SupplierRequest, SupplierResponse }
+
 import io.gitbub.nicolasfara.rstmanager.ui.FormText.optional
 import io.gitbub.nicolasfara.rstmanager.ui.FormValidation.{ messages, FieldIssue }
 

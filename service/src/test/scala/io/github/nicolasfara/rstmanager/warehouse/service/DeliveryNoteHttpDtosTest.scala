@@ -8,6 +8,7 @@ import io.github.nicolasfara.rstmanager.warehouse.domain.deliverynote.*
 import io.github.nicolasfara.rstmanager.warehouse.domain.material.*
 import io.github.nicolasfara.rstmanager.warehouse.domain.supplier.{ Supplier, SupplierId }
 import io.github.nicolasfara.rstmanager.warehouse.service.DeliveryNoteHttpApi.*
+import io.github.nicolasfara.rstmanager.warehouse.service.DeliveryNoteHttpApi.given
 import io.github.nicolasfara.rstmanager.warehouse.service.MaterialApp.StoredMaterial
 import io.github.nicolasfara.rstmanager.warehouse.service.SupplierApp.StoredSupplier
 

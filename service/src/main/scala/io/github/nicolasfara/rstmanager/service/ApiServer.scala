@@ -55,7 +55,7 @@ object ApiServer:
       EmployeeHttpApi.routes(employees, security) ++
         CompanyCalendarHttpApi.routes(calendar, security) ++
         CustomerHttpApi.routes(customers, security) ++
-        TaskHttpApi.routes(tasks, manufacturings, security) ++
+        TaskHttpApi.routes(tasks, manufacturings, employees, security) ++
         ManufacturingHttpApi.routes(manufacturings, tasks, materials, security) ++
         OrderHttpApi.routes(orders, customers, tasks, employees, materials, planningClock, security) ++
         SupplierHttpApi.routes(suppliers, materials, security) ++

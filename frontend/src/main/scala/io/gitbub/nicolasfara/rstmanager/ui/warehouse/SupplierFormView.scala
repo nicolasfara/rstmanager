@@ -30,8 +30,8 @@ object SupplierFormView:
 
   /**
    * The page of `target`, mounted fresh on every opening. `onExit` goes back to the list: after a successful save (toast and [[AppBus]] tick done),
-   * or on a confirmed leave. `gone` turns true once a reload of the registry no longer lists the edited supplier: the page then says so, cannot be
-   * saved, and leaves without asking.
+   * or on a confirmed leave. `gone` turns true once the edited supplier no longer exists: the page then says so, cannot be saved, and leaves without
+   * asking.
    */
   def apply(target: Target, onExit: () => Unit, gone: Signal[Boolean]): HtmlElement =
     val initial = target match

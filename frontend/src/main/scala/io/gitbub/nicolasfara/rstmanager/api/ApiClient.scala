@@ -207,7 +207,9 @@ object ApiClient:
 
   // ---- Employees ---------------------------------------------------------------------------------
 
-  def listEmployees(): Future[Result[List[EmployeeResponse]]] = get("/employees")
+  def pageOfEmployees(query: ListQuery): Future[Result[Page[EmployeeResponse]]] = get(s"/employees${queryString(query.toParams)}")
+  def allEmployees(): Future[Result[List[EmployeeResponse]]] = PagedReads.all(pageOfEmployees)
+  def getEmployee(id: UUID): Future[Result[EmployeeResponse]] = get(s"/employees/$id")
   def createEmployee(request: EmployeeRequest): Future[Result[EmployeeResponse]] =
     post("/employees", jsonBody(request))
   def updateEmployee(id: UUID, request: EmployeeRequest): Future[Result[EmployeeResponse]] =
@@ -225,7 +227,9 @@ object ApiClient:
 
   // ---- Customers ---------------------------------------------------------------------------------
 
-  def listCustomers(): Future[Result[List[CustomerResponse]]] = get("/customers")
+  def pageOfCustomers(query: ListQuery): Future[Result[Page[CustomerResponse]]] = get(s"/customers${queryString(query.toParams)}")
+  def allCustomers(): Future[Result[List[CustomerResponse]]] = PagedReads.all(pageOfCustomers)
+  def getCustomer(id: UUID): Future[Result[CustomerResponse]] = get(s"/customers/$id")
   def createCustomer(request: CustomerRequest): Future[Result[CustomerResponse]] =
     post("/customers", jsonBody(request))
   def updateCustomer(id: UUID, request: CustomerRequest): Future[Result[CustomerResponse]] =
@@ -234,7 +238,9 @@ object ApiClient:
 
   // ---- Tasks (catalog) ---------------------------------------------------------------------------
 
-  def listTasks(): Future[Result[List[TaskResponse]]] = get("/tasks")
+  def pageOfTasks(query: ListQuery): Future[Result[Page[TaskResponse]]] = get(s"/tasks${queryString(query.toParams)}")
+  def allTasks(): Future[Result[List[TaskResponse]]] = PagedReads.all(pageOfTasks)
+  def getTask(id: UUID): Future[Result[TaskResponse]] = get(s"/tasks/$id")
   def createTask(request: TaskRequest): Future[Result[TaskResponse]] =
     post("/tasks", jsonBody(request))
   def updateTask(id: UUID, request: TaskRequest): Future[Result[TaskResponse]] =
@@ -243,7 +249,10 @@ object ApiClient:
 
   // ---- Manufacturings (catalog) ------------------------------------------------------------------
 
-  def listManufacturingCatalog(): Future[Result[List[ManufacturingCatalogResponse]]] = get("/manufacturings")
+  def pageOfManufacturingCatalog(query: ListQuery): Future[Result[Page[ManufacturingCatalogResponse]]] = get(
+    s"/manufacturings${queryString(query.toParams)}",
+  )
+  def allManufacturingCatalog(): Future[Result[List[ManufacturingCatalogResponse]]] = PagedReads.all(pageOfManufacturingCatalog)
   def readManufacturingCatalog(id: UUID): Future[Result[ManufacturingCatalogResponse]] = get(s"/manufacturings/$id")
   def createManufacturingCatalog(request: ManufacturingCatalogRequest): Future[Result[ManufacturingCatalogResponse]] =
     post("/manufacturings", jsonBody(request))

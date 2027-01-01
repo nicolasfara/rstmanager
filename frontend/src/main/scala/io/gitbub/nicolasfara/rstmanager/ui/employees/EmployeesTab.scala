@@ -3,12 +3,11 @@ package io.gitbub.nicolasfara.rstmanager.ui.employees
 import scala.concurrent.ExecutionContext.Implicits.global
 
 import io.github.nicolasfara.rstmanager.api.Dtos.*
-import io.github.nicolasfara.rstmanager.api.list.ListSearch
 
 import com.raquo.laminar.api.L.*
 import io.gitbub.nicolasfara.rstmanager.api.ApiClient
 import io.gitbub.nicolasfara.rstmanager.auth.Role
-import io.gitbub.nicolasfara.rstmanager.ui.{ AppBus, FormFocus, Names, Notifications, Pagination, Paging, SubView }
+import io.gitbub.nicolasfara.rstmanager.ui.{ AppBus, FormFocus, Names, Notifications, Pagination, Paging, ShownPage, SubView }
 import io.gitbub.nicolasfara.rstmanager.ui.Components.*
 
 /**
@@ -24,9 +23,12 @@ object EmployeesTab:
     val pageError = Var(Option.empty[ApiError])
     val pendingDelete = Var(Option.empty[EmployeeResponse])
 
-    val data = loadable(AppBus.employeesTicks)(() => ApiClient.listEmployees())
     val query = Var("")
     val pager = Pagination(Paging.defaultPageSize)
+    val data: Signal[Option[ApiClient.Result[ShownPage[EmployeeResponse]]]] =
+      pagedLoadable(AppBus.employeesTicks, pager.query(query.signal, Signal.fromValue(None))) { asked =>
+        ApiClient.pageOfEmployees(asked).map(_.map(ShownPage.answering(asked)))
+      }
 
     val closures: Signal[List[ClosureResponse]] =
       loadable(AppBus.calendarTicks)(() => ApiClient.listClosures()).loadedOr(List.empty[ClosureResponse])(identity)
@@ -103,16 +105,12 @@ object EmployeesTab:
               ),
             ),
           ),
-          renderResult(data) { all =>
-            if all.isEmpty then div(cls := "p-4", emptyState("Nessun dipendente."))
-            else
-              searchedPages(Signal.fromValue(all), query.signal, ListSearch.employee, pager, "Nessun dipendente corrisponde alla ricerca.") {
-                employees => div(cls := "divide-y divide-slate-100", employees.map(employeeRow))
-              }
+          pagedRows(data, pager, "Nessun dipendente.", "Nessun dipendente corrisponde alla ricerca.") { employees =>
+            div(cls := "divide-y divide-slate-100", employees.map(employeeRow))
           },
         ),
       ),
-      view.page(target => EmployeeFormView(target, data, closures, () => view.closeIfShowing(target))),
+      view.page(target => EmployeeFormView(target, closures, () => view.closeIfShowing(target))),
       confirmDeleteModal,
     )
   end apply

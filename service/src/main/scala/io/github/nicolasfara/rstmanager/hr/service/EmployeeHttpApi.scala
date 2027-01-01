@@ -4,9 +4,11 @@ import java.time.LocalDate
 import java.util.UUID
 
 import io.github.nicolasfara.rstmanager.api.HrDtos
+import io.github.nicolasfara.rstmanager.api.list.{ EmployeeList, Page }
 import io.github.nicolasfara.rstmanager.hr.domain.*
 import io.github.nicolasfara.rstmanager.service.auth.Role
-import io.github.nicolasfara.rstmanager.service.http.{ ApiError, ApiSecurity, Secured }
+import io.github.nicolasfara.rstmanager.service.http.{ ApiError, ApiSecurity, ListParams, Secured }
+import io.github.nicolasfara.rstmanager.service.http.ListParams.given
 import io.github.nicolasfara.rstmanager.service.http.RequestParsing.{
   formatCalendarDay as formatDate,
   normalizeKind,
@@ -141,8 +143,13 @@ object EmployeeHttpApi:
       .in(jsonBody[EmployeeRequest].example(EmployeeRequest.example))
       .out(jsonBody[EmployeeResponse])
 
-  val list: Secured.SecuredEndpoint[Unit, List[EmployeeResponse]] =
-    Secured.base.get.in(collection).tag("Employees").summary("List employees").out(jsonBody[List[EmployeeResponse]])
+  val list: Secured.SecuredEndpoint[ListParams, Page[EmployeeResponse]] =
+    Secured.base.get
+      .in(collection)
+      .in(ListParams.input(EmployeeList.Columns.all))
+      .tag("Employees")
+      .summary("List the employees: search, sort and page them, by name unless sorted")
+      .out(jsonBody[Page[EmployeeResponse]])
 
   val read: Secured.SecuredEndpoint[UUID, EmployeeResponse] =
     Secured.base.get.in(collection / path[UUID]("id")).tag("Employees").summary("Read an employee").out(jsonBody[EmployeeResponse])
@@ -162,7 +169,7 @@ object EmployeeHttpApi:
 
   def routes(store: EmployeeApp.Store, security: ApiSecurity): List[ServerEndpoint[Any, IO]] = List(
     security.secure(create, Role.Admin)(createLogic(store)),
-    security.secure(list, Role.Viewer)(_ => listLogic(store)),
+    security.secure(list, Role.Viewer)(listLogic(store)),
     security.secure(read, Role.Viewer)(readLogic(store)),
     security.secure(update, Role.Admin)(updateLogic(store)),
     security.secure(delete, Role.Admin)(deleteLogic(store)),
@@ -177,8 +184,10 @@ object EmployeeHttpApi:
         case Right(employee) => EmployeeApp.create(store, employee).map(_.bimap(failure(_, id), _ => EmployeeResponse.fromDomain(employee)))
     }
 
-  private def listLogic(store: EmployeeApp.Store): IO[Either[ApiFailure, List[EmployeeResponse]]] =
-    EmployeeApp.list(store).map(_.map(EmployeeResponse.fromDomain).asRight)
+  private[rstmanager] def listLogic(store: EmployeeApp.Store)(params: ListParams): IO[Either[ApiFailure, Page[EmployeeResponse]]] =
+    params.toQuery(EmployeeList.Columns.all).toEither match
+      case Left(errors) => IO.pure(ApiError.validation(errors).asLeft)
+      case Right(query) => EmployeeApp.list(store).map(found => EmployeeList.page(found.map(EmployeeResponse.fromDomain), query).asRight)
 
   private def readLogic(store: EmployeeApp.Store)(id: UUID): IO[Either[ApiFailure, EmployeeResponse]] =
     EmployeeApp

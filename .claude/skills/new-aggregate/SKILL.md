@@ -58,6 +58,8 @@ prodotto è ambigua, chiedi prima di procedere.
 2. `XHttpApi`: DTO `XRequest` (`toDomain`, `example`) e `XResponse` (`fromDomain`),
    `failure` esaustivo con codici kebab-case e messaggi italiani, endpoint da
    `Secured.base`, `routes` con `security.secure(ep, Role.X, internal)`.
+   Il `GET /<plural>` risponde con una pagina: `ListParams.input` + `XList.page`
+   (ricerca, colonne e ordine di default in `shared`, `api.list`, con la sua spec).
 3. Wiring:
    - `planning/service/PlanningHttpServer.scala`: `x <- XApp.build(pool)` e passaggio all'`ApiServer`;
    - `service/ApiServer.scala`: parametro `Store` + `XHttpApi.routes(...)`;

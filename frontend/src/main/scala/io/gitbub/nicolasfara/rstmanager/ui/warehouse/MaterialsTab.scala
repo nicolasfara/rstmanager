@@ -4,12 +4,11 @@ import scala.concurrent.ExecutionContext.Implicits.global
 
 import io.github.nicolasfara.rstmanager.api.Dtos.*
 import io.github.nicolasfara.rstmanager.api.list.MaterialList.Columns
-import io.github.nicolasfara.rstmanager.api.list.Page
 
 import com.raquo.laminar.api.L.*
 import io.gitbub.nicolasfara.rstmanager.api.ApiClient
 import io.gitbub.nicolasfara.rstmanager.auth.Role
-import io.gitbub.nicolasfara.rstmanager.ui.{ AppBus, BusinessDay, MaterialsEditor, Notifications, Pagination, Paging, SubView, TableSort }
+import io.gitbub.nicolasfara.rstmanager.ui.{ AppBus, BusinessDay, MaterialsEditor, Notifications, Pagination, Paging, ShownPage, SubView, TableSort }
 import io.gitbub.nicolasfara.rstmanager.ui.Components.*
 
 /** What the materials tab shows in place of its list. */
@@ -44,11 +43,6 @@ end MaterialTarget
  */
 object MaterialsTab:
 
-  /** A loaded page of the materials, and whether a search was asked for (an empty page then does not mean "no materials yet"). */
-  private final case class ShownMaterials(page: Page[MaterialResponse], filtered: Boolean) derives CanEqual
-
-  private val noMaterials: Paging.PageSlice[MaterialResponse] = Paging.slice(Nil, 0, Paging.defaultPageSize)
-
   def apply(): HtmlElement =
     val showArchived = Var(false)
     val lastImport = Var(Option.empty[MaterialImportResponse])
@@ -65,9 +59,9 @@ object MaterialsTab:
     val query = Var("")
     val pager = Pagination(Paging.defaultPageSize)
     val sort = TableSort.remote(pager)
-    val materials: Signal[Option[ApiClient.Result[ShownMaterials]]] =
+    val materials: Signal[Option[ApiClient.Result[ShownPage[MaterialResponse]]]] =
       pagedLoadable(AppBus.warehouseTicks, pager.query(query.signal, sort.current.signal).combineWith(showArchived.signal)) { (asked, archived) =>
-        ApiClient.pageOfMaterials(asked, archived).map(_.map(ShownMaterials(_, asked.search.trim.nn.nonEmpty)))
+        ApiClient.pageOfMaterials(asked, archived).map(_.map(ShownPage.answering(asked)))
       }
 
     def imported(summary: MaterialImportResponse): Unit =
@@ -303,13 +297,7 @@ object MaterialsTab:
         ),
         importBanner,
         bulkUpdateBanner,
-        renderResult(materials) { shown =>
-          if shown.page.items.nonEmpty then materialsTable(shown.page.items)
-          else if shown.filtered then div(cls := "p-4", emptyState("Nessun materiale corrisponde alla ricerca."))
-          else div(cls := "p-4", emptyState("Nessun materiale in magazzino."))
-        },
-        // Outside the rows, which are rebuilt on every load: the arrow just used keeps the keyboard focus.
-        pager.controls(materials.loadedOr(noMaterials)(shown => Paging.of(shown.page))),
+        pagedRows(materials, pager, "Nessun materiale in magazzino.", "Nessun materiale corrisponde alla ricerca.")(materialsTable),
       )
 
     div(

@@ -3,9 +3,13 @@ package io.github.nicolasfara.rstmanager.work.service
 import java.util.UUID
 
 import io.github.nicolasfara.rstmanager.api.WorkDtos
+import io.github.nicolasfara.rstmanager.api.list.{ EmployeeList, Page, TaskList }
 import io.github.nicolasfara.rstmanager.hr.domain.EmployeeId
+import io.github.nicolasfara.rstmanager.hr.service.{ EmployeeApp, EmployeeHttpApi }
+import io.github.nicolasfara.rstmanager.hr.service.EmployeeHttpApi.given
 import io.github.nicolasfara.rstmanager.service.auth.Role
-import io.github.nicolasfara.rstmanager.service.http.{ ApiError, ApiSecurity, Secured }
+import io.github.nicolasfara.rstmanager.service.http.{ ApiError, ApiSecurity, ListParams, Secured }
+import io.github.nicolasfara.rstmanager.service.http.ListParams.given
 import io.github.nicolasfara.rstmanager.work.domain.task.{ Task, TaskError, TaskId }
 
 import cats.data.ValidatedNec
@@ -55,8 +59,13 @@ object TaskHttpApi:
       .in(jsonBody[TaskRequest].example(TaskRequest.example))
       .out(jsonBody[TaskResponse])
 
-  val list: Secured.SecuredEndpoint[Unit, List[TaskResponse]] =
-    Secured.base.get.in(collection).tag("Tasks").summary("List tasks").out(jsonBody[List[TaskResponse]])
+  val list: Secured.SecuredEndpoint[ListParams, Page[TaskResponse]] =
+    Secured.base.get
+      .in(collection)
+      .in(ListParams.input(TaskList.Columns.all))
+      .tag("Tasks")
+      .summary("List the tasks: search, sort and page them, by name unless sorted")
+      .out(jsonBody[Page[TaskResponse]])
 
   val read: Secured.SecuredEndpoint[UUID, TaskResponse] =
     Secured.base.get.in(collection / path[UUID]("id")).tag("Tasks").summary("Read a task").out(jsonBody[TaskResponse])
@@ -74,9 +83,14 @@ object TaskHttpApi:
 
   def endpoints: List[AnyEndpoint] = List(create, list, read, update, delete)
 
-  def routes(store: TaskApp.Store, manufacturings: ManufacturingApp.Store, security: ApiSecurity): List[ServerEndpoint[Any, IO]] = List(
+  def routes(
+      store: TaskApp.Store,
+      manufacturings: ManufacturingApp.Store,
+      employees: EmployeeApp.Store,
+      security: ApiSecurity,
+  ): List[ServerEndpoint[Any, IO]] = List(
     security.secure(create, Role.Admin)(createLogic(store)),
-    security.secure(list, Role.Viewer)(_ => listLogic(store)),
+    security.secure(list, Role.Viewer)(listLogic(store, employees)),
     security.secure(read, Role.Viewer)(readLogic(store)),
     security.secure(update, Role.Admin)(updateLogic(store)),
     security.secure(delete, Role.Admin)(deleteLogic(store, manufacturings)),
@@ -91,8 +105,19 @@ object TaskHttpApi:
         case Right(task) => TaskApp.create(store, task).map(_.bimap(failure(_, id), _ => TaskResponse.fromDomain(task)))
     }
 
-  private def listLogic(store: TaskApp.Store): IO[Either[ApiFailure, List[TaskResponse]]] =
-    TaskApp.list(store).map(_.map(TaskResponse.fromDomain).asRight)
+  /** One page of the tasks, searched and sorted by the names of their default employees too. */
+  private[rstmanager] def listLogic(store: TaskApp.Store, employees: EmployeeApp.Store)(
+      params: ListParams,
+  ): IO[Either[ApiFailure, Page[TaskResponse]]] =
+    params.toQuery(TaskList.Columns.all).toEither match
+      case Left(errors) => IO.pure(ApiError.validation(errors).asLeft)
+      case Right(query) =>
+        for
+          tasks <- TaskApp.list(store)
+          names <- EmployeeApp
+            .list(employees)
+            .map(_.map(employee => employee.id.value -> EmployeeList.employeeName(EmployeeHttpApi.EmployeeResponse.fromDomain(employee))).toMap)
+        yield TaskList.page(tasks.map(TaskResponse.fromDomain), query, names).asRight
 
   private def readLogic(store: TaskApp.Store)(id: UUID): IO[Either[ApiFailure, TaskResponse]] =
     TaskApp.get(store, TaskId(id)).map(_.map(TaskResponse.fromDomain).toRight(ApiError.notFound("La task richiesta non esiste.", List(id.toString))))

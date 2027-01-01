@@ -15,7 +15,8 @@ Regole in `.claude/rules/frontend.md`.
    da `Dtos`): `XRequest`/`XResponse` più i codec circe, usati sia dal backend
    sia dal frontend. I campi aggiunti in seguito vanno resi tolleranti
    (Option/default). Test di decodifica in `api/XDtosSpec` se la forma non è banale.
-2. **ApiClient**: metodi raggruppati (`listX`, `createX`, `updateX`, `deleteX`)
+2. **ApiClient**: metodi raggruppati (`pageOfX`, `getX`, `createX`, `updateX`,
+   `deleteX`, e `allX` solo se un selettore ha bisogno di tutte le righe)
    con `get`/`post`/`put`/`deleteUnit` e `jsonBody`. Mai `dom.fetch` altrove.
 3. **AppBus**: un `xVersion`/`xTicks`/`mutatedX()` se il dominio è nuovo. Se la
    mutazione fa ricalcolare il planning o il magazzino, aggiungi i settle tick
@@ -29,11 +30,11 @@ Regole in `.claude/rules/frontend.md`.
 6. **`XFormView`**: `enum Target { New; Edit(x) }`, `Var(initial)`, `DraftGuard`,
    `FormTouch`, `submitting`/`error`, sezioni con `Components.field`, barra azioni
    sticky, al successo toast `Notifications` + `AppBus.mutatedX()` + `onExit()`,
-   gestione di `gone` (entità eliminata da altri).
-7. **`XTab`/`XPage`**: `loadable(AppBus.xTicks)(() => ApiClient.listX())` +
-   `renderResult`, `searchBox` + `searchedPages` con i campi in `ListSearch`,
-   ordinamento per colonna con `TableSort`,
-   `emptyState`, azioni con `roleGated(Role.Admin)`, il form aperto al posto
+   gestione di `gone` (entità eliminata da altri, da `Components.deletedMeanwhile`).
+7. **`XTab`/`XPage`**: `pagedLoadable(AppBus.xTicks, pager.query(...))` su
+   `ApiClient.pageOfX`, `searchBox`, ordinamento per colonna con `TableSort.remote`,
+   `pagedRows` per righe, stato vuoto e pager (ricerca e colonne stanno in `XList`,
+   modulo `shared`), azioni con `roleGated(Role.Admin)`, il form aperto al posto
    della lista (`SubView`), eliminazione confermata con `Dialogs`.
 8. Navigazione: registra la pagina o il tab dove vivono i fratelli (`App.scala`,
    `WarehousePage`, …).

@@ -25,7 +25,11 @@ object XApp:
 
 - I comandi passano **sempre** da `EntityCommands.dispatch` (id fresco) o
   `dispatchAs` (id deterministico, per reazioni idempotenti), che timbrano
-  l'ora con `IO.realTimeInstant`. Mai costruire `CommandMessage` a mano.
+  l'ora con `IO.realTimeInstant`. Non costruire `CommandMessage` a mano.
+  Eccezione documentata: `PlanningApp` lo costruisce per il ricalcolo del piano,
+  con command id deterministico (uno al giorno per il consolidamento) e l'ora
+  da `PlanningClock` troncata al millisecondo. Un nuovo caso simile va motivato
+  allo stesso modo.
 - Le create elencabili usano `RegistryBackend.createListed` (prima si registra
   l'id, poi si crea): così la lista non perde entità.
 - Le letture in blocco usano `StreamReader.valid(ids)` (una query), non N letture.

@@ -31,7 +31,13 @@ ui/Components.scala   primitive condivise (card, field, input, modal, loadable, 
   + `renderResult`. Ricarica sul posto, senza spinner che lampeggia.
 - **Dopo una mutazione riuscita**: `AppBus.mutatedX()` del dominio toccato.
   Order, employee e calendar fanno già partire da soli i settle tick di planning e
-  warehouse, perché il backend ricalcola in modo asincrono. Niente polling per pagina.
+  warehouse, perché il backend ricalcola in modo asincrono. Niente polling nuovo
+  per pagina: usa i tick.
+- Unica eccezione voluta: `PlanningPage` ha un poll silenzioso in sola lettura
+  (15 s, isolato su `pollTick`, attivo solo mentre la pagina è montata) per
+  mostrare i ricalcoli fatti da altri utenti o dal consolidamento delle 05:00.
+  Non legge altro che il piano e non avvia mai un ricalcolo (quello resta solo
+  event-driven e giornaliero nel backend). Non copiarlo altrove senza motivo.
 - Una pagina si abbona **solo** ai tick dei domini che mostra.
 - Input **controllati**: `controlled(value <-- sig, onInput.mapToValue --> var)`
   tramite `Components.textInput`/`selectInput`/…

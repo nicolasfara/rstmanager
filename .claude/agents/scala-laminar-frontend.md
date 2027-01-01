@@ -51,7 +51,9 @@ tick `Signal[Int]` per data domain (`ordersTicks`, `employeesTicks`,
 - After a successful mutation, call the matching `AppBus.mutatedX()`. Order,
   employee and calendar mutations additionally fire **delayed settle ticks** on
   `planningTicks` (orders on `warehouseTicks` too) (the backend recalculates the plan asynchronously via an
-  outbox consumer) — reuse that mechanism; don't invent per-page polling.
+  outbox consumer) — reuse that mechanism; don't invent per-page polling. The one deliberate
+  exception is `PlanningPage`'s silent read-only 15 s poll on `pollTick`
+  (it only re-reads the plan, never triggers a recalculation).
 - Reloads are **in place**: use `Components.loadable(tick)(load)` which keeps the
   previous value visible during refetch (no spinner flash) and `distinct`s
   identical results. Render remote data through `Components.renderResult`.

@@ -12,30 +12,59 @@ import org.scalatest.matchers.should.Matchers
 final class PagedReadsSpec extends AsyncFunSuite with Matchers:
   private val pageSize = ListQuery.maxLimit
 
+  /** Reads `lists`, one per request (the last one answers every further request); gives the result, the offsets asked and the retries. */
+  private def reading(lists: List[Int]*): Future[(ApiClient.Result[List[Int]], List[Int], Int)] =
+    var asked = List.empty[Int]
+    var retries = 0
+    PagedReads
+      .all(
+        { query =>
+          val rows = lists(asked.size.min(lists.size - 1))
+          asked = asked :+ query.offset
+          Future.successful(Right(Page.of(rows, query.offset, query.limit)))
+        },
+        () => retries += 1,
+      )(identity)
+      .map((_, asked, retries))
+
   test("every page is read, in order, and a list that fits in one page takes one request"):
     val rows = (1 to pageSize * 2 + 1).toList
-    var asked = List.empty[Int]
-    val read = PagedReads.all { query =>
-      asked = asked :+ query.offset
-      Future.successful(Right(Page.of(rows, query.offset, query.limit)))
-    }
-    read.map { result =>
-      result shouldBe Right(rows)
-      asked shouldBe List(0, pageSize, pageSize * 2)
-    }
+    for
+      long <- reading(rows)
+      short <- reading(rows.take(pageSize))
+    yield
+      long shouldBe (Right(rows), List(0, pageSize, pageSize * 2), 0)
+      short shouldBe (Right(rows.take(pageSize)), List(0), 0)
 
   test("an empty list takes one request"):
-    PagedReads.all(query => Future.successful(Right(Page.of(List.empty[Int], query.offset, query.limit)))).map(_ shouldBe Right(Nil))
+    reading(Nil).map(_ shouldBe (Right(Nil), List(0), 0))
 
-  test("a list that shrinks while it is read repeats no row"):
+  test("a row removed between two pages restarts the read: the removed row goes, the last one is not missed"):
     val rows = (1 to pageSize + 1).toList
-    PagedReads
-      .all(query => Future.successful(Right(Page.of(if query.offset == 0 then rows else rows.take(pageSize), query.offset, query.limit))))
-      .map(_ shouldBe Right(rows.take(pageSize)))
+    reading(rows, rows.drop(1)).map(_ shouldBe (Right(rows.drop(1)), List(0, pageSize, 0), 1))
+
+  test("a row added between two pages restarts the read: no row is repeated"):
+    val rows = (1 to pageSize + 1).toList
+    reading(rows, 0 :: rows).map(_ shouldBe (Right(0 :: rows), List(0, pageSize, 0, pageSize), 1))
+
+  test("a repeated row restarts the read even if the total did not change"):
+    val rows = (1 to pageSize + 1).toList
+    val shifted = 0 :: rows.take(pageSize)
+    reading(rows, shifted).map(_ shouldBe (Right(shifted), List(0, pageSize, 0, pageSize), 1))
+
+  test("a list that never stops changing ends in an error, not in a partial list"):
+    val growing = (1 to PagedReads.maxAttempts * 2).toList.map(extra => (1 to pageSize + extra).toList)
+    reading(growing*).map { (result, _, retries) =>
+      result.left.map(_.code) shouldBe Left("list-changing")
+      retries shouldBe PagedReads.maxAttempts - 1
+    }
 
   test("the failure of any page fails the read"):
     val error = ApiError("network-error", "Errore di rete", Nil)
     PagedReads
-      .all(query => Future.successful(if query.offset == 0 then Right(Page.of((1 to pageSize + 1).toList, 0, query.limit)) else Left(error)))
+      .all(
+        query => Future.successful(if query.offset == 0 then Right(Page.of((1 to pageSize + 1).toList, 0, query.limit)) else Left(error)),
+        () => (),
+      )(identity)
       .map(_.left.map(_.code) shouldBe Left("network-error"))
 end PagedReadsSpec

@@ -26,8 +26,10 @@ import io.github.nicolasfara.rstmanager.warehouse.service.DeliveryNoteHttpApi.{ 
 import io.github.nicolasfara.rstmanager.warehouse.service.MaterialApp.StoredMaterial
 import io.github.nicolasfara.rstmanager.warehouse.service.MaterialHttpApi.{ MaterialRequest, MpnDto, given }
 import io.github.nicolasfara.rstmanager.warehouse.service.SupplierApp.StoredSupplier
-import io.github.nicolasfara.rstmanager.work.service.{ OrderApp, OrderHttpApi }
+import io.github.nicolasfara.rstmanager.work.service.{ ManufacturingApp, ManufacturingHttpApi, OrderApp, OrderHttpApi, TaskApp }
+import io.github.nicolasfara.rstmanager.work.service.ManufacturingHttpApi.{ ManufacturingRequest, given }
 import io.github.nicolasfara.rstmanager.work.service.OrderDtos.{ *, given }
+import io.github.nicolasfara.rstmanager.work.service.TaskHttpApi.{ TaskRequest, given }
 
 import cats.data.ValidatedNec
 import cats.effect.{ IO, Ref, Resource }
@@ -310,6 +312,29 @@ class PostgresIntegrationTest extends AnyFlatSpecLike with BeforeAndAfterAll:
         second.map(_.items.flatMap(found => found.number :: found.lines.map(_.internalCode))) shouldEqual Right(List("9", "TES-10"))
         other.map(found => (found.total, found.inPeriod)) shouldEqual Right((0, 0))
         invalid.leftMap((status, error) => (status.code, error.details.size)) shouldEqual Left((422, 2))
+      end for
+    }
+  }
+
+  "GET /manufacturings/{id} on Postgres" should "answer a template that names a deleted task without it, as the list does" in withDatabase { pool =>
+    val ids = TestIds()
+    val cutting = valid(TaskRequest.example.toDomain(ids.next()))
+    val sewing = valid(TaskRequest.example.copy(name = "Cucitura").toDomain(ids.next()))
+    val request = ManufacturingRequest("MFG-1", "Capottina", None, List(cutting.id.value, sewing.id.value), Nil)
+    val template = valid(request.toDomain(ids.next(), MaterialCatalog(Map.empty), Nil))
+    (ManufacturingApp.build(pool), TaskApp.build(pool), MaterialApp.build(pool)).tupled.use { (store, tasks, materials) =>
+      val catalog = ManufacturingHttpApi.Catalog(store, tasks, materials)
+      for
+        _ <- List(cutting, sewing).traverse(TaskApp.create(tasks, _).map(_ shouldEqual Right(())))
+        _ <- ManufacturingApp.create(store, template).map(_ shouldEqual Right(()))
+        _ <- TaskApp.delete(tasks, sewing.id).map(_ shouldEqual Right(()))
+        read <- ManufacturingHttpApi.readLogic(catalog)(template.id.value)
+        listed <- ManufacturingHttpApi.listLogic(catalog)(ListParams(None, None, None, None, None))
+        unknown <- ManufacturingHttpApi.readLogic(catalog)(ids.next())
+      yield
+        read.map(found => (found.taskIds, found.tasks.map(_.name))) shouldEqual Right((request.taskIds, List(cutting.name)))
+        listed.map(_.items) shouldEqual read.map(List(_))
+        unknown.leftMap((status, _) => status.code) shouldEqual Left(404)
       end for
     }
   }

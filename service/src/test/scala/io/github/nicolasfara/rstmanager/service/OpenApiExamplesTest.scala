@@ -122,6 +122,10 @@ class OpenApiExamplesTest extends AnyFlatSpecLike:
     yaml should include("MFG-2026-001")
     yaml should include("/api/v1/orders/next-number")
     (yaml should not).include("/page")
+    // Each paged collection documents its own rows.
+    List("Employee", "Customer", "Task", "ManufacturingCatalog", "Order", "Supplier", "Material").foreach { row =>
+      yaml should include(s"$$ref: '#/components/schemas/Page_${row}Response'")
+    }
     yaml should include("/api/v1/warehouse/suppliers/{id}")
     yaml should include("/api/v1/warehouse/materials/{id}")
     yaml should include("includeArchived")

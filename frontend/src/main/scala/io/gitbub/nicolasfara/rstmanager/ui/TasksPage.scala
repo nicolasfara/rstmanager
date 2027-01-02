@@ -5,8 +5,7 @@ import java.util.UUID
 import scala.concurrent.ExecutionContext.Implicits.global
 
 import io.github.nicolasfara.rstmanager.api.Dtos.*
-import io.github.nicolasfara.rstmanager.api.list.ListSearch
-import io.github.nicolasfara.rstmanager.api.list.Sorting.Column
+import io.github.nicolasfara.rstmanager.api.list.TaskList.Columns
 
 import com.raquo.laminar.api.L.*
 import io.gitbub.nicolasfara.rstmanager.api.ApiClient
@@ -33,7 +32,7 @@ object TasksPage:
     // Task awaiting delete confirmation (double-check before the destructive action).
     val confirmDelete = Var(Option.empty[TaskResponse])
 
-    val employeesData = loadable(AppBus.employeesTicks)(() => ApiClient.listEmployees())
+    val employeesData = loadable(AppBus.employeesTicks)(() => ApiClient.allEmployees())
     val employeeOptions: Signal[List[(String, String)]] = employeesData.loadedOr(List("" -> "—"))(Names.employeeOptions(_, "— nessuno —"))
     val employeeNames: Signal[Map[UUID, String]] = employeesData.loadedOr(Map.empty[UUID, String])(_.map(e => e.id -> Names.employee(e)).toMap)
 
@@ -54,22 +53,13 @@ object TasksPage:
           FormFocus.focus(listErrorId)
       }
 
-    val data = loadable(AppBus.tasksTicks)(() => ApiClient.listTasks())
     val query = Var("")
     val pager = Pagination(Paging.defaultPageSize)
-    val searchFields: Signal[TaskResponse => List[String]] = employeeNames.map(names => task => ListSearch.task(task, employeeName(names, task)))
-
-    val sort = TableSort[TaskResponse](
-      employeeNames.map { employees =>
-        Map(
-          "name" -> Column.text(_.name),
-          "description" -> Column.optionalText(_.description),
-          "duration" -> Column.by(_.requiredMinutes),
-          "employee" -> Column.optionalText(employeeName(employees, _)),
-        )
-      },
-      pager,
-    )
+    val sort = TableSort.remote(pager)
+    val data: Signal[Option[ApiClient.Result[ShownPage[TaskResponse]]]] =
+      pagedLoadable(AppBus.tasksTicks.combineWith(AppBus.employeesTicks), pager.query(query.signal, sort.current.signal)) { asked =>
+        ApiClient.pageOfTasks(asked).map(_.map(ShownPage.answering(asked)))
+      }
 
     def defaultEmployeeLabel(task: TaskResponse): Signal[String] = employeeNames.map(names => employeeName(names, task).getOrElse("—"))
 
@@ -143,42 +133,40 @@ object TasksPage:
             searchBox(query, "Cerca per nome, descrizione, dipendente…", pager),
             div(
               cls := "md:hidden",
-              sort.picker(List("name" -> "Nome", "description" -> "Descrizione", "duration" -> "Durata", "employee" -> "Dipendente")),
+              sort.picker(
+                List(Columns.name -> "Nome", Columns.description -> "Descrizione", Columns.duration -> "Durata", Columns.employee -> "Dipendente"),
+              ),
             ),
           ),
-          renderResult(data) { all =>
-            if all.isEmpty then div(cls := "p-4", emptyState("Nessun task nel catalogo."))
-            else
-              searchedPages(sort.sorted(all), query.signal, searchFields, pager, "Nessun task corrisponde alla ricerca.") { tasks =>
-                div(
-                  // Mobile: stacked cards. Desktop (md+): the table.
-                  child <-- desktop.map { onDesktop =>
-                    if !onDesktop then div(cls := "divide-y divide-slate-100 md:hidden", tasks.map(renderCard))
-                    else
-                      div(
-                        cls := "hidden overflow-x-auto md:block",
-                        table(
-                          cls := "w-full text-sm",
-                          thead(
-                            cls := "border-b border-slate-200 bg-slate-50 text-left text-xs uppercase tracking-wide text-slate-500",
-                            tr(
-                              sort.header("name", "Nome", "px-4 py-2"),
-                              sort.header("description", "Descrizione", "px-4 py-2"),
-                              sort.header("duration", "Durata", "px-4 py-2"),
-                              sort.header("employee", "Dipendente", "px-4 py-2"),
-                              th(cls := "px-4 py-2"),
-                            ),
-                          ),
-                          tbody(tasks.map(renderRow)),
+          pagedRows(data, pager, "Nessun task nel catalogo.", "Nessun task corrisponde alla ricerca.") { tasks =>
+            div(
+              // Mobile: stacked cards. Desktop (md+): the table.
+              child <-- desktop.map { onDesktop =>
+                if !onDesktop then div(cls := "divide-y divide-slate-100 md:hidden", tasks.map(renderCard))
+                else
+                  div(
+                    cls := "hidden overflow-x-auto md:block",
+                    table(
+                      cls := "w-full text-sm",
+                      thead(
+                        cls := "border-b border-slate-200 bg-slate-50 text-left text-xs uppercase tracking-wide text-slate-500",
+                        tr(
+                          sort.header(Columns.name, "Nome", "px-4 py-2"),
+                          sort.header(Columns.description, "Descrizione", "px-4 py-2"),
+                          sort.header(Columns.duration, "Durata", "px-4 py-2"),
+                          sort.header(Columns.employee, "Dipendente", "px-4 py-2"),
+                          th(cls := "px-4 py-2"),
                         ),
-                      )
-                  },
-                )
-              }
+                      ),
+                      tbody(tasks.map(renderRow)),
+                    ),
+                  )
+              },
+            )
           },
         ),
       ),
-      view.page(target => TaskFormView(target, data, employeeOptions, () => view.close())),
+      view.page(target => TaskFormView(target, employeeOptions, () => view.close())),
       confirmDeleteDialog,
     )
   end apply

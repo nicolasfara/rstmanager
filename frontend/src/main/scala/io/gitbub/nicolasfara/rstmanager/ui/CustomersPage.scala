@@ -3,8 +3,7 @@ package io.gitbub.nicolasfara.rstmanager.ui
 import scala.concurrent.ExecutionContext.Implicits.global
 
 import io.github.nicolasfara.rstmanager.api.Dtos.*
-import io.github.nicolasfara.rstmanager.api.list.ListSearch
-import io.github.nicolasfara.rstmanager.api.list.Sorting.Column
+import io.github.nicolasfara.rstmanager.api.list.CustomerList.Columns
 
 import com.raquo.laminar.api.L.*
 import io.gitbub.nicolasfara.rstmanager.api.ApiClient
@@ -65,15 +64,13 @@ object CustomersPage:
         onConfirm = () => pendingDelete.now().foreach { c => delete(c); pendingDelete.set(None) },
       )
 
-    val data = loadable(AppBus.customersTicks)(() => ApiClient.listCustomers())
     val query = Var("")
     val pager = Pagination(Paging.defaultPageSize)
-    val sort = TableSort[CustomerResponse](pager)(
-      "customer" -> Column.text(Names.customer),
-      "contacts" -> Column.optionalText(c => c.email.orElse(c.phone)),
-      "boat" -> Column.optionalText(c => c.boatName.orElse(c.boatModel)),
-      "type" -> Column.text(c => CustomerForm.typeLabel(c.customerType)),
-    )
+    val sort = TableSort.remote(pager)
+    val data: Signal[Option[ApiClient.Result[ShownPage[CustomerResponse]]]] =
+      pagedLoadable(AppBus.customersTicks, pager.query(query.signal, sort.current.signal)) { asked =>
+        ApiClient.pageOfCustomers(asked).map(_.map(ShownPage.answering(asked)))
+      }
 
     // The layout on screen: the table from `md` up, the cards below; only that one is built.
     val desktop = isDesktopSignal
@@ -135,41 +132,42 @@ object CustomersPage:
           div(
             cls := "space-y-2 border-b border-slate-100 p-3",
             searchBox(query, "Cerca per nome, ragione sociale, contatti, barca…", pager),
-            div(cls := "md:hidden", sort.picker(List("customer" -> "Cliente", "contacts" -> "Contatti", "boat" -> "Barca", "type" -> "Tipo"))),
+            div(
+              cls := "md:hidden",
+              sort.picker(
+                List(Columns.customer -> "Cliente", Columns.contacts -> "Contatti", Columns.boat -> "Barca", Columns.customerType -> "Tipo"),
+              ),
+            ),
           ),
-          renderResult(data) { customers =>
-            if customers.isEmpty then div(cls := "p-4", emptyState("Nessun cliente registrato."))
-            else
-              searchedPages(sort.sorted(customers), query.signal, ListSearch.customer, pager, "Nessun cliente corrisponde alla ricerca.") { shown =>
-                div(
-                  // Mobile: stacked cards. Desktop (md+): the table.
-                  child <-- desktop.map { onDesktop =>
-                    if !onDesktop then div(cls := "divide-y divide-slate-100 md:hidden", shown.map(renderCard))
-                    else
-                      div(
-                        cls := "hidden overflow-x-auto md:block",
-                        table(
-                          cls := "w-full text-sm",
-                          thead(
-                            cls := "border-b border-slate-200 bg-slate-50 text-left text-xs uppercase tracking-wide text-slate-500",
-                            tr(
-                              sort.header("customer", "Cliente", "px-4 py-2"),
-                              sort.header("contacts", "Contatti", "px-4 py-2"),
-                              sort.header("boat", "Barca", "px-4 py-2"),
-                              sort.header("type", "Tipo", "px-4 py-2"),
-                              th(cls := "px-4 py-2"),
-                            ),
-                          ),
-                          tbody(shown.map(renderRow)),
+          pagedRows(data, pager, "Nessun cliente registrato.", "Nessun cliente corrisponde alla ricerca.") { shown =>
+            div(
+              // Mobile: stacked cards. Desktop (md+): the table.
+              child <-- desktop.map { onDesktop =>
+                if !onDesktop then div(cls := "divide-y divide-slate-100 md:hidden", shown.map(renderCard))
+                else
+                  div(
+                    cls := "hidden overflow-x-auto md:block",
+                    table(
+                      cls := "w-full text-sm",
+                      thead(
+                        cls := "border-b border-slate-200 bg-slate-50 text-left text-xs uppercase tracking-wide text-slate-500",
+                        tr(
+                          sort.header(Columns.customer, "Cliente", "px-4 py-2"),
+                          sort.header(Columns.contacts, "Contatti", "px-4 py-2"),
+                          sort.header(Columns.boat, "Barca", "px-4 py-2"),
+                          sort.header(Columns.customerType, "Tipo", "px-4 py-2"),
+                          th(cls := "px-4 py-2"),
                         ),
-                      )
-                  },
-                )
-              }
+                      ),
+                      tbody(shown.map(renderRow)),
+                    ),
+                  )
+              },
+            )
           },
         ),
       ),
-      view.page(target => CustomerFormView(target, data, () => view.close())),
+      view.page(target => CustomerFormView(target, () => view.close())),
       confirmDeleteDialog,
     )
   end apply

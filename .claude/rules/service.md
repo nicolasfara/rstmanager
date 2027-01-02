@@ -64,7 +64,8 @@ Un `object` per risorsa, in quest'ordine:
   `ListParams.input(colonne)` per i parametri, `toQuery` per validarli (422 con
   tutti gli errori), `XList.page` di `shared` per cercare, ordinare e tagliare. I
   filtri sono query parameter della collezione (`?status=…`, ripetibile): niente
-  path come `/page` o `/active`.
+  path come `/page` o `/active`. Unica eccezione: `/company-calendar/closures`, un
+  insieme piccolo che la UI mostra sempre per intero, risponde con un array.
 - Le regole cross-aggregato (es. "fornitore usato da materiali") si verificano
   nella logica dell'endpoint, prima del comando, con un `conflict` esplicito.
 - I DTO dell'API stanno nel modulo `shared` (`shared/src/.../api/XDtos.scala`),

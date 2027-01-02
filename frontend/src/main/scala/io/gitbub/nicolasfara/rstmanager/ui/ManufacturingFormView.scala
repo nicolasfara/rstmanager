@@ -22,13 +22,8 @@ enum ManufacturingTarget derives CanEqual:
  */
 object ManufacturingFormView:
 
-  /**
-   * What the page reads from the catalog page: the manufacturing catalog load (an edited template deleted meanwhile blocks the save; a new one's
-   * proposed code follows it), the codes already used when the page opens, and the task and employee lookups.
-   */
+  /** What the page reads from the catalog page: the task and employee lookups. */
   final case class Deps(
-      manufacturings: Signal[Option[ApiClient.Result[List[ManufacturingCatalogResponse]]]],
-      existingCodes: () => List[String],
       tasks: Signal[Option[ApiClient.Result[List[TaskResponse]]]],
       employeeOptions: Signal[List[(String, String)]],
   )
@@ -49,7 +44,7 @@ object ManufacturingFormView:
     def newTaskRow(): TaskRowState = ManufacturingCatalogForm.emptyRow(nextKey())
 
     val initial = target match
-      case ManufacturingTarget.New => ManufacturingCatalogForm.fresh(GeneratedCodes.next("MFG", deps.existingCodes()), nextKey())
+      case ManufacturingTarget.New => ManufacturingCatalogForm.fresh("", nextKey())
       case ManufacturingTarget.Edit(manufacturing) => ManufacturingCatalogForm.fromResponse(manufacturing, () => nextKey())
     val editingName = target match
       case ManufacturingTarget.New => None
@@ -341,18 +336,21 @@ object ManufacturingFormView:
     )(
       draft.bind,
       draft.dialog,
-      DraftGuard.trackGone(deps.manufacturings, initial.editingId, _.id, gone)(() => draft.markClean()),
-      deps.manufacturings --> {
-        case Some(Right(list)) =>
-          val current = form.now()
-          // The regenerated code is not a user edit: the clean content follows it.
-          if current.editingId.isEmpty && !current.codeManuallyEdited then
+      DraftGuard.trackGone(deletedMeanwhile(AppBus.manufacturingsTicks, initial.editingId)(ApiClient.readManufacturingCatalog), gone)(() =>
+        draft.markClean(),
+      ),
+      // The proposed code of a new template follows the codes in use, and stays empty until they are loaded.
+      Option.when(initial.editingId.isEmpty)(
+        loadable(AppBus.manufacturingsTicks)(() => ApiClient.allManufacturingCatalog()) --> {
+          case Some(Right(list)) if !form.now().codeManuallyEdited =>
             val regenerate: ManufacturingCatalogForm.State => ManufacturingCatalogForm.State =
               _.copy(code = GeneratedCodes.next("MFG", list.map(_.code)))
             form.update(regenerate)
+            // The regenerated code is not a user edit: the clean content follows it.
             draft.rebase(_.map(regenerate))
-        case _ => ()
-      },
+          case _ => ()
+        },
+      ),
       deps.tasks --> {
         case Some(Right(list)) => tasksSnapshot.set(list.map(task => task.id.toString -> task).toMap)
         case _ => ()

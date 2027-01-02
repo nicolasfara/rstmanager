@@ -27,8 +27,8 @@ ui/Components.scala   primitive condivise (card, field, input, modal, loadable, 
 - **Logica fuori dai componenti**: derivazioni, validazioni e mappature DTO
   stanno in oggetti puri (`XForm`, `XDrafts`, `PlanningFilter`, …) con una
   `XSpec`. Nella View resta solo il binding.
-- **Dati remoti**: `Components.loadable(AppBus.xTicks)(() => ApiClient.listX())`
-  + `renderResult`. Ricarica sul posto, senza spinner che lampeggia.
+- **Dati remoti**: `Components.loadable(AppBus.xTicks)(() => ApiClient.getX(id))`
+  + `renderResult` (per le liste vedi sotto). Ricarica sul posto, senza spinner che lampeggia.
 - **Dopo una mutazione riuscita**: `AppBus.mutatedX()` del dominio toccato.
   Order, employee e calendar fanno già partire da soli i settle tick di planning e
   warehouse, perché il backend ricalcola in modo asincrono. Niente polling nuovo
@@ -45,17 +45,19 @@ ui/Components.scala   primitive condivise (card, field, input, modal, loadable, 
   pattern regex e stesso messaggio in sostanza), errori sotto il campo dopo il
   blur o dopo il submit (`FormTouch`), focus sul primo errore, `DraftGuard` per
   le modifiche non salvate, barra azioni sticky.
-- Liste paginate dal server (modello: `OrdersPage`): `Pagination.query` +
-  `TableSort.remote` compongono la richiesta, `Components.pagedLoadable` la
-  invia (con debounce) e `pager.controls(Paging.of(page))` mostra il pager. Una
-  pagina non è la lista intera: non usarla come lookup per id né per decidere
-  che un record non esiste più. Per quello si rilegge il record per id:
-  `loadable(tick)(() => ApiClient.getX(id)).notFound` con `DraftGuard.trackGone`.
+- Liste di record (modello: `SuppliersTab`; con filtri: `OrdersPage`), paginate
+  dal server: `Pagination.query` + `TableSort.remote` compongono la richiesta,
+  `Components.pagedLoadable` la invia (con debounce) a `ApiClient.pageOfX`,
+  `ShownPage.answering` ricorda se c'era una ricerca e `Components.pagedRows`
+  mostra righe, stato vuoto e pager. Una pagina non è la lista intera: non usarla
+  come lookup per id né per decidere che un record non esiste più. Per quello si
+  rilegge il record per id: `Components.deletedMeanwhile(tick, editingId)(ApiClient.getX)`
+  con `DraftGuard.trackGone`.
 - Chi ha bisogno di tutte le righe (selettori, tabellone) usa `ApiClient.allX`,
   che segue le pagine con `PagedReads.all`: l'API non ha endpoint per la lista
   intera.
-- Liste ancora caricate per intero (in migrazione): `Pagination.view` +
-  `Components.searchBox`/`searchedPages`. Campi cercabili (`ListSearch`),
+- Righe già in memoria (report, righe di un piano o di un form): `TableSort` +
+  `Pagination.view` o `Components.searchedPages`. Campi cercabili (`ListSearch`),
   ricerca (`SearchTerms`) e ordinamento (`Sorting`) stanno in `shared`, `api.list`.
 - Errori: tutto confluisce in `ErrorCenter` e si mostra con
   `Components.errorBanner`. Le conferme con `Notifications` (toast) e `Dialogs`.

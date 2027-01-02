@@ -3,7 +3,7 @@ package io.github.nicolasfara.rstmanager.work.service
 import java.util.UUID
 
 import io.github.nicolasfara.rstmanager.api.CustomerDtos.CustomerResponse
-import io.github.nicolasfara.rstmanager.api.list.{ OrderList, Page }
+import io.github.nicolasfara.rstmanager.api.list.{ CustomerList, OrderList, Page }
 import io.github.nicolasfara.rstmanager.customer.domain.Customer
 import io.github.nicolasfara.rstmanager.customer.service.CustomerApp
 import io.github.nicolasfara.rstmanager.customer.service.CustomerHttpApi.given
@@ -390,7 +390,7 @@ object OrderHttpApi:
           items <- responses(materials, found.items.flatMap(item => byId.get(item.id)))
         yield found.copy(items = items).asRight
 
-  private def customerName(customer: Customer): String = OrderList.customerName(CustomerResponse.fromDomain(customer))
+  private def customerName(customer: Customer): String = CustomerList.customerName(CustomerResponse.fromDomain(customer))
 
   private def validStatus(wanted: String): ValidatedNec[String, String] =
     Validated.condNec(

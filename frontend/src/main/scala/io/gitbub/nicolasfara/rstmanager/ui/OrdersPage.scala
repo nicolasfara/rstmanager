@@ -6,7 +6,6 @@ import scala.concurrent.ExecutionContext.Implicits.global
 
 import io.github.nicolasfara.rstmanager.api.Dtos.*
 import io.github.nicolasfara.rstmanager.api.list.OrderList.Columns
-import io.github.nicolasfara.rstmanager.api.list.Page
 
 import com.raquo.laminar.api.L.*
 import io.gitbub.nicolasfara.rstmanager.Equality.given
@@ -43,11 +42,6 @@ object OrdersPage:
   /** The banner of a refused lifecycle action, over the list. */
   private val listErrorId = "order-list-error"
 
-  /** A loaded page of the orders, and whether a search or a status filter was asked for (an empty page then does not mean "no orders yet"). */
-  private final case class ShownOrders(page: Page[OrderResponse], filtered: Boolean) derives CanEqual
-
-  private val noOrders: Paging.PageSlice[OrderResponse] = Paging.slice(Nil, 0, Paging.defaultPageSize)
-
   /** A lifecycle transition awaiting an explicit user acknowledgement. */
   private final case class ConfirmData(orderId: UUID, action: String, title: String, message: String)
 
@@ -59,16 +53,16 @@ object OrdersPage:
     val pager = Pagination(Paging.defaultPageSize)
     val sort = TableSort.remote(pager)
     // Searched, filtered, sorted and cut by the server, which also reads the customer names: a renamed customer reloads the page too.
-    val ordersData: Signal[Option[ApiClient.Result[ShownOrders]]] =
+    val ordersData: Signal[Option[ApiClient.Result[ShownPage[OrderResponse]]]] =
       pagedLoadable(AppBus.ordersTicks.combineWith(AppBus.customersTicks), pager.query(query.signal, sort.current.signal).combineWith(statusFilter)) {
         (asked, status) =>
           val filtered = status.nonEmpty || asked.search.trim.nn.nonEmpty
-          ApiClient.pageOfOrders(asked, List(status).filter(_.nonEmpty)).map(_.map(ShownOrders(_, filtered)))
+          ApiClient.pageOfOrders(asked, List(status).filter(_.nonEmpty)).map(_.map(ShownPage(_, filtered)))
       }
-    val customersData = loadable(AppBus.customersTicks)(() => ApiClient.listCustomers())
-    val tasksData = loadable(AppBus.tasksTicks)(() => ApiClient.listTasks())
-    val manufacturingCatalogData = loadable(AppBus.manufacturingsTicks)(() => ApiClient.listManufacturingCatalog())
-    val employeesData = loadable(AppBus.employeesTicks)(() => ApiClient.listEmployees())
+    val customersData = loadable(AppBus.customersTicks)(() => ApiClient.allCustomers())
+    val tasksData = loadable(AppBus.tasksTicks)(() => ApiClient.allTasks())
+    val manufacturingCatalogData = loadable(AppBus.manufacturingsTicks)(() => ApiClient.allManufacturingCatalog())
+    val employeesData = loadable(AppBus.employeesTicks)(() => ApiClient.allEmployees())
     val manufacturingCatalogs = Var(List.empty[ManufacturingCatalogResponse])
     val taskCatalog = Var(List.empty[TaskResponse])
     // Ids of the orders whose summary is open (several at once).
@@ -391,13 +385,7 @@ object OrdersPage:
         filterBar,
         card(
           cls := "overflow-hidden",
-          renderResult(ordersData) { shown =>
-            if shown.page.items.nonEmpty then ordersTable(shown.page.items)
-            else if shown.filtered then div(cls := "p-4", emptyState("Nessun ordine corrisponde ai filtri."))
-            else div(cls := "p-4", emptyState("Nessun ordine. Crea il primo ordine."))
-          },
-          // Outside the rows, which are rebuilt on every load: the arrow just used keeps the keyboard focus.
-          pager.controls(ordersData.loadedOr(noOrders)(shown => Paging.of(shown.page))),
+          pagedRows(ordersData, pager, "Nessun ordine. Crea il primo ordine.", "Nessun ordine corrisponde ai filtri.")(ordersTable),
         ),
       ),
       view.page(target => OrderFormView(formDeps, target, () => view.close())),

@@ -2,7 +2,7 @@ package io.github.nicolasfara.rstmanager.api.list
 
 import java.util.UUID
 
-import io.github.nicolasfara.rstmanager.api.Dtos.{ CustomerResponse, OrderResponse }
+import io.github.nicolasfara.rstmanager.api.Dtos.OrderResponse
 import io.github.nicolasfara.rstmanager.api.list.Sorting.{ Column, Direction, SortBy }
 
 /** The paged list of the orders: its status filter, its sortable columns and its search fields. */
@@ -31,9 +31,6 @@ object OrderList:
   private val newestFirst: Option[SortBy] = Some(SortBy(Columns.number, Direction.Descending))
 
   private val statusRank: Map[String, Int] = statuses.zipWithIndex.toMap
-
-  /** The name a customer is listed and searched by: the business name when there is one, else "Nome Cognome". */
-  def customerName(c: CustomerResponse): String = c.businessName.getOrElse(s"${c.name} ${c.surname}")
 
   /** The sortable columns; `customers` resolves the customer of an order to its name. Statuses follow the lifecycle, urgent orders come first. */
   def columns(customers: Map[UUID, String]): Map[String, Column[OrderResponse]] =

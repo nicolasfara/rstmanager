@@ -3,9 +3,11 @@ package io.github.nicolasfara.rstmanager.work.service
 import java.util.UUID
 
 import io.github.nicolasfara.rstmanager.api.WorkDtos
+import io.github.nicolasfara.rstmanager.api.list.{ ManufacturingList, Page }
 import io.github.nicolasfara.rstmanager.hr.domain.EmployeeId
 import io.github.nicolasfara.rstmanager.service.auth.Role
-import io.github.nicolasfara.rstmanager.service.http.{ ApiError, ApiSecurity, Secured }
+import io.github.nicolasfara.rstmanager.service.http.{ ApiError, ApiSecurity, ListParams, Secured }
+import io.github.nicolasfara.rstmanager.service.http.ListParams.given
 import io.github.nicolasfara.rstmanager.warehouse.domain.material.MaterialId
 import io.github.nicolasfara.rstmanager.warehouse.service.MaterialApp
 import io.github.nicolasfara.rstmanager.warehouse.service.MaterialApp.StoredMaterial
@@ -199,8 +201,13 @@ object ManufacturingHttpApi:
       .in(jsonBody[ManufacturingRequest].example(ManufacturingRequest.example))
       .out(jsonBody[ManufacturingResponse])
 
-  val list: Secured.SecuredEndpoint[Unit, List[ManufacturingResponse]] =
-    Secured.base.get.in(collection).tag("Manufacturings").summary("List manufacturing catalog templates").out(jsonBody[List[ManufacturingResponse]])
+  val list: Secured.SecuredEndpoint[ListParams, Page[ManufacturingResponse]] =
+    Secured.base.get
+      .in(collection)
+      .in(ListParams.input(ManufacturingList.Columns.all))
+      .tag("Manufacturings")
+      .summary("List the manufacturing catalog templates: search, sort and page them, by code unless sorted")
+      .out(jsonBody[Page[ManufacturingResponse]])
 
   val read: Secured.SecuredEndpoint[UUID, ManufacturingResponse] =
     Secured.base.get
@@ -238,7 +245,7 @@ object ManufacturingHttpApi:
     val catalog = Catalog(store, tasks, materials)
     List(
       security.secure(create, Role.Admin)(createLogic(catalog)),
-      security.secure(list, Role.Viewer)(_ => listLogic(catalog)),
+      security.secure(list, Role.Viewer)(listLogic(catalog)),
       security.secure(read, Role.Viewer)(readLogic(catalog)),
       security.secure(update, Role.Admin)(updateLogic(catalog)),
       security.secure(delete, Role.Admin)(deleteLogic(store)),
@@ -256,11 +263,17 @@ object ManufacturingHttpApi:
       }
     }
 
+  /** One page of the templates. All of them are completed first: they are searched by their tasks and materials, and sorted by their duration. */
+  private[rstmanager] def listLogic(catalog: Catalog)(params: ListParams): IO[Either[ApiFailure, Page[ManufacturingResponse]]] =
+    params.toQuery(ManufacturingList.Columns.all).toEither match
+      case Left(errors) => IO.pure(ApiError.validation(errors).asLeft)
+      case Right(query) => templates(catalog).map(ManufacturingList.page(_, query).asRight)
+
   /**
    * Every template, read with its tasks and materials in one query each. A task missing from the catalog (deleted while a template still named it) is
    * left out of its template and logged: one dangling reference must not hide the whole catalog.
    */
-  private def listLogic(catalog: Catalog): IO[Either[ApiFailure, List[ManufacturingResponse]]] =
+  private def templates(catalog: Catalog): IO[List[ManufacturingResponse]] =
     for
       manufacturings <- ManufacturingApp.list(catalog.store)
       materials <- loadMaterials(catalog, manufacturings.flatMap(_.materials.map(_.materialId)))
@@ -269,9 +282,9 @@ object ManufacturingHttpApi:
       _ <- missing.traverse_((manufacturing, taskId) =>
         logger.warn(s"Manufacturing ${manufacturing.code} (${manufacturing.id}) names task $taskId, which is not in the catalog: listed without it."),
       )
-    yield manufacturings
-      .map(manufacturing => ManufacturingResponse.fromDomain(manufacturing, manufacturing.taskIds.toList.flatMap(tasks.get), materials))
-      .asRight
+    yield manufacturings.map(manufacturing =>
+      ManufacturingResponse.fromDomain(manufacturing, manufacturing.taskIds.toList.flatMap(tasks.get), materials),
+    )
 
   private def readLogic(catalog: Catalog)(id: UUID): IO[Either[ApiFailure, ManufacturingResponse]] =
     ManufacturingApp.get(catalog.store, ManufacturingId(id)).flatMap {

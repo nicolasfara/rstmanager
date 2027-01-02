@@ -1,5 +1,7 @@
 package io.gitbub.nicolasfara.rstmanager.ui
 
+import java.util.UUID
+
 import scala.annotation.targetName
 import scala.concurrent.ExecutionContext.Implicits.global
 import scala.concurrent.Future
@@ -612,7 +614,30 @@ object Components:
         case _ => false
       }
 
+  /**
+   * True once the record `editingId` no longer exists, never for a new one (`None`): what an edit page gives to [[DraftGuard.trackGone]]. The record
+   * is read by id on every `tick`, because the list behind the page holds one page of the records.
+   */
+  def deletedMeanwhile[A](tick: Signal[Any], editingId: Option[UUID])(load: UUID => Future[ApiClient.Result[A]]): Signal[Boolean] =
+    editingId.fold(Signal.fromValue(false))(id => loadable(tick)(() => load(id)).notFound)
+
   // ---- Lists -------------------------------------------------------------------------------------
+
+  /**
+   * A list paged by the server: the rows of the loaded page through `render`, or why there are none (`empty` when the list itself is, `noMatch` under
+   * a search or a filter), followed by the pager. The pager sits outside the rows, which are rebuilt on every load, so the arrow just used keeps the
+   * keyboard focus.
+   */
+  def pagedRows[A](data: Signal[Option[ApiClient.Result[ShownPage[A]]]], pager: Pagination, empty: String, noMatch: String)(
+      render: List[A] => HtmlElement,
+  ): HtmlElement =
+    div(
+      renderResult(data) { shown =>
+        if shown.page.items.nonEmpty then render(shown.page.items)
+        else div(cls := "p-4", emptyState(if shown.filtered then noMatch else empty))
+      },
+      pager.controls(data.loadedOr(Paging.slice(List.empty[A], 0, Paging.defaultPageSize))(shown => Paging.of(shown.page))),
+    )
 
   /** The search field of a list, searched by the server or on screen: typing updates `query` and brings `pager` back to the first page. */
   def searchBox(query: Var[String], placeholderText: String, pager: Pagination): HtmlElement =

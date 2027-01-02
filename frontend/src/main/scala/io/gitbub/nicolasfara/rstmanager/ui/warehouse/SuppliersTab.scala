@@ -1,15 +1,16 @@
 package io.gitbub.nicolasfara.rstmanager.ui.warehouse
 
+import java.util.UUID
+
 import scala.concurrent.ExecutionContext.Implicits.global
 
 import io.github.nicolasfara.rstmanager.api.Dtos.*
-import io.github.nicolasfara.rstmanager.api.list.Page
 import io.github.nicolasfara.rstmanager.api.list.SupplierList.Columns
 
 import com.raquo.laminar.api.L.*
 import io.gitbub.nicolasfara.rstmanager.api.ApiClient
 import io.gitbub.nicolasfara.rstmanager.auth.Role
-import io.gitbub.nicolasfara.rstmanager.ui.{ AppBus, Notifications, Pagination, Paging, SubView, TableSort }
+import io.gitbub.nicolasfara.rstmanager.ui.{ AppBus, Notifications, Pagination, Paging, ShownPage, SubView, TableSort }
 import io.gitbub.nicolasfara.rstmanager.ui.Components.*
 
 /**
@@ -19,10 +20,9 @@ import io.gitbub.nicolasfara.rstmanager.ui.Components.*
  */
 object SuppliersTab:
 
-  /** A loaded page of the suppliers, and whether a search was asked for (an empty page then does not mean "no suppliers yet"). */
-  private final case class ShownSuppliers(page: Page[SupplierResponse], filtered: Boolean) derives CanEqual
-
-  private val noSuppliers: Paging.PageSlice[SupplierResponse] = Paging.slice(Nil, 0, Paging.defaultPageSize)
+  private def editingId(target: SupplierFormView.Target): Option[UUID] = target match
+    case SupplierFormView.Target.New => None
+    case SupplierFormView.Target.Edit(supplier) => Some(supplier.id)
 
   def apply(): HtmlElement =
     val view = SubView[SupplierFormView.Target]()
@@ -53,18 +53,13 @@ object SuppliersTab:
     val query = Var("")
     val pager = Pagination(Paging.defaultPageSize)
     val sort = TableSort.remote(pager)
-    val data: Signal[Option[ApiClient.Result[ShownSuppliers]]] =
+    val data: Signal[Option[ApiClient.Result[ShownPage[SupplierResponse]]]] =
       pagedLoadable(AppBus.warehouseTicks, pager.query(query.signal, sort.current.signal)) { asked =>
-        ApiClient.pageOfSuppliers(asked).map(_.map(ShownSuppliers(_, asked.search.trim.nn.nonEmpty)))
+        ApiClient.pageOfSuppliers(asked).map(_.map(ShownPage.answering(asked)))
       }
 
     // The layout on screen: the table from `md` up, the cards below; only that one is built.
     val desktop = isDesktopSignal
-
-    /** True once the supplier being edited was deleted (never for a new one). Asked by id: the list holds one page of the registry. */
-    def goneMeanwhile(target: SupplierFormView.Target): Signal[Boolean] = target match
-      case SupplierFormView.Target.New => Signal.fromValue(false)
-      case SupplierFormView.Target.Edit(supplier) => loadable(AppBus.warehouseTicks)(() => ApiClient.getSupplier(supplier.id)).notFound
 
     // ---- List: cards below md, table from md ---------------------------------------------------
 
@@ -169,16 +164,12 @@ object SuppliersTab:
               sort.picker(List(Columns.supplier -> "Fornitore", Columns.contacts -> "Contatti", Columns.address -> "Indirizzo")),
             ),
           ),
-          renderResult(data) { shown =>
-            if shown.page.items.nonEmpty then suppliersTable(shown.page.items)
-            else if shown.filtered then div(cls := "p-4", emptyState("Nessun fornitore corrisponde alla ricerca."))
-            else div(cls := "p-4", emptyState("Nessun fornitore registrato."))
-          },
-          // Outside the rows, which are rebuilt on every load: the arrow just used keeps the keyboard focus.
-          pager.controls(data.loadedOr(noSuppliers)(shown => Paging.of(shown.page))),
+          pagedRows(data, pager, "Nessun fornitore registrato.", "Nessun fornitore corrisponde alla ricerca.")(suppliersTable),
         ),
       ),
-      view.page(target => SupplierFormView(target, () => view.close(), goneMeanwhile(target))),
+      view.page(target =>
+        SupplierFormView(target, () => view.close(), deletedMeanwhile(AppBus.warehouseTicks, editingId(target))(ApiClient.getSupplier)),
+      ),
       confirmDeleteModal,
     )
   end apply

@@ -5,8 +5,7 @@ import java.util.UUID
 import scala.concurrent.ExecutionContext.Implicits.global
 
 import io.github.nicolasfara.rstmanager.api.Dtos.*
-import io.github.nicolasfara.rstmanager.api.list.ListSearch
-import io.github.nicolasfara.rstmanager.api.list.Sorting.Column
+import io.github.nicolasfara.rstmanager.api.list.ManufacturingList.Columns
 
 import com.raquo.laminar.api.L.*
 import io.gitbub.nicolasfara.rstmanager.api.ApiClient
@@ -30,27 +29,22 @@ object ManufacturingsPage:
       listError.set(None)
       view.open(target)
 
-    val tasksData = loadable(AppBus.tasksTicks)(() => ApiClient.listTasks())
-    val manufacturingsData = loadable(AppBus.manufacturingsTicks)(() => ApiClient.listManufacturingCatalog())
-    val employeesData = loadable(AppBus.employeesTicks)(() => ApiClient.listEmployees())
+    val tasksData = loadable(AppBus.tasksTicks)(() => ApiClient.allTasks())
+    val employeesData = loadable(AppBus.employeesTicks)(() => ApiClient.allEmployees())
     val query = Var("")
     val pager = Pagination(Paging.defaultPageSize)
-    val sort = TableSort[ManufacturingCatalogResponse](pager)(
-      "code" -> Column.text(_.code),
-      "name" -> Column.text(_.name),
-      "tasks" -> Column.by(_.tasks.size),
-      "duration" -> Column.by(_.totalRequiredMinutes),
-    )
-    // The codes in use, so a new template proposes the next free one.
-    val manufacturingsSnapshot = Var(List.empty[ManufacturingCatalogResponse])
-
+    val sort = TableSort.remote(pager)
+    val data: Signal[Option[ApiClient.Result[ShownPage[ManufacturingCatalogResponse]]]] =
+      pagedLoadable(AppBus.manufacturingsTicks.combineWith(AppBus.tasksTicks), pager.query(query.signal, sort.current.signal)) { asked =>
+        ApiClient.pageOfManufacturingCatalog(asked).map(_.map(ShownPage.answering(asked)))
+      }
     val employeeOptions: Signal[List[(String, String)]] = employeesData.loadedOr(List("" -> "—"))(Names.employeeOptions(_, "— nessuno —"))
     val employeeNames: Signal[Map[UUID, String]] = employeesData.loadedOr(Map.empty[UUID, String])(_.map(e => e.id -> Names.employee(e)).toMap)
 
     // The layout on screen: the table from `md` up, the cards below; only that one is built.
     val desktop = isDesktopSignal
 
-    val formDeps = ManufacturingFormView.Deps(manufacturingsData, () => manufacturingsSnapshot.now().map(_.code), tasksData, employeeOptions)
+    val formDeps = ManufacturingFormView.Deps(tasksData, employeeOptions)
 
     val pendingDelete = Var(Option.empty[ManufacturingCatalogResponse])
 
@@ -145,10 +139,6 @@ object ManufacturingsPage:
       )
 
     div(
-      manufacturingsData --> {
-        case Some(Right(list)) => manufacturingsSnapshot.set(list)
-        case _ => ()
-      },
       div(
         view.listMods,
         RegistryPage.listHeader("Catalogo lavorazioni", "+ Nuova lavorazione", () => openPage(ManufacturingTarget.New)),
@@ -158,38 +148,36 @@ object ManufacturingsPage:
           div(
             cls := "space-y-2 border-b border-slate-100 p-3",
             searchBox(query, "Cerca per codice, nome, task…", pager),
-            div(cls := "md:hidden", sort.picker(List("code" -> "Codice", "name" -> "Nome", "tasks" -> "Task", "duration" -> "Durata"))),
+            div(
+              cls := "md:hidden",
+              sort.picker(List(Columns.code -> "Codice", Columns.name -> "Nome", Columns.tasks -> "Task", Columns.duration -> "Durata")),
+            ),
           ),
-          renderResult(manufacturingsData) { all =>
-            if all.isEmpty then div(cls := "p-4", emptyState("Nessuna lavorazione nel catalogo."))
-            else
-              searchedPages(sort.sorted(all), query.signal, ListSearch.manufacturing, pager, "Nessuna lavorazione corrisponde alla ricerca.") {
-                manufacturings =>
+          pagedRows(data, pager, "Nessuna lavorazione nel catalogo.", "Nessuna lavorazione corrisponde alla ricerca.") { manufacturings =>
+            div(
+              // Mobile: stacked cards. Desktop (md+): the table.
+              child <-- desktop.map { onDesktop =>
+                if !onDesktop then div(cls := "divide-y divide-slate-100 md:hidden", manufacturings.map(renderCard))
+                else
                   div(
-                    // Mobile: stacked cards. Desktop (md+): the table.
-                    child <-- desktop.map { onDesktop =>
-                      if !onDesktop then div(cls := "divide-y divide-slate-100 md:hidden", manufacturings.map(renderCard))
-                      else
-                        div(
-                          cls := "hidden overflow-x-auto md:block",
-                          table(
-                            cls := "w-full text-sm",
-                            thead(
-                              cls := "border-b border-slate-200 bg-slate-50 text-left text-xs uppercase tracking-wide text-slate-500",
-                              tr(
-                                sort.header("code", "Codice", "px-4 py-2"),
-                                sort.header("name", "Nome", "px-4 py-2"),
-                                sort.header("tasks", "Task", "px-4 py-2"),
-                                sort.header("duration", "Durata", "px-4 py-2"),
-                                th(cls := "px-4 py-2"),
-                              ),
-                            ),
-                            tbody(manufacturings.map(renderRow)),
-                          ),
-                        )
-                    },
+                    cls := "hidden overflow-x-auto md:block",
+                    table(
+                      cls := "w-full text-sm",
+                      thead(
+                        cls := "border-b border-slate-200 bg-slate-50 text-left text-xs uppercase tracking-wide text-slate-500",
+                        tr(
+                          sort.header(Columns.code, "Codice", "px-4 py-2"),
+                          sort.header(Columns.name, "Nome", "px-4 py-2"),
+                          sort.header(Columns.tasks, "Task", "px-4 py-2"),
+                          sort.header(Columns.duration, "Durata", "px-4 py-2"),
+                          th(cls := "px-4 py-2"),
+                        ),
+                      ),
+                      tbody(manufacturings.map(renderRow)),
+                    ),
                   )
-              }
+              },
+            )
           },
         ),
       ),

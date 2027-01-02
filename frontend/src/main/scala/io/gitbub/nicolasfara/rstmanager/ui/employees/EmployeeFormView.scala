@@ -16,8 +16,8 @@ import io.gitbub.nicolasfara.rstmanager.ui.FormValidation.{ messageFor, FieldIss
  * "Contratto", "Capacità", "Override", then the sticky action bar.
  *
  * Rules live in the pure [[EmployeeForm]]. Errors show under their input once it was left or after a submit attempt; an invalid submit focuses the
- * first one. Leaving with unsaved changes asks first; once a reload of `employees` no longer lists the edited employee, the page says so, cannot be
- * saved, and leaves without asking.
+ * first one. Leaving with unsaved changes asks first; once the edited employee no longer exists, the page says so, cannot be saved, and leaves
+ * without asking.
  */
 object EmployeeFormView:
 
@@ -32,12 +32,11 @@ object EmployeeFormView:
   private def chipRemoveId(position: Int): String = s"emp-ovr-remove-$position"
 
   /**
-   * The page of `target`, mounted fresh for each opening. `employees` is the list's load (an edited employee missing from it is gone), `closures` the
-   * company calendar (a note when an override falls on a closure); `onExit` goes back to the list, after a save or a confirmed leave.
+   * The page of `target`, mounted fresh for each opening. `closures` is the company calendar (a note when an override falls on a closure); `onExit`
+   * goes back to the list, after a save or a confirmed leave.
    */
   def apply(
       target: Target,
-      employees: Signal[Option[ApiClient.Result[List[EmployeeResponse]]]],
       closures: Signal[List[ClosureResponse]],
       onExit: () => Unit,
   ): HtmlElement =
@@ -272,7 +271,7 @@ object EmployeeFormView:
     )(
       draft.bind,
       draft.dialog,
-      DraftGuard.trackGone(employees, initial.editingId, _.id, gone)(() => draft.markClean()),
+      DraftGuard.trackGone(deletedMeanwhile(AppBus.employeesTicks, initial.editingId)(ApiClient.getEmployee), gone)(() => draft.markClean()),
       formColumn(
         formSection("Anagrafica", "")(
           div(

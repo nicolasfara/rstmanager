@@ -391,10 +391,4 @@ final class DeliveryNoteFormSpec extends AnyFunSuite with Matchers:
     DeliveryNoteForm.supplierName(supplierB.toString, options) shouldBe Some("Zeta")
     DeliveryNoteForm.supplierName(s" ${supplierA.toString} ", options) shouldBe Some("alfa")
     DeliveryNoteForm.supplierName("", options) shouldBe None
-
-  test("cancelledIn: only a listed note with the cancelled status counts, not one outside the filter"):
-    DeliveryNoteForm.cancelledIn(noteId, List(response)) shouldBe false
-    DeliveryNoteForm.cancelledIn(noteId, List(response.copy(status = "cancelled"))) shouldBe true
-    DeliveryNoteForm.cancelledIn(noteId, Nil) shouldBe false
-    DeliveryNoteForm.cancelledIn(noteId, List(response.copy(id = uuid("00000000-0000-0000-0000-0000000000d2"), status = "cancelled"))) shouldBe false
 end DeliveryNoteFormSpec

@@ -5,8 +5,8 @@ import java.util.UUID
 import scala.concurrent.ExecutionContext.Implicits.global
 
 import io.github.nicolasfara.rstmanager.api.Dtos.*
-import io.github.nicolasfara.rstmanager.api.list.{ ListSearch, SearchTerms }
-import io.github.nicolasfara.rstmanager.api.list.Sorting.Column
+import io.github.nicolasfara.rstmanager.api.list.DeliveryNoteList.Columns
+import io.github.nicolasfara.rstmanager.api.list.DeliveryNotePage
 
 import com.raquo.laminar.api.L.*
 import io.gitbub.nicolasfara.rstmanager.api.ApiClient
@@ -16,13 +16,15 @@ import io.gitbub.nicolasfara.rstmanager.ui.Components.*
 import io.gitbub.nicolasfara.rstmanager.ui.warehouse.DeliveryNoteEditor.Target
 
 /**
- * Delivery notes ("DDT") of the warehouse: the history of the registered notes — newest first, filtered by period and supplier on the server and by
- * number on screen — each expandable to its lines. "Registra DDT" and "Modifica" (Operator) open the [[DeliveryNoteEditor]] page in place of the list
- * (kept mounted, so period, filters, search, page, sort and expanded rows survive); after a save the list is back with the saved note expanded.
- * "Annulla DDT" (Admin) cancels a note, removing the stock it loaded, after asking for a reason. A cancelled note stays listed as such, without
- * actions; a line whose stock load the server has not applied yet is marked "non ancora applicato".
+ * Delivery notes ("DDT") of the warehouse: the history of the registered notes — newest first, filtered by period and supplier, searched by number,
+ * sorted and paged by the server — each expandable to its lines. "Registra DDT" and "Modifica" (Operator) open the [[DeliveryNoteEditor]] page in
+ * place of the list (kept mounted, so period, filters, search, page, sort and expanded rows survive); after a save the list is back with the saved
+ * note expanded. "Annulla DDT" (Admin) cancels a note, removing the stock it loaded, after asking for a reason. A cancelled note stays listed as
+ * such, without actions; a line whose stock load the server has not applied yet is marked "non ancora applicato".
  */
 object DeliveryNotesTab:
+
+  private val noNotes: Paging.PageSlice[DeliveryNoteResponse] = Paging.slice(Nil, 0, Paging.defaultPageSize)
 
   private val pendingBadge = "bg-amber-50 text-amber-700 border-amber-200"
 
@@ -33,22 +35,15 @@ object DeliveryNotesTab:
     val supplierFilter = Var("")
     val search = Var("")
     val pager = Pagination(Paging.defaultPageSize)
-    val sort = TableSort[DeliveryNoteResponse](pager)(
-      "date" -> Column.text(_.date),
-      "number" -> Column.text(_.number),
-      "supplier" -> Column.text(_.supplierName),
-      "lines" -> Column.by(_.lines.size),
-      "total" -> Column.decimal(_.total),
-      "status" -> Column.by(WarehouseViews.isCancelled),
-    )
+    val sort = TableSort.remote(pager)
     val range = from.signal.combineWith(to.signal).map(WarehouseViews.validateOptionalRange).distinct
     // The last valid filter: an invalid period shows a hint and keeps the list of the previous one.
     val applied = Var((Option.empty[String], Option.empty[String], Option.empty[UUID]))
-    val notes = loadable(AppBus.warehouseTicks.combineWith(applied.signal.distinct)) { () =>
-      applied.now() match
-        case (start, end, supplier) => ApiClient.listDeliveryNotes(start, end, supplier)
-    }
-    val suppliers = loadable(AppBus.warehouseTicks)(() => ApiClient.listSuppliers())
+    val notes: Signal[Option[ApiClient.Result[DeliveryNotePage]]] =
+      pagedLoadable(AppBus.warehouseTicks, pager.query(search.signal, sort.current.signal).combineWith(applied.signal.distinct)) {
+        (asked, start, end, supplier) => ApiClient.pageOfDeliveryNotes(asked, start, end, supplier)
+      }
+    val suppliers = loadable(AppBus.warehouseTicks)(() => ApiClient.allSuppliers())
     val view = SubView[Target]()
     val expanded = Var(Set.empty[UUID])
     val pendingCancel = Var(Option.empty[DeliveryNoteResponse])
@@ -298,88 +293,78 @@ object DeliveryNotesTab:
       )
     end renderNoteCard
 
-    /**
-     * The loaded notes of the period, searched by number on screen: the header (count and total of the notes shown) and the paginated list follow the
-     * search, which is matched against a text built once per load; only the empty states switch the content.
-     */
-    def notesTable(list: List[DeliveryNoteResponse]): HtmlElement =
-      val texts = list.map(note => note.id -> SearchTerms.haystack(ListSearch.deliveryNote(note))).toMap
-      val shown: Signal[List[DeliveryNoteResponse]] = sort.sorted(list).combineWith(search.signal).map { (rows, typed) =>
-        val matches = SearchTerms.haystackMatcher(typed)
-        rows.filter(note => texts.get(note.id).exists(matches))
-      }
+    def notesTable(rows: List[DeliveryNoteResponse]): HtmlElement =
+      div(
+        // Mobile: stacked cards. Desktop (md+): the table.
+        child <-- desktop.map { onDesktop =>
+          if !onDesktop then div(cls := "divide-y divide-slate-100 md:hidden", rows.map(renderNoteCard))
+          else
+            div(
+              cls := "hidden overflow-x-auto md:block",
+              table(
+                cls := "w-full text-sm",
+                thead(
+                  cls := "border-b border-slate-200 bg-slate-50 text-left text-xs uppercase tracking-wide text-slate-500",
+                  tr(
+                    th(cls := "w-8 px-2 py-2"),
+                    sort.header(Columns.date, "Data", "px-3 py-2"),
+                    sort.header(Columns.number, "Numero", "px-3 py-2"),
+                    sort.header(Columns.supplier, "Fornitore", "px-3 py-2"),
+                    sort.header(Columns.lines, "Righe", "px-3 py-2 text-right"),
+                    sort.header(Columns.total, "Totale", "px-3 py-2 text-right"),
+                    sort.header(Columns.status, "Stato", "px-3 py-2"),
+                    th(cls := "px-3 py-2"),
+                  ),
+                ),
+                tbody(rows.flatMap(renderNote)),
+              ),
+            )
+        },
+      )
+
+    /** The notes of the period: the header (count and total of every note that matches, on all the pages), the page of rows, and the pager. */
+    def notesCard: HtmlElement =
       card(
         cls := "overflow-hidden",
         div(
           cls := "flex flex-wrap items-center justify-between gap-x-3 gap-y-1 border-b border-slate-100 px-4 py-2 text-xs text-slate-500",
-          span(child.text <-- shown.map(rows => if rows.size == list.size then s"${list.size} DDT" else s"${rows.size} di ${list.size} DDT")),
+          span(
+            child.text <-- notes.loadedOr("")(found =>
+              if found.page.total == found.inPeriod then s"${found.inPeriod} DDT" else s"${found.page.total} di ${found.inPeriod} DDT",
+            ),
+          ),
           span(
             "Totale (esclusi annullati): ",
-            span(
-              cls := "font-semibold text-slate-700",
-              child.text <-- shown.map(rows => WarehouseFormats.formatEuro(WarehouseViews.deliveryNotesTotal(rows))),
+            span(cls := "font-semibold text-slate-700", child.text <-- notes.loadedOr("—")(found => WarehouseFormats.formatEuro(found.amount))),
+          ),
+        ),
+        div(
+          cls := "border-b border-slate-100 px-4 py-2 md:hidden",
+          sort.picker(
+            List(
+              Columns.date -> "Data",
+              Columns.number -> "Numero",
+              Columns.supplier -> "Fornitore",
+              Columns.lines -> "Righe",
+              Columns.total -> "Totale",
+              Columns.status -> "Stato",
             ),
           ),
         ),
-        if list.isEmpty then div(cls := "p-4", emptyState("Nessun DDT nel periodo selezionato."))
-        else
-          div(
-            child <-- shown.map(_.isEmpty).distinct.map { noMatch =>
-              if noMatch then div(cls := "p-4", emptyState("Nessun DDT corrisponde alla ricerca."))
-              else
-                div(
-                  div(
-                    cls := "border-b border-slate-100 px-4 py-2 md:hidden",
-                    sort.picker(
-                      List(
-                        "date" -> "Data",
-                        "number" -> "Numero",
-                        "supplier" -> "Fornitore",
-                        "lines" -> "Righe",
-                        "total" -> "Totale",
-                        "status" -> "Stato",
-                      ),
-                    ),
-                  ),
-                  pager.view(shown) { page =>
-                    div(
-                      // Mobile: stacked cards. Desktop (md+): the table.
-                      child <-- desktop.map { onDesktop =>
-                        if !onDesktop then div(cls := "divide-y divide-slate-100 md:hidden", page.map(renderNoteCard))
-                        else
-                          div(
-                            cls := "hidden overflow-x-auto md:block",
-                            table(
-                              cls := "w-full text-sm",
-                              thead(
-                                cls := "border-b border-slate-200 bg-slate-50 text-left text-xs uppercase tracking-wide text-slate-500",
-                                tr(
-                                  th(cls := "w-8 px-2 py-2"),
-                                  sort.header("date", "Data", "px-3 py-2"),
-                                  sort.header("number", "Numero", "px-3 py-2"),
-                                  sort.header("supplier", "Fornitore", "px-3 py-2"),
-                                  sort.header("lines", "Righe", "px-3 py-2 text-right"),
-                                  sort.header("total", "Totale", "px-3 py-2 text-right"),
-                                  sort.header("status", "Stato", "px-3 py-2"),
-                                  th(cls := "px-3 py-2"),
-                                ),
-                              ),
-                              tbody(page.flatMap(renderNote)),
-                            ),
-                          )
-                      },
-                    )
-                  },
-                )
-            },
-          ),
+        renderResult(notes) { found =>
+          if found.page.items.nonEmpty then notesTable(found.page.items)
+          else if found.inPeriod > 0 then div(cls := "p-4", emptyState("Nessun DDT corrisponde alla ricerca."))
+          else div(cls := "p-4", emptyState("Nessun DDT nel periodo selezionato."))
+        },
+        // Outside the rows, which are rebuilt on every load: the arrow just used keeps the keyboard focus.
+        pager.controls(notes.loadedOr(noNotes)(found => Paging.of(found.page))),
       )
-    end notesTable
+    end notesCard
 
-    /** True once a reload of the list shows the note being edited as cancelled (never for a new note). */
+    /** True once the note being edited was cancelled (never for a new note). Asked by id: the list holds one page of the notes. */
     def cancelledMeanwhile(target: Target): Signal[Boolean] = target match
       case Target.New => Signal.fromValue(false)
-      case Target.Edit(note) => notes.map(_.exists(_.exists(DeliveryNoteForm.cancelledIn(note.id, _)))).distinct
+      case Target.Edit(note) => loadable(AppBus.warehouseTicks)(() => ApiClient.getDeliveryNote(note.id)).loadedOr(false)(WarehouseViews.isCancelled)
 
     def editorPage(target: Target): HtmlElement =
       DeliveryNoteEditor(
@@ -404,7 +389,7 @@ object DeliveryNotesTab:
         toolbar,
         child.maybe <-- range.map(_.left.toOption.map(message => div(cls := "text-xs text-rose-600", message))),
         child.maybe <-- actionError.signal.map(_.map(errorBanner(_, () => actionError.set(None)))),
-        renderResult(notes)(notesTable),
+        notesCard,
       ),
       view.page(editorPage),
       cancelDialog,

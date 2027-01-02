@@ -30,7 +30,9 @@ final case class ListParams(offset: Option[Int], limit: Option[Int], search: Opt
 end ListParams
 
 object ListParams:
-  given [A: Schema]: Schema[Page[A]] = Schema.derived
+  /** Named after the row type: a derived generic schema is named after the type parameter `A`, and OpenAPI merges the schemas that share a name. */
+  given [A] => (row: Schema[A]) => Schema[Page[A]] =
+    Schema.derived[Page[A]].name(row.name.map(name => Schema.SName("Page", List(name.fullName))))
 
   /** The query parameters every paged list takes; `columns` documents the sortable ones. */
   def input(columns: Set[String]): EndpointInput[ListParams] =

@@ -15,8 +15,8 @@ enum TaskTarget derives CanEqual:
   case Edit(task: TaskResponse)
 
 /**
- * The "Nuovo task" / "Modifica task «X»" page, shown in place of the task catalog: one "Dati task" section, then the sticky action bar. `tasks` is
- * the catalog's load (an edited task deleted meanwhile blocks the save), `employeeOptions` the "Dipendente predefinito" choices; `onExit` goes back.
+ * The "Nuovo task" / "Modifica task «X»" page, shown in place of the task catalog: one "Dati task" section, then the sticky action bar. An edited
+ * task deleted meanwhile blocks the save. `employeeOptions` are the "Dipendente predefinito" choices; `onExit` goes back.
  */
 object TaskFormView:
 
@@ -24,7 +24,6 @@ object TaskFormView:
 
   def apply(
       target: TaskTarget,
-      tasks: Signal[Option[ApiClient.Result[List[TaskResponse]]]],
       employeeOptions: Signal[List[(String, String)]],
       onExit: () => Unit,
   ): HtmlElement =
@@ -138,7 +137,7 @@ object TaskFormView:
     )(
       draft.bind,
       draft.dialog,
-      DraftGuard.trackGone(tasks, initial.editingId, _.id, gone)(() => draft.markClean()),
+      DraftGuard.trackGone(deletedMeanwhile(AppBus.tasksTicks, initial.editingId)(ApiClient.getTask), gone)(() => draft.markClean()),
       formColumn(
         datiTask,
         stickyActionBar(

@@ -88,7 +88,7 @@ api() {
 
 # --- idempotency --------------------------------------------------------------
 
-existing_orders="$(api GET /orders | jq 'length')"
+existing_orders="$(api GET '/orders?limit=1' | jq '.total')"
 if ((existing_orders > 0)); then
   log "dev-seed: $existing_orders orders already exist, nothing to do (reset with 'down -v' to reseed)."
   exit 0
@@ -328,7 +328,7 @@ fi
 
 # --- summary ------------------------------------------------------------------
 
-orders_json="$(api GET /orders)"
+orders_json="$(api GET '/orders?limit=500' | jq '.items')"
 jq -r --argjson planning "$planning" '
   (map({key: .id, value: .number}) | from_entries) as $numbers
   | ([.[].manufacturings[] | {key: .id, value: .code}] | from_entries) as $codes

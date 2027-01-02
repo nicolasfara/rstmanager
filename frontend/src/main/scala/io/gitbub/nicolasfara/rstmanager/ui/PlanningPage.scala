@@ -55,11 +55,11 @@ object PlanningPage:
     val planningTick: Signal[Any] = AppBus.planningTicks.combineWith(pollTick.signal)
 
     val planningData = loadable(planningTick)(() => ApiClient.currentPlanning())
-    val ordersData = loadable(AppBus.ordersTicks)(() => ApiClient.listActiveOrders())
-    val employeesData = loadable(AppBus.employeesTicks)(() => ApiClient.listEmployees())
-    val customersData = loadable(AppBus.customersTicks)(() => ApiClient.listCustomers())
-    val tasksData = loadable(AppBus.tasksTicks)(() => ApiClient.listTasks())
-    val catalogData = loadable(AppBus.manufacturingsTicks)(() => ApiClient.listManufacturingCatalog())
+    val ordersData = loadable(AppBus.ordersTicks)(() => ApiClient.allOpenOrders())
+    val employeesData = loadable(AppBus.employeesTicks)(() => ApiClient.allEmployees())
+    val customersData = loadable(AppBus.customersTicks)(() => ApiClient.allCustomers())
+    val tasksData = loadable(AppBus.tasksTicks)(() => ApiClient.allTasks())
+    val catalogData = loadable(AppBus.manufacturingsTicks)(() => ApiClient.allManufacturingCatalog())
     // Material requirements of the open orders: they change with the orders (demand) and with the warehouse (stock, consumption of completed work).
     val requirementsData =
       loadable(AppBus.ordersTicks.combineWith(AppBus.warehouseTicks))(() => ApiClient.materialRequirements(None))

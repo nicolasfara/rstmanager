@@ -15,13 +15,13 @@ enum CustomerTarget derives CanEqual:
 
 /**
  * The "Nuovo cliente" / "Modifica cliente «X»" page, shown in place of the customer list: one section per group of fields, then the sticky action
- * bar. `customers` is the list's load, so an edited customer deleted meanwhile (by another user) blocks the save; `onExit` goes back to the list.
+ * bar. An edited customer deleted meanwhile (by another user) blocks the save; `onExit` goes back to the list.
  */
 object CustomerFormView:
 
   private val submitErrorId = "cust-submit-error"
 
-  def apply(target: CustomerTarget, customers: Signal[Option[ApiClient.Result[List[CustomerResponse]]]], onExit: () => Unit): HtmlElement =
+  def apply(target: CustomerTarget, onExit: () => Unit): HtmlElement =
     val initial = target match
       case CustomerTarget.New => CustomerForm.empty
       case CustomerTarget.Edit(customer) => CustomerForm.fromResponse(customer)
@@ -96,7 +96,7 @@ object CustomerFormView:
     )(
       draft.bind,
       draft.dialog,
-      DraftGuard.trackGone(customers, initial.editingId, _.id, gone)(() => draft.markClean()),
+      DraftGuard.trackGone(deletedMeanwhile(AppBus.customersTicks, initial.editingId)(ApiClient.getCustomer), gone)(() => draft.markClean()),
       formColumn(
         anagrafica,
         contatti,

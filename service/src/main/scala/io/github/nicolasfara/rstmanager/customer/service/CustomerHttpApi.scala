@@ -3,9 +3,11 @@ package io.github.nicolasfara.rstmanager.customer.service
 import java.util.{ Locale, UUID }
 
 import io.github.nicolasfara.rstmanager.api.CustomerDtos
+import io.github.nicolasfara.rstmanager.api.list.{ CustomerList, Page }
 import io.github.nicolasfara.rstmanager.customer.domain.*
 import io.github.nicolasfara.rstmanager.service.auth.Role
-import io.github.nicolasfara.rstmanager.service.http.{ ApiError, ApiSecurity, Secured }
+import io.github.nicolasfara.rstmanager.service.http.{ ApiError, ApiSecurity, ListParams, Secured }
+import io.github.nicolasfara.rstmanager.service.http.ListParams.given
 
 import cats.data.{ NonEmptyChain, ValidatedNec }
 import cats.effect.IO
@@ -132,8 +134,13 @@ object CustomerHttpApi:
       .in(jsonBody[CustomerRequest].example(CustomerRequest.example))
       .out(jsonBody[CustomerResponse])
 
-  val list: Secured.SecuredEndpoint[Unit, List[CustomerResponse]] =
-    Secured.base.get.in(collection).tag("Customers").summary("List customers").out(jsonBody[List[CustomerResponse]])
+  val list: Secured.SecuredEndpoint[ListParams, Page[CustomerResponse]] =
+    Secured.base.get
+      .in(collection)
+      .in(ListParams.input(CustomerList.Columns.all))
+      .tag("Customers")
+      .summary("List the customers: search, sort and page them, by name unless sorted")
+      .out(jsonBody[Page[CustomerResponse]])
 
   val read: Secured.SecuredEndpoint[UUID, CustomerResponse] =
     Secured.base.get.in(collection / path[UUID]("id")).tag("Customers").summary("Read a customer").out(jsonBody[CustomerResponse])
@@ -153,7 +160,7 @@ object CustomerHttpApi:
 
   def routes(store: CustomerApp.Store, security: ApiSecurity): List[ServerEndpoint[Any, IO]] = List(
     security.secure(create, Role.Admin)(createLogic(store)),
-    security.secure(list, Role.Viewer)(_ => listLogic(store)),
+    security.secure(list, Role.Viewer)(listLogic(store)),
     security.secure(read, Role.Viewer)(readLogic(store)),
     security.secure(update, Role.Admin)(updateLogic(store)),
     security.secure(delete, Role.Admin)(deleteLogic(store)),
@@ -168,8 +175,10 @@ object CustomerHttpApi:
         case Right(customer) => CustomerApp.create(store, customer).map(_.bimap(failure(_, id), _ => CustomerResponse.fromDomain(customer)))
     }
 
-  private def listLogic(store: CustomerApp.Store): IO[Either[ApiFailure, List[CustomerResponse]]] =
-    CustomerApp.list(store).map(_.map(CustomerResponse.fromDomain).asRight)
+  private[rstmanager] def listLogic(store: CustomerApp.Store)(params: ListParams): IO[Either[ApiFailure, Page[CustomerResponse]]] =
+    params.toQuery(CustomerList.Columns.all).toEither match
+      case Left(errors) => IO.pure(ApiError.validation(errors).asLeft)
+      case Right(query) => CustomerApp.list(store).map(found => CustomerList.page(found.map(CustomerResponse.fromDomain), query).asRight)
 
   private def readLogic(store: CustomerApp.Store)(id: UUID): IO[Either[ApiFailure, CustomerResponse]] =
     CustomerApp

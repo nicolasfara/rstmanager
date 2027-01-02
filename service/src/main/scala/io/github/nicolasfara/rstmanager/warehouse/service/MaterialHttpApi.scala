@@ -4,8 +4,10 @@ import java.time.LocalDate
 import java.util.UUID
 
 import io.github.nicolasfara.rstmanager.api.WarehouseDtos
+import io.github.nicolasfara.rstmanager.api.list.{ MaterialList, Page }
 import io.github.nicolasfara.rstmanager.service.auth.Role
-import io.github.nicolasfara.rstmanager.service.http.{ ApiError, ApiSecurity, Secured }
+import io.github.nicolasfara.rstmanager.service.http.{ ApiError, ApiSecurity, ListParams, Secured }
+import io.github.nicolasfara.rstmanager.service.http.ListParams.given
 import io.github.nicolasfara.rstmanager.warehouse.domain.{ UnitOfMeasure, UnitPrice }
 import io.github.nicolasfara.rstmanager.warehouse.domain.material.*
 import io.github.nicolasfara.rstmanager.warehouse.domain.supplier.{ Supplier, SupplierError, SupplierId }
@@ -190,13 +192,14 @@ object MaterialHttpApi:
       .in(jsonBody[MaterialRequest].example(MaterialRequest.example))
       .out(jsonBody[MaterialResponse])
 
-  val list: Secured.SecuredEndpoint[Option[Boolean], List[MaterialResponse]] =
+  val list: Secured.SecuredEndpoint[(ListParams, Option[Boolean]), Page[MaterialResponse]] =
     Secured.base.get
       .in(collection)
-      .in(query[Option[Boolean]]("includeArchived").description("Also list archived materials (default false)."))
+      .in(ListParams.input(MaterialList.Columns.all))
+      .in(query[Option[Boolean]](MaterialList.includeArchivedParam).description("Also list archived materials (default false)."))
       .tag("Warehouse")
-      .summary("List materials")
-      .out(jsonBody[List[MaterialResponse]])
+      .summary("List the materials: search, sort and page them, by internal code unless sorted")
+      .out(jsonBody[Page[MaterialResponse]])
 
   val read: Secured.SecuredEndpoint[UUID, MaterialResponse] =
     Secured.base.get
@@ -612,14 +615,18 @@ object MaterialHttpApi:
       .map(_.supplierId)
       .distinct
 
-  private def listLogic(store: MaterialApp.Store, suppliers: SupplierApp.Store)(
+  /** One page of the materials. All of them are completed first: their stock and the names of their suppliers can be searched or sorted by. */
+  private[rstmanager] def listLogic(store: MaterialApp.Store, suppliers: SupplierApp.Store)(
+      params: ListParams,
       includeArchived: Option[Boolean],
-  ): IO[Either[ApiFailure, List[MaterialResponse]]] =
-    MaterialApp
-      .listAll(store)
-      .map(_.filter(material => includeArchived.getOrElse(false) || !material.archived).sortBy(material => material.info.internalCode: String))
-      .flatMap(materials => hydrate(suppliers, materials))
-      .map(_.asRight)
+  ): IO[Either[ApiFailure, Page[MaterialResponse]]] =
+    params.toQuery(MaterialList.Columns.all).toEither match
+      case Left(errors) => IO.pure(validation(errors).asLeft)
+      case Right(query) => listed(store, includeArchived).flatMap(hydrate(suppliers, _)).map(MaterialList.page(_, query).asRight)
+
+  /** The active materials, and the archived ones too with `includeArchived`, in no particular order. */
+  private def listed(store: MaterialApp.Store, includeArchived: Option[Boolean]): IO[List[StoredMaterial]] =
+    MaterialApp.listAll(store).map(_.filter(material => includeArchived.getOrElse(false) || !material.archived))
 
   private[service] def readLogic(store: MaterialApp.Store, suppliers: SupplierApp.Store)(id: UUID): IO[Either[ApiFailure, MaterialResponse]] =
     MaterialApp.find(store, MaterialId(id)).flatMap {

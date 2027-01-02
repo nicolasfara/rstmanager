@@ -3,9 +3,11 @@ package io.github.nicolasfara.rstmanager.work.service
 import java.util.UUID
 
 import io.github.nicolasfara.rstmanager.api.WorkDtos
+import io.github.nicolasfara.rstmanager.api.list.{ ManufacturingList, Page }
 import io.github.nicolasfara.rstmanager.hr.domain.EmployeeId
 import io.github.nicolasfara.rstmanager.service.auth.Role
-import io.github.nicolasfara.rstmanager.service.http.{ ApiError, ApiSecurity, Secured }
+import io.github.nicolasfara.rstmanager.service.http.{ ApiError, ApiSecurity, ListParams, Secured }
+import io.github.nicolasfara.rstmanager.service.http.ListParams.given
 import io.github.nicolasfara.rstmanager.warehouse.domain.material.MaterialId
 import io.github.nicolasfara.rstmanager.warehouse.service.MaterialApp
 import io.github.nicolasfara.rstmanager.warehouse.service.MaterialApp.StoredMaterial
@@ -199,8 +201,13 @@ object ManufacturingHttpApi:
       .in(jsonBody[ManufacturingRequest].example(ManufacturingRequest.example))
       .out(jsonBody[ManufacturingResponse])
 
-  val list: Secured.SecuredEndpoint[Unit, List[ManufacturingResponse]] =
-    Secured.base.get.in(collection).tag("Manufacturings").summary("List manufacturing catalog templates").out(jsonBody[List[ManufacturingResponse]])
+  val list: Secured.SecuredEndpoint[ListParams, Page[ManufacturingResponse]] =
+    Secured.base.get
+      .in(collection)
+      .in(ListParams.input(ManufacturingList.Columns.all))
+      .tag("Manufacturings")
+      .summary("List the manufacturing catalog templates: search, sort and page them, by code unless sorted")
+      .out(jsonBody[Page[ManufacturingResponse]])
 
   val read: Secured.SecuredEndpoint[UUID, ManufacturingResponse] =
     Secured.base.get
@@ -238,7 +245,7 @@ object ManufacturingHttpApi:
     val catalog = Catalog(store, tasks, materials)
     List(
       security.secure(create, Role.Admin)(createLogic(catalog)),
-      security.secure(list, Role.Viewer)(_ => listLogic(catalog)),
+      security.secure(list, Role.Viewer)(listLogic(catalog)),
       security.secure(read, Role.Viewer)(readLogic(catalog)),
       security.secure(update, Role.Admin)(updateLogic(catalog)),
       security.secure(delete, Role.Admin)(deleteLogic(store)),
@@ -251,31 +258,46 @@ object ManufacturingHttpApi:
       validated(catalog, request, id, Nil) { manufacturing =>
         ManufacturingApp.create(catalog.store, manufacturing).flatMap {
           case Left(error) => IO.pure(failure(error, id).asLeft)
-          case Right(()) => hydrate(catalog, manufacturing)
+          case Right(()) => response(catalog, manufacturing).map(_.asRight)
         }
       }
     }
 
-  /**
-   * Every template, read with its tasks and materials in one query each. A task missing from the catalog (deleted while a template still named it) is
-   * left out of its template and logged: one dangling reference must not hide the whole catalog.
-   */
-  private def listLogic(catalog: Catalog): IO[Either[ApiFailure, List[ManufacturingResponse]]] =
+  /** One page of the templates. All of them are completed first: they are searched by their tasks and materials, and sorted by their duration. */
+  private[rstmanager] def listLogic(catalog: Catalog)(params: ListParams): IO[Either[ApiFailure, Page[ManufacturingResponse]]] =
+    params.toQuery(ManufacturingList.Columns.all).toEither match
+      case Left(errors) => IO.pure(ApiError.validation(errors).asLeft)
+      case Right(query) => templates(catalog).map(ManufacturingList.page(_, query).asRight)
+
+  private def templates(catalog: Catalog): IO[List[ManufacturingResponse]] =
     for
       manufacturings <- ManufacturingApp.list(catalog.store)
+      toResponse <- responses(catalog, manufacturings)
+    yield manufacturings.map(toResponse)
+
+  /**
+   * The responses of `manufacturings`, with their tasks and materials read in one query each. A task missing from the catalog (deleted while a
+   * template still named it) is left out of the tasks of its template and logged: a dangling reference must neither hide the catalog nor make its
+   * template look deleted, or nobody could remove it.
+   */
+  private def responses(catalog: Catalog, manufacturings: List[Manufacturing]): IO[Manufacturing => ManufacturingResponse] =
+    for
       materials <- loadMaterials(catalog, manufacturings.flatMap(_.materials.map(_.materialId)))
       tasks <- TaskApp.getMany(catalog.tasks, manufacturings.flatMap(_.taskIds.toList).distinct)
       missing = manufacturings.flatMap(manufacturing => manufacturing.taskIds.toList.filterNot(tasks.contains).map(manufacturing -> _))
       _ <- missing.traverse_((manufacturing, taskId) =>
-        logger.warn(s"Manufacturing ${manufacturing.code} (${manufacturing.id}) names task $taskId, which is not in the catalog: listed without it."),
+        logger.warn(
+          s"Manufacturing ${manufacturing.code} (${manufacturing.id}) names task $taskId, which is not in the catalog: answered without it.",
+        ),
       )
-    yield manufacturings
-      .map(manufacturing => ManufacturingResponse.fromDomain(manufacturing, manufacturing.taskIds.toList.flatMap(tasks.get), materials))
-      .asRight
+    yield manufacturing => ManufacturingResponse.fromDomain(manufacturing, manufacturing.taskIds.toList.flatMap(tasks.get), materials)
 
-  private def readLogic(catalog: Catalog)(id: UUID): IO[Either[ApiFailure, ManufacturingResponse]] =
+  private def response(catalog: Catalog, manufacturing: Manufacturing): IO[ManufacturingResponse] =
+    responses(catalog, List(manufacturing)).map(_(manufacturing))
+
+  private[rstmanager] def readLogic(catalog: Catalog)(id: UUID): IO[Either[ApiFailure, ManufacturingResponse]] =
     ManufacturingApp.get(catalog.store, ManufacturingId(id)).flatMap {
-      case Some(manufacturing) => hydrate(catalog, manufacturing)
+      case Some(manufacturing) => response(catalog, manufacturing).map(_.asRight)
       case None => IO.pure(manufacturingNotFound(id).asLeft)
     }
 
@@ -285,7 +307,7 @@ object ManufacturingHttpApi:
       validated(catalog, request, id, current.materials) { manufacturing =>
         ManufacturingApp.update(catalog.store, manufacturing).flatMap {
           case Left(error) => IO.pure(failure(error, id).asLeft)
-          case Right(()) => hydrate(catalog, manufacturing)
+          case Right(()) => response(catalog, manufacturing).map(_.asRight)
         }
       }
     }
@@ -322,15 +344,6 @@ object ManufacturingHttpApi:
   /** The warehouse materials with these ids, active or archived; ids of unknown materials are left out. */
   private def loadMaterials(catalog: Catalog, ids: List[MaterialId]): IO[Map[MaterialId, StoredMaterial]] =
     if ids.isEmpty then IO.pure(Map.empty) else MaterialApp.findMany(catalog.materials, ids.distinct)
-
-  /** The response for one template: a task missing from the catalog is a 404. */
-  private def hydrate(catalog: Catalog, manufacturing: Manufacturing): IO[Either[ApiFailure, ManufacturingResponse]] =
-    val ids = manufacturing.taskIds.toList
-    (loadMaterials(catalog, manufacturing.materials.map(_.materialId)), TaskApp.getMany(catalog.tasks, ids)).mapN { (materials, found) =>
-      val missing = ids.filterNot(found.contains)
-      if missing.nonEmpty then ApiError.notFound("Una o più task richieste non esistono.", missing.map(_.toString)).asLeft
-      else ManufacturingResponse.fromDomain(manufacturing, ids.flatMap(found.get), materials).asRight
-    }
 
   private def validateTaskIds(tasks: TaskApp.Store, taskIds: List[TaskId]): IO[Option[ApiFailure]] =
     TaskApp.getMany(tasks, taskIds.distinct).map(found => taskIds.distinct.filterNot(found.contains)).map { missing =>

@@ -5,7 +5,6 @@ import scala.concurrent.ExecutionContext.Implicits.global
 import io.github.nicolasfara.rstmanager.api.Dtos.*
 
 import com.raquo.laminar.api.L.*
-import io.gitbub.nicolasfara.rstmanager.Equality.given
 import io.gitbub.nicolasfara.rstmanager.api.ApiClient
 import io.gitbub.nicolasfara.rstmanager.ui.{ AppBus, DraftGuard, FormFocus, FormTouch, Notifications, RegistryPage, WarehouseFormats }
 import io.gitbub.nicolasfara.rstmanager.ui.Components.*
@@ -19,15 +18,23 @@ import io.gitbub.nicolasfara.rstmanager.ui.warehouse.MaterialForm.{ Field, MpnFi
  *
  * Saving shows a toast, calls [[AppBus.mutatedWarehouse]], and goes back to the list (`onExit`); an edit with no change goes back without a request.
  * "← Torna ai materiali" and "Annulla" ask before dropping unsaved changes. In edit mode the last block archives the material (after a confirmation):
- * it stays in the warehouse history, and the page goes back to the list. When a successful reload of `materials` no longer lists the material being
- * edited (archived or removed by someone else), a note says so and saving is blocked.
+ * it stays in the warehouse history, and the page goes back to the list. When the material being edited turns out to be archived or removed by
+ * someone else, a note says so and saving is blocked.
  */
 object MaterialFormView:
 
   private val materialTypesListId = "warehouse-material-types"
   private val submitErrorId = "material-submit-error"
 
-  /** The page for a new material (`editing` = `None`) or for editing `editing`, with the tab's `materials` and `suppliers` lists. */
+  /** True once `material` is archived or no longer there. Asked by id: the list behind the page holds one page of the registry. */
+  private def archivedOrMissing(material: MaterialResponse): Signal[Boolean] =
+    val current = loadable(AppBus.warehouseTicks)(() => ApiClient.getMaterial(material.id))
+    current.loadedOr(false)(_.archived).combineWith(current.notFound).map(_ || _)
+
+  /**
+   * The page for a new material (`editing` = `None`) or for editing `editing`, with every active material (`materials`, for the type suggestions) and
+   * supplier.
+   */
   def apply(
       editing: Option[MaterialResponse],
       materials: Signal[Option[ApiClient.Result[List[MaterialResponse]]]],
@@ -265,7 +272,7 @@ object MaterialFormView:
       draft.bind("Abbandonare le modifiche?", "Le modifiche non salvate nel modulo andranno perse.", () => gone.now()),
       editing.map(material =>
         DraftGuard.trackGone(
-          materials.loadedOr(false)(list => !list.exists(m => m.id == material.id && !m.archived)),
+          archivedOrMissing(material),
           gone,
         )(() => ()),
       ),

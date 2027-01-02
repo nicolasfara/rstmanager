@@ -27,7 +27,7 @@ object MaterialsEditor:
    * [[AppBus.warehouseTicks]], so a page with several manufacturings fetches and decodes the (large) list once per tick, not once per editor.
    */
   private lazy val sharedActiveMaterials: Signal[Option[ApiClient.Result[List[MaterialResponse]]]] =
-    loadable(AppBus.warehouseTicks)(() => ApiClient.listMaterials(false))
+    loadable(AppBus.warehouseTicks)(() => ApiClient.allMaterials(false))
 
   /** The active warehouse materials, loaded while the returned signal is observed (see [[sharedActiveMaterials]]). */
   def activeMaterials(): Signal[Option[ApiClient.Result[List[MaterialResponse]]]] = sharedActiveMaterials

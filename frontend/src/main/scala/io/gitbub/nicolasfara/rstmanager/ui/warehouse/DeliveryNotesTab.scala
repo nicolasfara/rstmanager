@@ -43,7 +43,7 @@ object DeliveryNotesTab:
       pagedLoadable(AppBus.warehouseTicks, pager.query(search.signal, sort.current.signal).combineWith(applied.signal.distinct)) {
         (asked, start, end, supplier) => ApiClient.pageOfDeliveryNotes(asked, start, end, supplier)
       }
-    val suppliers = loadable(AppBus.warehouseTicks)(() => ApiClient.listSuppliers())
+    val suppliers = loadable(AppBus.warehouseTicks)(() => ApiClient.allSuppliers())
     val view = SubView[Target]()
     val expanded = Var(Set.empty[UUID])
     val pendingCancel = Var(Option.empty[DeliveryNoteResponse])

@@ -10,10 +10,12 @@ import io.circe.Codec
 import io.circe.generic.semiauto.deriveCodec
 
 /**
- * One page of the delivery notes, with the figures a page alone cannot give: how many notes the period and supplier filters keep before the search
- * (`inPeriod`), and the total `amount` (2 decimals) of every note that matches, on all the pages, cancelled ones excluded.
+ * One page of the delivery notes: a [[Page]] with the figures a page alone cannot give, how many notes the period and supplier filters keep before
+ * the search (`inPeriod`) and the total `amount` (2 decimals) of every note that matches, on all the pages, cancelled ones excluded.
  */
-final case class DeliveryNotePage(page: Page[DeliveryNoteResponse], inPeriod: Int, amount: String) derives CanEqual
+final case class DeliveryNotePage(items: List[DeliveryNoteResponse], total: Int, offset: Int, limit: Int, inPeriod: Int, amount: String)
+    derives CanEqual:
+  def page: Page[DeliveryNoteResponse] = Page(items, total, offset, limit)
 
 object DeliveryNotePage:
   given Codec[DeliveryNotePage] = deriveCodec
@@ -64,8 +66,12 @@ object DeliveryNoteList:
     val byNumber = Sorting.sort(notes.sortBy(_.id.toString), Some(SortBy(Columns.number, Direction.Ascending)), columns)
     val latestFirst = Sorting.sort(byNumber, Some(SortBy(Columns.date, Direction.Descending)), columns)
     val matches = SearchTerms.matcher(query.search)
+    val found = query.run(latestFirst, ListSearch.deliveryNote, columns)
     DeliveryNotePage(
-      query.run(latestFirst, ListSearch.deliveryNote, columns),
+      found.items,
+      found.total,
+      found.offset,
+      found.limit,
       notes.size,
       amount(notes.filter(note => matches(ListSearch.deliveryNote(note)))),
     )

@@ -61,8 +61,8 @@ object DeliveryNoteEditor:
     val kept: Set[UUID] = target match
       case Target.New => Set.empty
       case Target.Edit(note) => note.lines.map(_.materialId).toSet
-    val materials = loadable(AppBus.warehouseTicks)(() => ApiClient.listMaterials(true))
-    val suppliers = loadable(AppBus.warehouseTicks)(() => ApiClient.listSuppliers())
+    val materials = loadable(AppBus.warehouseTicks)(() => ApiClient.allMaterials(true))
+    val suppliers = loadable(AppBus.warehouseTicks)(() => ApiClient.allSuppliers())
     val context = Var(Context.empty)
     // The outcome of the first load: the form is built once from it and kept while later reloads only refresh `context`.
     val firstLoad = Var(Option.empty[ApiClient.Result[Unit]])

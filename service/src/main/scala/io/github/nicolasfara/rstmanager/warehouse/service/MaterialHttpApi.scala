@@ -192,24 +192,13 @@ object MaterialHttpApi:
       .in(jsonBody[MaterialRequest].example(MaterialRequest.example))
       .out(jsonBody[MaterialResponse])
 
-  private val includeArchivedInput =
-    query[Option[Boolean]](MaterialList.includeArchivedParam).description("Also list archived materials (default false).")
-
-  val list: Secured.SecuredEndpoint[Option[Boolean], List[MaterialResponse]] =
+  val list: Secured.SecuredEndpoint[(ListParams, Option[Boolean]), Page[MaterialResponse]] =
     Secured.base.get
       .in(collection)
-      .in(includeArchivedInput)
-      .tag("Warehouse")
-      .summary("List materials")
-      .out(jsonBody[List[MaterialResponse]])
-
-  val page: Secured.SecuredEndpoint[(ListParams, Option[Boolean]), Page[MaterialResponse]] =
-    Secured.base.get
-      .in(collection / "page")
       .in(ListParams.input(MaterialList.Columns.all))
-      .in(includeArchivedInput)
+      .in(query[Option[Boolean]](MaterialList.includeArchivedParam).description("Also list archived materials (default false)."))
       .tag("Warehouse")
-      .summary("Search, sort and page the materials, by internal code unless sorted")
+      .summary("List the materials: search, sort and page them, by internal code unless sorted")
       .out(jsonBody[Page[MaterialResponse]])
 
   val read: Secured.SecuredEndpoint[UUID, MaterialResponse] =
@@ -282,13 +271,11 @@ object MaterialHttpApi:
       )
       .out(jsonBody[MaterialBulkUpdateResponse])
 
-  def endpoints: List[AnyEndpoint] = List(create, list, page, updateTemplate, read, update, archive, importXlsx, bulkUpdate)
+  def endpoints: List[AnyEndpoint] = List(create, list, updateTemplate, read, update, archive, importXlsx, bulkUpdate)
 
   def routes(store: MaterialApp.Store, suppliers: SupplierApp.Store, security: ApiSecurity): List[ServerEndpoint[Any, IO]] = List(
     security.secure(create, Role.Admin, internal)(createLogic(store, suppliers)),
     security.secure(list, Role.Viewer, internal)(listLogic(store, suppliers)),
-    // Before `read`, whose `{id}` segment would otherwise be tried on "page".
-    security.secure(page, Role.Viewer, internal)(pageLogic(store, suppliers)),
     security.secure(updateTemplate, Role.Viewer, internal)(_ => templateLogic(store, suppliers)),
     security.secure(read, Role.Viewer, internal)(readLogic(store, suppliers)),
     security.secure(update, Role.Admin, internal)(updateLogic(store, suppliers)),
@@ -628,16 +615,8 @@ object MaterialHttpApi:
       .map(_.supplierId)
       .distinct
 
-  private def listLogic(store: MaterialApp.Store, suppliers: SupplierApp.Store)(
-      includeArchived: Option[Boolean],
-  ): IO[Either[ApiFailure, List[MaterialResponse]]] =
-    listed(store, includeArchived)
-      .map(_.sortBy(material => material.info.internalCode: String))
-      .flatMap(materials => hydrate(suppliers, materials))
-      .map(_.asRight)
-
   /** One page of the materials. All of them are completed first: their stock and the names of their suppliers can be searched or sorted by. */
-  private[rstmanager] def pageLogic(store: MaterialApp.Store, suppliers: SupplierApp.Store)(
+  private[rstmanager] def listLogic(store: MaterialApp.Store, suppliers: SupplierApp.Store)(
       params: ListParams,
       includeArchived: Option[Boolean],
   ): IO[Either[ApiFailure, Page[MaterialResponse]]] =

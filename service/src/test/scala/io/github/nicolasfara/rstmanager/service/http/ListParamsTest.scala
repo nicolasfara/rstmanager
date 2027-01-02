@@ -20,10 +20,10 @@ class ListParamsTest extends AnyFlatSpecLike:
       Right(ListQuery(50, 100, "rossi", Some(SortBy("number", Direction.Descending))))
 
   it should "report every invalid parameter" in:
-    errors(none.copy(offset = Some(-1), limit = Some(101), sort = Some("colour"))) shouldEqual List(
+    errors(none.copy(offset = Some(-1), limit = Some(501), sort = Some("colour"))) shouldEqual List(
       "offset: deve essere maggiore o uguale a zero",
-      "limit: deve essere compreso tra 1 e 100",
+      "limit: deve essere compreso tra 1 e 500",
       "sort: colonna 'colour' sconosciuta (ammesse: number, status)",
     )
-    errors(none.copy(limit = Some(0))) shouldEqual List("limit: deve essere compreso tra 1 e 100")
+    errors(none.copy(limit = Some(0))) shouldEqual List("limit: deve essere compreso tra 1 e 500")
 end ListParamsTest

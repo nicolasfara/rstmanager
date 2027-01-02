@@ -97,7 +97,7 @@ final class WarehouseListsSpec extends AnyFunSuite with Matchers:
     note(3, "100", "2026-04-02", "5.00", "cancelled"),
   )
 
-  private def numbers(query: ListQuery): List[String] = DeliveryNoteList.page(notes, query).page.items.map(_.number)
+  private def numbers(query: ListQuery): List[String] = DeliveryNoteList.page(notes, query).items.map(_.number)
 
   test("delivery notes go from the latest day, then by number"):
     numbers(everything) shouldBe List("100", "9", "10")
@@ -107,9 +107,9 @@ final class WarehouseListsSpec extends AnyFunSuite with Matchers:
 
   test("the amount covers every matching note on all the pages, without the cancelled ones"):
     val first = DeliveryNoteList.page(notes, ListQuery(0, 1, "", None))
-    (first.page.items.size, first.page.total, first.inPeriod, first.amount) shouldBe (1, 3, 3, "10.75")
+    (first.items.size, first.total, first.inPeriod, first.amount) shouldBe (1, 3, 3, "10.75")
     val searched = DeliveryNoteList.page(notes, everything.copy(search = "10"))
-    (searched.page.total, searched.inPeriod, searched.amount) shouldBe (2, 3, "10.50")
+    (searched.total, searched.inPeriod, searched.amount) shouldBe (2, 3, "10.50")
     DeliveryNoteList.page(Nil, everything).amount shouldBe "0.00"
 
   test("a page of delivery notes survives its JSON"):

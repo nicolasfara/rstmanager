@@ -51,6 +51,9 @@ ui/Components.scala   primitive condivise (card, field, input, modal, loadable, 
   pagina non è la lista intera: non usarla come lookup per id né per decidere
   che un record non esiste più. Per quello si rilegge il record per id:
   `loadable(tick)(() => ApiClient.getX(id)).notFound` con `DraftGuard.trackGone`.
+- Chi ha bisogno di tutte le righe (selettori, tabellone) usa `ApiClient.allX`,
+  che segue le pagine con `PagedReads.all`: l'API non ha endpoint per la lista
+  intera.
 - Liste ancora caricate per intero (in migrazione): `Pagination.view` +
   `Components.searchBox`/`searchedPages`. Campi cercabili (`ListSearch`),
   ricerca (`SearchTerms`) e ordinamento (`Sorting`) stanno in `shared`, `api.list`.

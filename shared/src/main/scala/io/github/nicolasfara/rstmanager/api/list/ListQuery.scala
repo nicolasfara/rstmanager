@@ -34,6 +34,6 @@ object ListQuery:
   /** The page size of a request that does not give one. */
   val defaultLimit: Int = 25
 
-  /** The largest page a client can ask for. */
-  val maxLimit: Int = 100
+  /** The largest page a client can ask for. The pages shown are smaller: this one serves the reads that follow every page (the selectors). */
+  val maxLimit: Int = 500
 end ListQuery

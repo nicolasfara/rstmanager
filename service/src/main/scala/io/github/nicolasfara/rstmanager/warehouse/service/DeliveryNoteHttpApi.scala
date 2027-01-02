@@ -7,7 +7,6 @@ import io.github.nicolasfara.rstmanager.api.WarehouseDtos
 import io.github.nicolasfara.rstmanager.api.list.{ DeliveryNoteList, DeliveryNotePage }
 import io.github.nicolasfara.rstmanager.service.auth.Role
 import io.github.nicolasfara.rstmanager.service.http.{ ApiError, ApiSecurity, ListParams, Secured }
-import io.github.nicolasfara.rstmanager.service.http.ListParams.given
 import io.github.nicolasfara.rstmanager.warehouse.domain.{ DeliveryNoteReconciliation, DesiredDeliveryNote, Quantity, UnitPrice }
 import io.github.nicolasfara.rstmanager.warehouse.domain.deliverynote.*
 import io.github.nicolasfara.rstmanager.warehouse.domain.material.{ MaterialAggregate, MaterialId, MaterialInfo, MpnCode }
@@ -300,29 +299,15 @@ object DeliveryNoteHttpApi:
 
   private val collection = "warehouse" / "delivery-notes"
 
-  private val filters: EndpointInput[(Option[String], Option[String], Option[UUID])] =
-    query[Option[String]](DeliveryNoteList.fromParam)
-      .description("First day of the notes, YYYY-MM-DD (inclusive).")
-      .and(query[Option[String]](DeliveryNoteList.toParam).description("Last day of the notes, YYYY-MM-DD (inclusive)."))
-      .and(query[Option[UUID]](DeliveryNoteList.supplierParam).description("Only the notes of this supplier."))
-
-  val list: Secured.SecuredEndpoint[(Option[String], Option[String], Option[UUID]), List[DeliveryNoteResponse]] =
+  val list: Secured.SecuredEndpoint[(ListParams, Option[String], Option[String], Option[UUID]), DeliveryNotePage] =
     Secured.base.get
       .in(collection)
-      .in(filters)
-      .tag("Warehouse")
-      .summary("List the delivery notes (DDT), cancelled ones included, by date (latest first) and number")
-      .description("Kept for the clients written before the paged list: use `/warehouse/delivery-notes/page` instead.")
-      .deprecated()
-      .out(jsonBody[List[DeliveryNoteResponse]])
-
-  val page: Secured.SecuredEndpoint[(ListParams, Option[String], Option[String], Option[UUID]), DeliveryNotePage] =
-    Secured.base.get
-      .in(collection / "page")
       .in(ListParams.input(DeliveryNoteList.Columns.all))
-      .in(filters)
+      .in(query[Option[String]](DeliveryNoteList.fromParam).description("First day of the notes, YYYY-MM-DD (inclusive)."))
+      .in(query[Option[String]](DeliveryNoteList.toParam).description("Last day of the notes, YYYY-MM-DD (inclusive)."))
+      .in(query[Option[UUID]](DeliveryNoteList.supplierParam).description("Only the notes of this supplier."))
       .tag("Warehouse")
-      .summary("Search, sort and page the delivery notes (DDT), cancelled ones included, latest first unless sorted")
+      .summary("List the delivery notes (DDT), cancelled ones included: search, filter, sort and page them, latest first unless sorted")
       .description("`inPeriod` counts the notes the filters keep before the search; `amount` totals every match but the cancelled ones.")
       .out(jsonBody[DeliveryNotePage])
 
@@ -357,7 +342,7 @@ object DeliveryNoteHttpApi:
       .in(jsonBody[CancelDeliveryNoteRequest].example(CancelDeliveryNoteRequest.example))
       .out(jsonBody[DeliveryNoteResponse])
 
-  def endpoints: List[AnyEndpoint] = List(list, page, read, create, update, cancel)
+  def endpoints: List[AnyEndpoint] = List(list, read, create, update, cancel)
 
   def routes(
       store: DeliveryNoteApp.Store,
@@ -368,9 +353,7 @@ object DeliveryNoteHttpApi:
   ): List[ServerEndpoint[Any, IO]] =
     val api = Logic(store, materials, suppliers, reconciler)
     List(
-      security.secure(list, Role.Viewer, internal)(api.list),
-      // Before `read`, whose `{id}` segment would otherwise be tried on "page".
-      security.secure(page, Role.Viewer, internal)(pageLogic(store, materials, suppliers)),
+      security.secure(list, Role.Viewer, internal)(listLogic(store, materials, suppliers)),
       security.secure(read, Role.Viewer, internal)(api.read),
       security.secure(create, Role.Operator, internal)(api.create),
       security.secure(update, Role.Operator, internal)(api.update),
@@ -381,7 +364,7 @@ object DeliveryNoteHttpApi:
    * One page of the notes. They are searched, sorted and totalled without their materials, which are read, with what is still to be applied to them,
    * for the notes of the page only.
    */
-  private[rstmanager] def pageLogic(store: DeliveryNoteApp.Store, materials: MaterialApp.Store, suppliers: SupplierApp.Store)(
+  private[rstmanager] def listLogic(store: DeliveryNoteApp.Store, materials: MaterialApp.Store, suppliers: SupplierApp.Store)(
       params: ListParams,
       from: Option[String],
       to: Option[String],
@@ -395,8 +378,8 @@ object DeliveryNoteHttpApi:
           names <- MaterialHttpApi.suppliersById(suppliers, notes.flatMap(_.record.map(_.info.supplierId)))
           found = DeliveryNoteList.page(notes.flatMap(DeliveryNoteResponse.fromDomain(_, names, Map.empty)), query)
           byId = notes.flatMap(note => note.record.map(_.info.id.value -> note)).toMap
-          items <- responsesOf(materials, suppliers, found.page.items.flatMap(item => byId.get(item.id)))
-        yield found.copy(page = found.page.copy(items = items)).asRight
+          items <- responsesOf(materials, suppliers, found.items.flatMap(item => byId.get(item.id)))
+        yield found.copy(items = items).asRight
 
   /** The days a list is asked for, each end optional, `from` not after `to`. */
   private def period(from: Option[String], to: Option[String]): ValidatedNec[String, (Option[LocalDate], Option[LocalDate])] =
@@ -438,16 +421,6 @@ object DeliveryNoteHttpApi:
       suppliers: SupplierApp.Store,
       reconciler: WarehouseDeliveryNoteReconciler,
   ):
-    def list(from: Option[String], to: Option[String], supplierId: Option[UUID]): IO[Either[ApiFailure, List[DeliveryNoteResponse]]] =
-      period(from, to).toEither match
-        case Left(errors) => IO.pure(validation(errors).asLeft)
-        case Right(days) =>
-          selected(store, days, supplierId)
-            .flatMap(responsesOf(materials, suppliers, _))
-            .map(
-              _.sortBy(response => (numberKey(response.number), response.id.toString)).sortBy(_.date)(using Ordering.String.reverse).asRight,
-            )
-
     def read(id: UUID): IO[Either[ApiFailure, DeliveryNoteResponse]] =
       DeliveryNoteApp.find(store, DeliveryNoteId(id)).flatMap {
         case None => IO.pure(deliveryNoteNotFound(id).asLeft)

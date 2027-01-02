@@ -39,25 +39,28 @@ final class OrderListSpec extends AnyFunSuite with Matchers:
 
   private val everything = ListQuery(0, 25, "", None)
 
-  private def numbers(status: Option[String], query: ListQuery): List[String] = OrderList.page(orders, status, query, customers).items.map(_.number)
+  private def numbers(statuses: List[String], query: ListQuery): List[String] = OrderList.page(orders, statuses, query, customers).items.map(_.number)
 
   private def sortedBy(column: String, direction: Direction): List[String] =
-    numbers(None, everything.copy(sort = Some(SortBy(column, direction))))
+    numbers(Nil, everything.copy(sort = Some(SortBy(column, direction))))
 
   test("unsorted, the newest order comes first, whatever order the rows arrive in"):
-    numbers(None, everything) shouldBe List("ORD-10", "ORD-9", "ORD-2", "ORD-1")
-    OrderList.page(orders.reverse, None, everything, customers).items.map(_.number) shouldBe List("ORD-10", "ORD-9", "ORD-2", "ORD-1")
+    numbers(Nil, everything) shouldBe List("ORD-10", "ORD-9", "ORD-2", "ORD-1")
+    OrderList.page(orders.reverse, Nil, everything, customers).items.map(_.number) shouldBe List("ORD-10", "ORD-9", "ORD-2", "ORD-1")
 
   test("the status filter and the search both apply, and the total counts what matches"):
-    numbers(Some("in_progress"), everything) shouldBe List("ORD-9", "ORD-1")
-    val page = OrderList.page(orders, Some("in_progress"), everything.copy(search = "ROSSI ord"), customers)
+    numbers(List("in_progress"), everything) shouldBe List("ORD-9", "ORD-1")
+    val page = OrderList.page(orders, List("in_progress"), everything.copy(search = "ROSSI ord"), customers)
     page.items.map(_.number) shouldBe List("ORD-1")
     page.total shouldBe 1
 
+  test("several statuses keep the orders in any of them"):
+    numbers(List("completed", "cancelled"), everything) shouldBe List("ORD-10", "ORD-2")
+
   test("the sort applies before the cut, so pages follow one another"):
     val byNumber = ListQuery(0, 2, "", Some(SortBy(OrderList.Columns.number, Direction.Ascending)))
-    numbers(None, byNumber) shouldBe List("ORD-1", "ORD-2")
-    numbers(None, byNumber.copy(offset = 2)) shouldBe List("ORD-9", "ORD-10")
+    numbers(Nil, byNumber) shouldBe List("ORD-1", "ORD-2")
+    numbers(Nil, byNumber.copy(offset = 2)) shouldBe List("ORD-9", "ORD-10")
 
   test("the columns sort by customer name, lifecycle and urgency"):
     sortedBy(OrderList.Columns.customer, Direction.Descending).headOption shouldBe Some("ORD-9")
